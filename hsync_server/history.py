@@ -191,13 +191,21 @@ def buckets() -> list[str]:
     return sorted(child.name for child in root.iterdir() if child.is_dir())
 
 
+def _read_entry(directory: Path) -> HistoryEntry | None:
+    """Read and parse one entry's record; None when absent or unreadable."""
+    try:
+        raw = json.loads((directory / HISTORY_ENTRY_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return parse_history_entry(raw)
+
+
 def entry(bucket: str, entry_id: str) -> HistoryItem | None:
     """Return one entry by id, or ``None`` when it is absent or unreadable."""
     root = _root()
     try:
         directory = history_entry_dir(root, bucket, entry_id)
-        raw = json.loads((directory / HISTORY_ENTRY_FILENAME).read_text(encoding="utf-8"))
-        parsed = parse_history_entry(raw)
+        parsed = _read_entry(directory)
         if parsed is None:
             return None
         payload = history_entry_payload_path(directory, parsed["relpath"])
@@ -265,11 +273,7 @@ def prune(
         for child in directory.iterdir():
             if not child.is_dir():
                 continue
-            try:
-                raw = json.loads((child / HISTORY_ENTRY_FILENAME).read_text(encoding="utf-8"))
-                parsed = parse_history_entry(raw)
-            except (OSError, ValueError):
-                parsed = None
+            parsed = _read_entry(child)
             if parsed is None:
                 # An unreadable entry cannot be restored; keep it out of the way
                 # and let the budget reclaim it first.

@@ -55,6 +55,26 @@ from hsync_server.routers import auth_router
 from hsync_server.versions import record_version, server_version_info
 
 
+def _apply_mtime(file_location: str, target: int) -> bool:
+    """Converge the file mtime to *target* when it diverges beyond tolerance.
+
+    The utime pass changes the mtime_ns the hash cache keys on, so the
+    (unchanged) digest is preserved and re-stored, keeping the next same-SHA
+    upload on the dup-skip path. Returns True when the mtime was rewritten.
+    """
+    try:
+        current_mtime = int(Path(file_location).stat().st_mtime)
+    except OSError:
+        current_mtime = 0
+    if abs(current_mtime - target) <= MTIME_PROPAGATION_TOLERANCE_SECONDS:
+        return False
+    cached_hash = get_sha256_hash(file_location)
+    update_file_timestamp(file_location, mtime=str(target))
+    if cached_hash:
+        set_sha256_hash(file_location, cached_hash)
+    return True
+
+
 async def apply_metadata_to_existing_file(
     *,
     bucket: str,
@@ -94,30 +114,11 @@ async def apply_metadata_to_existing_file(
             await set_permissions(file_location, permissions)
             changed = True
     if mtime > 0:
-        try:
-            current_mtime = int(Path(file_location).stat().st_mtime)
-        except OSError:
-            current_mtime = 0
-        if abs(current_mtime - mtime) > MTIME_PROPAGATION_TOLERANCE_SECONDS:
-            # The utime pass changes the mtime_ns the hash cache keys on:
-            # preserve the (unchanged) digest so the next same-SHA upload still
-            # hits the dup-skip instead of re-hashing.
-            cached_hash = get_sha256_hash(file_location)
-            update_file_timestamp(file_location, mtime=str(mtime))
-            if cached_hash:
-                set_sha256_hash(file_location, cached_hash)
+        if _apply_mtime(file_location, mtime):
             changed = True
     elif raw_mtime > 0:
         clamped_raw = int(clamp_incoming_raw_mtime(raw_mtime))
-        try:
-            current_mtime = int(Path(file_location).stat().st_mtime)
-        except OSError:
-            current_mtime = 0
-        if abs(current_mtime - clamped_raw) > MTIME_PROPAGATION_TOLERANCE_SECONDS:
-            cached_hash = get_sha256_hash(file_location)
-            update_file_timestamp(file_location, mtime=str(clamped_raw))
-            if cached_hash:
-                set_sha256_hash(file_location, cached_hash)
+        if _apply_mtime(file_location, clamped_raw):
             changed = True
             # Store the corrected equivalent so the listing's version advertises
             # a value a trusted client can order against.

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hsync_common.delta import DeltaTokenEntry, DeltaTokenStore
+from hsync_common.delta import DeltaTokenStore
 
 from hsync_server.config import get_buckets_path, get_delta_token_ttl
 from hsync_server.metrics import update_active_tokens, update_temp_storage
@@ -27,7 +27,6 @@ from hsync_server.metrics import update_active_tokens, update_temp_storage
 __all__ = [
     "DELTA_MAX_ACTIVE_TOKENS",
     "DELTA_MAX_TEMP_STORAGE_BYTES",
-    "DeltaTokenEntry",
     "delta_tmp_dir",
     "delta_token_store",
 ]

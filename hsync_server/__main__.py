@@ -13,6 +13,7 @@ import json
 import os
 import ssl
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -1014,6 +1015,27 @@ def bucket_set_owner(
     typer.echo(f"Ownership {action}: {bucket} → {target.name}")
 
 
+def _run_prune(
+    prune_fn: Callable[..., list[Path]],
+    noun: str,
+    bucket: str | None,
+    older_than_days: float,
+    dry_run: bool,
+) -> None:
+    """Resolve the target root, run *prune_fn*, echo removals and the summary."""
+    root = _resolve_bucket_root(bucket)
+    removed = prune_fn(
+        buckets_root=root,
+        bucket=bucket,
+        older_than_s=older_than_days * 86400.0,
+        dry_run=dry_run,
+    )
+    for path in removed:
+        typer.echo(str(path))
+    verb = "Would delete" if dry_run else "Deleted"
+    typer.echo(f"{verb} {len(removed)} {noun}")
+
+
 @maintenance_app.command("prune-conflicts")
 def maintenance_prune_conflicts(
     older_than_days: Annotated[
@@ -1041,17 +1063,7 @@ def maintenance_prune_conflicts(
     """
     from hsync_server.maintenance import prune_conflicted_copies
 
-    root = _resolve_bucket_root(bucket)
-    removed = prune_conflicted_copies(
-        buckets_root=root,
-        bucket=bucket,
-        older_than_s=older_than_days * 86400.0,
-        dry_run=dry_run,
-    )
-    for path in removed:
-        typer.echo(str(path))
-    verb = "Would delete" if dry_run else "Deleted"
-    typer.echo(f"{verb} {len(removed)} conflicted copy/-ies")
+    _run_prune(prune_conflicted_copies, "conflicted copy/-ies", bucket, older_than_days, dry_run)
 
 
 def _cli_parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
@@ -1091,17 +1103,7 @@ def maintenance_prune_backups(
     """
     from hsync_server.maintenance import prune_orphaned_backups
 
-    root = _resolve_bucket_root(bucket)
-    removed = prune_orphaned_backups(
-        buckets_root=root,
-        bucket=bucket,
-        older_than_s=older_than_days * 86400.0,
-        dry_run=dry_run,
-    )
-    for path in removed:
-        typer.echo(str(path))
-    verb = "Would delete" if dry_run else "Deleted"
-    typer.echo(f"{verb} {len(removed)} overwrite snapshot(s)")
+    _run_prune(prune_orphaned_backups, "overwrite snapshot(s)", bucket, older_than_days, dry_run)
 
 
 @history_app.command("list")

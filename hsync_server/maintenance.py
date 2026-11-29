@@ -281,6 +281,19 @@ def _iter_bucket_files(buckets_root: Path, bucket: str | None) -> Iterator[tuple
                 yield name, Path(dirpath) / filename
 
 
+def _is_stale_regular(path: Path, cutoff: float) -> bool:
+    """True when *path* is an existing regular file older than *cutoff*.
+
+    A symlink or any non-regular entry is never a prune target, and an
+    unreadable entry is skipped (False).
+    """
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat_module.S_ISREG(st.st_mode) and st.st_mtime <= cutoff
+
+
 def prune_conflicted_copies(
     *,
     buckets_root: Path,
@@ -304,11 +317,7 @@ def prune_conflicted_copies(
     for name, path in _iter_bucket_files(buckets_root, bucket):
         if not is_conflicted_copy(path.name):
             continue
-        try:
-            st = path.lstat()
-        except OSError:
-            continue
-        if not stat_module.S_ISREG(st.st_mode) or st.st_mtime > cutoff:
+        if not _is_stale_regular(path, cutoff):
             continue
         removed.append(path)
         if dry_run:
@@ -349,11 +358,7 @@ def prune_orphaned_backups(
             continue
         if not path.with_name(filename[: -len(BACKUP_SUFFIX)]).exists():
             continue
-        try:
-            st = path.lstat()
-        except OSError:
-            continue
-        if not stat_module.S_ISREG(st.st_mode) or st.st_mtime > cutoff:
+        if not _is_stale_regular(path, cutoff):
             continue
         if not dry_run:
             try:

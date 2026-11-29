@@ -163,18 +163,6 @@ def _validate_instructions(meta: dict[str, Any]) -> tuple[str, str, int, list[De
     return base_sha256, new_sha256, new_size, parsed
 
 
-def _check_ops_bounds(
-    ops: list[DeltaOp], base_size: int, literal_size: int, new_size: int
-) -> str | None:
-    """Validate op bounds and coverage; return a reason string or None."""
-    return validate_op_bounds(
-        ops,
-        base_size=base_size,
-        literal_size=literal_size,
-        new_size=new_size,
-    )
-
-
 async def _resolve_delta_target(
     bucket: str, path: str
 ) -> tuple[str, str, bool, MarkerSnapshot | None]:
@@ -467,7 +455,9 @@ async def delta_apply(
 
             # 2. Validate ops against the real bounds before touching anything.
             base_size = Path(file_location).stat().st_size
-            invalid = _check_ops_bounds(ops, base_size, literal_size, new_size)
+            invalid = validate_op_bounds(
+                ops, base_size=base_size, literal_size=literal_size, new_size=new_size
+            )
             if invalid is not None:
                 return _unprocessable(invalid)
 
