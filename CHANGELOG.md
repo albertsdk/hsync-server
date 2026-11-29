@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0]
 
 ### Added
 
@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The history store prunes itself: a daily sweep (with an immediate first pass)
   applies the retention window and the volume share, and a failed sweep is logged
   and retried instead of stopping the server.
+- `HSYNC_HOST` sets the bind address (loopback by default) and
+  `HSYNC_ALLOW_PLAINTEXT` opts in to cleartext HTTP/WS on a non-loopback bind.
 
 ### Changed
 
@@ -48,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only, so the response no longer maps the request schema to the caller.
 - Enabling `HSYNC_ENABLE_DOCS` on a non-loopback bind logs a warning: the shipped
   Swagger UI and OpenAPI schema describe the whole API to whoever reaches them.
+- The server binds `127.0.0.1` by default: serving the network is an explicit
+  `HSYNC_HOST`/`--host` decision, and a cleartext bind on a routable interface is
+  refused at startup unless `HSYNC_ALLOW_PLAINTEXT=true`.
 
 ### Fixed
 
@@ -66,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`close_shared_state`), so the final WAL checkpoint runs and no connection is
   left to the garbage collector; the admin subcommands, which never enter the
   lifespan, close through `atexit`.
+- A bucket-creation race no longer removes the winner's directory, and a failed
+  ownership insert withdraws only a still-empty directory.
+- A failed rename withdraws the deletion marker recorded before the move, so a
+  live file is never advertised as deleted.
+- `DELETE …/files` and the live `deleted` handler remove a dangling symlink
+  instead of leaving it on disk.
 
 ## [1.1.0] - 2026-11-11
 
