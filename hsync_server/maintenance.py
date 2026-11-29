@@ -66,13 +66,16 @@ def delete_path_state(
 
     Link-aware: a symlink entry exists even when its target does not, so a
     dangling link is removed (the link, never the target) instead of being
-    treated as already gone. The returned model is the link path's, and is
-    ``None`` for a dangling link, which has no content identity.
+    treated as already gone. The returned model is the link path's and carries
+    no digest: a link has no content identity of its own, so its target is
+    never read and never hashed.
     """
     path = Path(abs_path)
     if not (path.is_symlink() or path.exists()):
         return None
-    src = LocalFile.get(abs_path)
+    # Peers identify a deletion by path. Reading a link as a regular file
+    # would hash its target and attach that digest to the link's tombstone.
+    src = LocalFile(filepath=abs_path) if Path(abs_path).is_symlink() else LocalFile.get(abs_path)
     # Preserve the bytes before the tombstone makes them unreachable (ADR-0057).
     # A failed capture leaves the deletion intact: the tombstone is what keeps the
     # cluster correct, the copy is only what makes the loss undoable.

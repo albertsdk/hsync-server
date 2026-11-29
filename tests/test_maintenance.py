@@ -183,7 +183,10 @@ class TestDeletePathState:
             "linkdel", str(link), bucket_dir=str(bucket_dir), cid=None
         )
 
-        assert removed is None  # a dangling link has no content identity
+        # The model belongs to the link path and carries no digest: the target
+        # is never read, so a link has no content identity of its own.
+        assert removed is not None
+        assert removed.sha256sum is None
         assert not os.path.lexists(link)
 
     def test_a_link_is_removed_but_its_target_survives(self, tmp_path: Path) -> None:

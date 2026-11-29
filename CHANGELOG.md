@@ -74,10 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lifespan, close through `atexit`.
 - A bucket-creation race no longer removes the winner's directory, and a failed
   ownership insert withdraws only a still-empty directory.
-- A failed rename withdraws the deletion marker recorded before the move, so a
-  live file is never advertised as deleted.
+- A rename is journaled in the bucket's state DB before the filesystem move: an
+  interrupted move is settled at the next start (or on the next request to the
+  bucket) instead of leaving a deletion marker on a live source or a destination
+  without its version, and a refused move leaves the source and its deletion
+  history untouched.
 - `DELETE …/files` and the live `deleted` handler remove a dangling symlink
-  instead of leaving it on disk.
+  instead of leaving it on disk, and the marker belongs to the link path: the
+  target is never read, so its digest is never attached to the deletion.
 - The upload that creates a bucket enforces `HSYNC_MAX_BUCKETS_PER_ACCOUNT`
   too: a first upload can no longer exceed the per-account cap (403, nothing
   created); the admin CLI and the admin create-on-behalf endpoint stay exempt.

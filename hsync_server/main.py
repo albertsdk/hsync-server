@@ -56,6 +56,7 @@ from .middleware import (
     VersionMiddleware,
 )
 from .rate_limiter import limiter, rate_limit_exceeded_handler
+from .rename_state import recover_pending_renames
 from .routers import auth_router, public_router
 from .state_maintenance import (
     close_shared_state,
@@ -96,6 +97,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 10k LRU (otherwise every start and every listing past 10k re-hashes files).
     register_sha256_cache_provider()
     buckets_path = get_buckets_path()
+    # Settle interrupted moves before the preload scans the buckets, so the
+    # hash cache is built from the recovered layout.
+    recover_pending_renames(buckets_path)
     log.info(f"Loading SHA-256 file hashes from: {buckets_path}")
     sha256_files = set_sha256_hashes(buckets_path)
     log.info(f"{sha256_files} files stored.")
