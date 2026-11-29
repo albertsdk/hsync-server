@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from hsync_server import maintenance
 
 
@@ -145,3 +147,43 @@ def test_backup_sweep_can_be_restricted_to_one_bucket(tmp_path):
         buckets_root=root, bucket="a", older_than_s=0, now=moment + 1
     ) == [root / "a" / "keep.txt.backup"]
     assert (root / "b" / "keep.txt.backup").exists()
+
+
+class TestDeletePathState:
+    """The shared delete core treats a link as the entry it is."""
+
+    def test_a_dangling_link_is_removed(self, tmp_path: Path) -> None:
+        """``exists()`` follows the link, so a dangling one must still be deleted."""
+        bucket_dir = tmp_path / "buckets" / "linkdel"
+        bucket_dir.mkdir(parents=True)
+        link = bucket_dir / "dangling.bin"
+        try:
+            link.symlink_to("missing-target.bin")
+        except OSError:
+            pytest.skip("symlink creation is not permitted on this platform")
+
+        removed = maintenance.delete_path_state(
+            "linkdel", str(link), bucket_dir=str(bucket_dir), cid=None
+        )
+
+        assert removed is None  # a dangling link has no content identity
+        assert not os.path.lexists(link)
+
+    def test_a_link_is_removed_but_its_target_survives(self, tmp_path: Path) -> None:
+        bucket_dir = tmp_path / "buckets" / "linkdel2"
+        bucket_dir.mkdir(parents=True)
+        target = bucket_dir / "target.bin"
+        target.write_bytes(b"payload")
+        link = bucket_dir / "link.bin"
+        try:
+            link.symlink_to("target.bin")
+        except OSError:
+            pytest.skip("symlink creation is not permitted on this platform")
+
+        removed = maintenance.delete_path_state(
+            "linkdel2", str(link), bucket_dir=str(bucket_dir), cid=None
+        )
+
+        assert removed is not None  # the model belongs to the link path
+        assert not os.path.lexists(link)
+        assert target.read_bytes() == b"payload"

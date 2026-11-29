@@ -9,7 +9,7 @@ as "delete the old path" plus "create the new one". The peer already holds both
 content hashes — the listing it fetched advertises them — so it calls this
 endpoint instead of DELETE + full re-upload, and identical bytes never cross the
 wire. The P2P master exposes the same contract
-(``hsync_client.p2p_server.P2PServerHandler._handle_rename``), so a single wire
+(``hsync_client.p2p_server.P2PEndpointMixin._handle_rename``), so a single wire
 shape serves both transports.
 
 Causal bookkeeping mirrors the live ``renamed`` WebSocket handler

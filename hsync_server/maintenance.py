@@ -62,8 +62,14 @@ def delete_path_state(
     Returns the deleted ``LocalFile`` (``None`` when it was already gone).
     Synchronous so the admin CLI can call it without an event loop; the REST
     handler broadcasts the ``deleted`` event afterwards.
+
+    Link-aware: a symlink entry exists even when its target does not, so a
+    dangling link is removed (the link, never the target) instead of being
+    treated as already gone. The returned model is the link path's, and is
+    ``None`` for a dangling link, which has no content identity.
     """
-    if not Path(abs_path).exists():
+    path = Path(abs_path)
+    if not (path.is_symlink() or path.exists()):
         return None
     src = LocalFile.get(abs_path)
     # Preserve the bytes before the tombstone makes them unreachable (ADR-0057).

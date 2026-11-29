@@ -123,6 +123,10 @@ run **synchronously on the loop on purpose**: offloading them would let an
 upload publish a new descendant mid-walk that the `rmtree` then removes without
 a tombstone (a resurrection risk).
 
+A `deleted` event for a **symlink path** unlinks the entry itself, a dangling
+link included (the rule and its three anchors are in
+[rest-api.md](rest-api.md), Delete section).
+
 The removal is also **authoritative for its subtree**: `handle_deleted_event`
 opens an in-flight window (`hsync-common/hsync_common/deletions.py::begin_tree_delete`, closed in
 `finally`) and removes the tree with `_rmtree_converging`

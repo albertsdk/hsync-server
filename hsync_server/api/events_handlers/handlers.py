@@ -242,7 +242,11 @@ async def handle_deleted_event(
             return None
         if file_obj.filepath:
             is_sentinel = is_sentinel_file(file_obj.filepath)
-            if not Path(file_obj.filepath).exists():
+            path = Path(file_obj.filepath)
+            # A symlink entry exists even when its target does not: ``exists()``
+            # follows the link, so a dangling one must still be unlinked here
+            # (the REST endpoint and ``delete_path_state`` share the rule).
+            if not (path.is_symlink() or path.exists()):
                 log.warning(f'{ActionLabel.DELETE} File: "{file_obj.filepath}" not found.')
             else:
                 log.info(f'{ActionLabel.DELETE} Deleted file "{file_obj.filepath}" (CID: {cid})')

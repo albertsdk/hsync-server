@@ -410,6 +410,16 @@ never empty and survives the prune; the bucket root is never removed. The delta 
 endpoint (`delta/apply.py`) **refuses symlink paths with 400**: a delta
 patches file content and must never turn a symlink into a regular file.
 
+**A link exists even when its target does not.** The REST endpoint, the shared
+core (`hsync_server/maintenance.py::delete_path_state`) and the live `deleted`
+handler (`hsync_server/api/events_handlers/handlers.py::handle_deleted_event`)
+test the entry with `is_symlink() or exists()`, because `exists()` follows the
+link: a dangling link is a real entry, so it is deleted (and tombstoned) instead
+of being reported as missing. The returned model is the link path's and is
+`None` for a dangling link, which has no content identity — the deletion then
+converges through the marker, not through a broadcast. This mirrors the p2p
+master (`hsync-client/hsync_client/p2p_server.py::P2PEndpointMixin._handle_delete`).
+
 ## Delta Transfer (`api/files/delta/`)
 
 Delta transfer endpoints (rsync-style block sync) for efficient file updates.

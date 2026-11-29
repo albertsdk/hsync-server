@@ -346,6 +346,23 @@ class TestHandleDeletedEvent:
         assert not os.path.exists(file_path)
 
     @pytest.mark.asyncio
+    async def test_delete_removes_a_dangling_symlink(self, tmp_path):
+        """A link exists even when its target does not: the entry must go."""
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(bucket_dir)
+        link = Path(bucket_dir) / "dangling.bin"
+        try:
+            link.symlink_to("missing-target.bin")
+        except OSError:
+            pytest.skip("symlink creation is not permitted on this platform")
+
+        src = {"filepath": "dangling.bin", "sha256sum": "", "permissions": "644"}
+        result = await handle_deleted_event(src, bucket_dir, "bucket", "cid")
+
+        assert result is not None
+        assert not os.path.lexists(link)
+
+    @pytest.mark.asyncio
     async def test_delete_file_records_tombstone(self, tmp_path):
         """Deleting a file records a tombstone so offline peers do not resurrect it."""
         bucket_dir = str(tmp_path / "bucket")

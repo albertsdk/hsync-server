@@ -255,7 +255,7 @@ per-operation:
 |-----------|-----------|
 | List (`GET /files`) | A symlink whose target stays inside the bucket is listed; one whose target escapes the bucket is skipped (its metadata/hash never leak). |
 | Download (`GET /files/download`) | A symlink whose target stays inside the bucket is served transparently (static-server semantics); one whose target escapes the bucket is refused with `400`. |
-| Delete (`DELETE /files`) | Removes the **link** (the directory entry), never the target it points to. |
+| Delete (`DELETE /files`) | Removes the **link** (the directory entry), never the target it points to — a dangling link included: the entry exists even when its target does not. |
 | Create/update (`POST /symlinks`, WS event) | Recreates the **link**; a target escaping the bucket is rejected. |
 | Delta apply (`POST /delta/apply`) | Refuses symlink paths with `400`: a delta patches file content and never turns a symlink into a regular file. |
 
