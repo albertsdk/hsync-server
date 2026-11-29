@@ -31,7 +31,7 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 
 * **Keep every device in sync through one hub** — office desktops, laptops and servers meet on the server, each with its own local folder.
 * **Keep a central, always-available copy** — the current state of every bucket lives on your disk as plain directories, ready for your usual backup tools.
-* **Share folders with a team** — accounts with per-bucket roles (`admin`, `owner`, `member`) let different people access different folders on the same server.
+* **Share folders with a team** — accounts with roles across two scopes (`admin`, server-wide; `owner` and `member`, per bucket) let different people access different folders on the same server.
 * **Serve devices across networks** — everything rides HTTP/HTTPS, so clients reach the hub through firewalls and reverse proxies.
 * **Publish read-only data** — deliver updates to branch or kiosk devices that only download.
 * **Operate it your way** — Docker Compose for a private LAN, the deployment guide for Internet-facing setups, Prometheus metrics and structured logs for monitoring.
@@ -105,6 +105,8 @@ flowchart TB
 - ⏱️ Clock-synchronization endpoint for NTP-like client offset correction
 - 🧩 Delta transfer (rsync-style block sync for large files)
 - 🗜️ Zstandard (zstd) transfer compression
+- 🕰️ Server-side version history (preserved overwrite snapshots, restorable/prunable via the `admin history` group)
+- 🌐 Configurable CORS and trusted reverse-proxy (`X-Forwarded-For`) handling
 
 ## Why HSYNC Server?
 
@@ -160,7 +162,8 @@ hsync-server [options]
 | `-V, --version` | Show version | - |
 
 These are the global options. The `admin` command group (`hsync-server admin …`)
-manages accounts, buckets and TLS certificates — see
+manages accounts, buckets, TLS certificates, and storage maintenance (pruning
+conflicted copies, overwrite snapshots and preserved versions) — see
 [Roles and Permissions → CLI tools](docs/roles-and-permissions.md#cli-tools).
 
 ## Building a Standalone Binary
