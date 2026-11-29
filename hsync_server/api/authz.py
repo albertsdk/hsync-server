@@ -83,7 +83,7 @@ def ensure_bucket_access(bucket: str, ctx: AuthContext) -> None:
     """
     if not _bucket_dir(bucket).exists():
         try:
-            create_bucket(bucket, owner_account_id=ctx.id, owner_name=ctx.name)
+            create_bucket(bucket, owner_account_id=ctx.id, owner_name=ctx.name, enforce_quota=True)
         except ConflictError:
             # Another writer (a second worker, the admin CLI) created it
             # between the existence check and the creation.

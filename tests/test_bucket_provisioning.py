@@ -19,11 +19,16 @@ from pathlib import Path
 import pytest
 from httpx import AsyncClient
 
-from hsync_server import bucket_provisioning
+from hsync_server import bucket_provisioning, config
 from hsync_server.api import authz
 from hsync_server.auth import AuthContext
 from hsync_server.auth_store import BUILTIN_ADMIN_ID, get_auth_store
-from hsync_server.exceptions import BucketNotFoundError, ConflictError, DeleteError
+from hsync_server.exceptions import (
+    BucketNotFoundError,
+    BucketQuotaExceededError,
+    ConflictError,
+    DeleteError,
+)
 
 
 def _buckets_root() -> Path:
@@ -204,3 +209,46 @@ class TestOwnershipFailureRollback:
 
         payload = _buckets_root() / bucket / "racing.bin"
         assert payload.read_bytes() == b"racing payload"
+
+
+class TestBucketQuota:
+    """The self-service cap is enforced where the bucket is created."""
+
+    @staticmethod
+    def _owner() -> str:
+        owner_id, _token = get_auth_store().create_account("quota-owner", "client")
+        return owner_id
+
+    def test_the_cap_refuses_a_new_bucket_before_creating_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HSYNC_MAX_BUCKETS_PER_ACCOUNT", "1")
+        config.get_settings.cache_clear()
+        owner_id = self._owner()
+        bucket_provisioning.create_bucket(
+            "capped-first", owner_account_id=owner_id, owner_name="quota-owner"
+        )
+
+        with pytest.raises(BucketQuotaExceededError):
+            bucket_provisioning.create_bucket(
+                "capped-second",
+                owner_account_id=owner_id,
+                owner_name="quota-owner",
+                enforce_quota=True,
+            )
+
+        assert not (_buckets_root() / "capped-second").exists()
+
+    def test_admin_provisioning_bypasses_the_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("HSYNC_MAX_BUCKETS_PER_ACCOUNT", "1")
+        config.get_settings.cache_clear()
+        owner_id = self._owner()
+        bucket_provisioning.create_bucket(
+            "admin-first", owner_account_id=owner_id, owner_name="quota-owner"
+        )
+
+        bucket_provisioning.create_bucket(
+            "admin-second", owner_account_id=owner_id, owner_name="quota-owner"
+        )
+
+        assert (_buckets_root() / "admin-second").is_dir()

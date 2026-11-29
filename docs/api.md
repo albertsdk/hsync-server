@@ -78,6 +78,11 @@ they give when the caller has no membership, so existence is never leaked. A
 sync starts with the listing, so a bucket that does not exist must be created
 first (`POST /buckets` or `hsync-server admin bucket create`).
 
+The **per-account cap covers both self-service paths**: `POST /buckets` and the
+upload that would create a bucket, which answers `403` without creating the
+directory. The admin CLI and `POST /api/v1/admin/buckets` provision for a tenant
+without the cap.
+
 ### Membership and Ownership
 
 Membership endpoints are scoped to a bucket and enforce the owner/admin
@@ -601,6 +606,7 @@ Errors are categorized by prefix:
 | `HSYNC-3002` | MissingApiKeyError | Token was not provided |
 | `HSYNC-3003` | ForbiddenError | Authenticated but not permitted |
 | `HSYNC-3004` | ConflictError | Auth conflict (name taken, last admin, self-target, target already owner/member/disabled) |
+| `HSYNC-3005` | BucketQuotaExceededError | The account already owns its maximum number of buckets |
 
 #### File Operation Errors (4XXX)
 

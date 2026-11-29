@@ -77,6 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   live file is never advertised as deleted.
 - `DELETE …/files` and the live `deleted` handler remove a dangling symlink
   instead of leaving it on disk.
+- The upload that creates a bucket enforces `HSYNC_MAX_BUCKETS_PER_ACCOUNT`
+  too: a first upload can no longer exceed the per-account cap (403, nothing
+  created); the admin CLI and the admin create-on-behalf endpoint stay exempt.
 
 ## [1.1.0] - 2026-11-11
 

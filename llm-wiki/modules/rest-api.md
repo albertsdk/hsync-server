@@ -70,7 +70,10 @@ ownership decision to the same
 `hsync_server/bucket_provisioning.py::create_bucket` used by `POST /buckets` and
 the admin CLI, so a request that loses a creation race (a second worker, the
 admin CLI) gets `ConflictError` and only re-checks membership: it never rolls
-back a directory another writer created. A client sync starts with the listing,
+back a directory another writer created. The same call passes
+`enforce_quota=True`, so a first upload cannot slip a new bucket past
+`HSYNC_MAX_BUCKETS_PER_ACCOUNT` (`BucketQuotaExceededError`, 403, nothing
+created). A client sync starts with the listing,
 so a bucket that does not exist must be created first — `POST /buckets` (the
 creator becomes the owner, 409 when it exists) or `hsync-server admin bucket
 create`. The desktop offers that creation from Settings and the wizard's
@@ -85,9 +88,14 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
 
 - Name validation via `is_valid_bucket_name` (shared SSOT,
   `hsync_common.path_validation`) → `InvalidBucketNameError`.
-- Per-account bucket quota: `create_bucket` refuses with 403 when the caller
-  already owns `get_max_buckets_per_account` (`hsync_server/config.py::get_max_buckets_per_account`);
-  `0` = unlimited.
+- Per-account bucket quota: `create_bucket` refuses with `403`
+  (`BucketQuotaExceededError`, `HSYNC-3005`) when the owner already owns
+  `get_max_buckets_per_account` (`hsync_server/config.py::get_max_buckets_per_account`);
+  `0` = unlimited. It is enforced when the caller passes
+  `enforce_quota=True` — the two self-service paths, `POST /buckets` and the
+  upload auto-create — and skipped by the admin CLI and the admin
+  create-on-behalf endpoint. The check runs before `mkdir`, so a refusal leaves
+  no directory behind.
 - Filesystem + ownership logic lives in `bucket_provisioning.py`, the single
   path shared by the REST endpoint AND the local admin CLI
   (`admin bucket create` / `admin bucket delete`, `__main__.py`):
