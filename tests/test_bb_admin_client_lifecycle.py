@@ -14,6 +14,7 @@ Requires ``HSYNC_BB_SERVER=1`` to run.
 
 import os
 import time
+import uuid
 
 import pytest
 
@@ -71,6 +72,37 @@ class TestAdminClientLifecycle:
 
         # Cleanup
         assert bb_http.delete(f"{_ADMIN_ROUTE}/{client_id}").status_code == 200
+
+    def test_cascade_delete_removes_the_buckets_the_account_owns(self, bb_http, bb_sample):
+        """Deleting an owner is refused unless ``cascade=true`` retires its data."""
+        # Given a client account that owns a bucket
+        created = bb_http.post(
+            _ADMIN_ROUTE, json={"name": bb_sample(prefix="own").name, "role": "client"}
+        )
+        assert created.status_code == 201, created.text
+        account = created.json()
+        client_id, token = account["id"], account["token"]
+        bucket = f"bb-own-{uuid.uuid4().hex[:10]}"
+        assert (
+            bb_http.post(
+                "/api/v1/buckets", params={"bucket": bucket}, headers=_bearer(token)
+            ).status_code
+            == 201
+        )
+
+        # When the account is deleted without cascade
+        refused = bb_http.delete(f"{_ADMIN_ROUTE}/{client_id}")
+
+        # Then the deletion is refused while the account still owns data
+        assert refused.status_code == 409, refused.text
+
+        # When the same deletion carries cascade=true
+        deleted = bb_http.delete(f"{_ADMIN_ROUTE}/{client_id}", params={"cascade": "true"})
+
+        # Then the account and the bucket it owned are both gone
+        assert deleted.status_code == 200, deleted.text
+        assert client_id not in {c["id"] for c in bb_http.get(_ADMIN_ROUTE).json()["clients"]}
+        assert bb_http.get(f"/api/v1/buckets/{bucket}").status_code == 404
 
     def test_disable_own_account_is_refused(self, bb_http):
         """An admin cannot disable the account it is authenticated with."""

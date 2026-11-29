@@ -52,49 +52,79 @@ tests, how to write new tests, and cross-project testing with `hsync-common`.
 
 ```
 tests/
-├── __init__.py
-├── conftest.py                         # Shared fixtures and test configuration
-├── test_api_files_advanced.py          # File operations: advanced scenarios
-├── test_api_files_crud.py              # File CRUD: upload, download, list, delete
-├── test_api_files_validation.py        # File operations: input validation
-├── test_api_integration.py             # End-to-end integration tests
-├── test_api_utils.py                   # API utility helpers
-├── test_bb_auth_protocol_limits.py     # Black-box: auth, protocol version and rate-limit use cases
-├── test_bb_bucket_lifecycle.py         # Black-box: bucket create/read/list/delete lifecycle, isolation, presence, restart persistence
-├── test_bb_client_interop.py           # Black-box: real hsync-client CLI driven from the server repo (TLS interop)
-├── test_bb_delta_transfer.py           # Black-box: delta transfer use case (signatures, tokens, apply)
-├── test_bb_download_compression.py     # Black-box: download-side zstd compression for large files
-├── test_bb_file_download_delete.py     # Black-box: file download (incl. HTTP Range resume) and delete use cases
-├── test_bb_file_upload.py              # Black-box: file upload use case (resume, compression, overwrite, disk-space 507, decompression-bomb guard)
-├── test_bb_members_presence.py         # Black-box: bucket membership (grant/list/revoke) and presence counters
-├── test_bb_server_concurrency.py       # Black-box: parallel REST + WebSocket concurrency stress
-├── test_bb_tombstones_status.py        # Black-box: tombstone listing, merge, and resumable upload-status
-├── test_bb_websocket_relay.py          # Black-box: WebSocket event-relay (handshake, fan-out, echo suppression)
-├── test_compression.py                 # Zstandard compression unit tests
-├── test_config.py                      # Configuration loading and validation
-├── test_connection_manager.py          # WebSocket connection pool management
-├── test_coverage_gaps.py               # Coverage gap fillers
-├── test_delta_endpoints.py             # Delta transfer REST endpoints
-├── test_docker_script.py               # docker.sh script behavior
-├── test_error_handlers.py              # Global exception handler tests
-├── test_event_handlers.py              # WebSocket event business logic
-├── test_file_utils.py                  # File system operations and safety checks
-├── test_hashes.py                      # SHA-256 computation and cache
-├── test_health.py                      # Health check endpoint tests
-├── test_install_script.py              # install.sh script tests
-├── test_logger.py                      # Logging configuration
-├── test_main.py                        # Application lifecycle and startup
-├── test_middleware.py                  # Middleware chain behavior
-├── test_models.py                      # Data model validation
-├── test_models_sync_action.py          # SyncAction model tests
-├── test_openapi_contract.py            # OpenAPI schema contract tests
-├── test_rate_limiter.py                # Per-endpoint rate limiting
-├── test_routers.py                     # Router wiring and auth dependencies
-├── test_security.py                    # Authentication and security tests
-├── test_ssl_utils.py                   # Certificate generation and SSL context
-├── test_store_registry_concurrency.py  # Per-bucket store registry: memoization + lock under threads
-├── test_token_bucket.py                # Token bucket algorithm unit tests
-└── test_websocket.py                   # WebSocket endpoint and event flow
+├── __init__.py                             # Package marker
+├── conftest.py                             # Shared fixtures and test configuration
+├── history_helpers.py                      # Shared helpers for the preserved-versions tests
+├── test_admin_history_api.py               # Admin REST surface of the preserved-versions store
+├── test_api_files_advanced.py              # File operations: advanced scenarios
+├── test_api_files_crud.py                  # File CRUD: upload, download, list, delete
+├── test_api_files_permissions.py           # Integration: metadata-only permission endpoints
+├── test_api_files_rename.py                # Integration: rename/move endpoint
+├── test_api_files_validation.py            # File operations: input validation
+├── test_api_integration.py                 # End-to-end integration tests
+├── test_api_utils.py                       # API utility helpers
+├── test_arbitration_corrected_mtime.py     # Unit: ADR-0023 corrected-mtime tie-break in upload arbitration
+├── test_bb_admin_client_lifecycle.py       # Black-box: admin account lifecycle (rotate/disable/enable/expiry, cascade delete)
+├── test_bb_admin_history.py                # Black-box: preserved versions per bucket (list + restore)
+├── test_bb_auth_protocol_limits.py         # Black-box: auth, protocol version and rate-limit use cases
+├── test_bb_bucket_lifecycle.py             # Black-box: bucket create/read/list/delete lifecycle, isolation, presence, restart persistence
+├── test_bb_client_interop.py               # Black-box: real hsync-client CLI driven from the server repo (TLS interop)
+├── test_bb_delta_transfer.py               # Black-box: delta transfer use case (signatures, tokens, apply)
+├── test_bb_download_compression.py         # Black-box: download-side zstd compression for large files
+├── test_bb_file_download_delete.py         # Black-box: file download (incl. HTTP Range resume) and delete use cases
+├── test_bb_file_rename.py                  # Black-box: move/rename endpoint (no re-upload, deletion marker, guards)
+├── test_bb_file_upload.py                  # Black-box: file upload use case (resume, compression, overwrite, disk-space 507, decompression-bomb guard)
+├── test_bb_maintenance_prune_conflicts.py  # Black-box: `admin maintenance prune-conflicts` CLI
+├── test_bb_members_presence.py             # Black-box: bucket membership (grant/list/revoke) and presence counters
+├── test_bb_metrics_auth.py                 # Black-box: monitoring endpoint auth and Prometheus exposition
+├── test_bb_security.py                     # Black-box security probes (opt-in: HSYNC_BB_SECURITY=1)
+├── test_bb_server_concurrency.py           # Black-box: parallel REST + WebSocket concurrency stress
+├── test_bb_symlinks.py                     # Black-box: structural symlink replication (create, list, download, delete, refusals)
+├── test_bb_tombstones_status.py            # Black-box: tombstone listing, merge, and resumable upload-status
+├── test_bb_websocket_relay.py              # Black-box: WebSocket event-relay (handshake, fan-out, echo suppression)
+├── test_bench_compare.py                   # Benchmark comparison regression decisions
+├── test_bucket_provisioning.py             # Bucket provisioning ownership
+├── test_builtin_admin.py                   # Built-in admin token delivery
+├── test_compile_script.py                  # Container build commands in `compile.sh`
+├── test_compression.py                     # Zstandard compression unit tests
+├── test_concurrency_hardening.py           # Concurrency regressions in shared server state
+├── test_config.py                          # Configuration loading and validation
+├── test_conflict_rejection.py              # Shared conflict-rejection plan (upload + delta apply)
+├── test_connection_manager.py              # WebSocket connection pool management
+├── test_coverage_gaps.py                   # Coverage gap fillers
+├── test_delta_endpoints.py                 # Delta transfer REST endpoints
+├── test_docker_script.py                   # docker.sh script behavior
+├── test_error_handlers.py                  # Global exception handler tests
+├── test_event_handlers.py                  # WebSocket event business logic
+├── test_file_lock_manager.py               # Per-path lock manager: serialization and bounded registry
+├── test_file_utils.py                      # File system operations and safety checks
+├── test_hashes.py                          # SHA-256 computation and cache
+├── test_health.py                          # Health check endpoint tests
+├── test_history.py                         # Preserved-versions store: capture, listing, retention
+├── test_history_maintenance.py             # Preserved-versions retention sweep
+├── test_install_script.py                  # install.sh script tests
+├── test_logger.py                          # Logging configuration
+├── test_main.py                            # Application lifecycle and startup
+├── test_maintenance.py                     # Opt-in conflicted-copy maintenance sweep
+├── test_memory_bounds.py                   # Memory bounds under load
+├── test_middleware.py                      # Middleware chain behavior
+├── test_models.py                          # Data model validation
+├── test_models_sync_action.py              # SyncAction model tests
+├── test_openapi_contract.py                # OpenAPI schema contract tests
+├── test_presence.py                        # Bucket presence counters and `GET /presence`
+├── test_rate_limiter.py                    # Per-endpoint rate limiting
+├── test_routers.py                         # Router wiring and auth dependencies
+├── test_security.py                        # Authentication and security tests
+├── test_ssl_utils.py                       # Certificate generation and SSL context
+├── test_state_layout.py                    # Per-bucket sync-state DB layout (ADR-0025)
+├── test_state_maintenance.py               # State-DB maintenance (ADR-0025)
+├── test_store_registry_concurrency.py      # Per-bucket store registry: memoization + lock under threads
+├── test_token_bucket.py                    # Token bucket algorithm unit tests
+├── test_tree_delete_window.py              # A recursive delete is authoritative for its subtree
+├── test_upload_backup.py                   # Overwrite backup helper (hard link, copy fallback)
+├── test_versions.py                        # SQLite version store (ADR-0025)
+├── test_websocket.py                       # WebSocket endpoint and event flow
+└── ws_helpers.py                           # WebSocket client helpers shared by the relay tests
 ```
 
 ## Fixtures
@@ -268,15 +298,20 @@ than unit tests.
 
 | File | What it covers |
 |------|---------------|
-| `test_bb_auth_protocol_limits.py` | Authentication, protocol‑version mismatch, rate‑limit enforcement, auth negatives on protected routes. |
+| `test_bb_admin_client_lifecycle.py` | Admin account lifecycle: create, rotate the key, disable/enable, clear the expiry, refuse deleting an owner without `cascade=true`, and remove its buckets with it. |
+| `test_bb_admin_history.py` | Preserved versions of a bucket: an overwrite and a delete are listed on the admin route and one version is restored through it. |
+| `test_bb_auth_protocol_limits.py` | Authentication, protocol‑version mismatch, rate‑limit enforcement, auth negatives on protected routes, and the empty `/health` payload served without credentials. |
 | `test_bb_bucket_lifecycle.py` | Bucket create / read / list / delete lifecycle, cross‑bucket isolation, presence, and state persistence across a server restart. |
 | `test_bb_client_interop.py` | Real hsync‑client CLI driven from the server repo over TLS (capabilities, upload, two‑client convergence). |
 | `test_bb_delta_transfer.py` | Delta transfer use case (signatures, tokens, apply, negatives). |
 | `test_bb_download_compression.py` | Download-side compression contract: large files stream zstd (`Content-Encoding: zstd`), below-threshold files are never re-encoded by the gzip layer, metadata responses stay gzipped, and parallel compressed downloads round-trip. |
 | `test_bb_file_download_delete.py` | File download (including the HTTP Range 206/416 resume contract) and delete use cases. |
+| `test_bb_file_rename.py` | Move/rename endpoint: the destination appears without a payload, the vacated path keeps a deletion marker, and the guards answer as specified (404 missing source, 409 occupied destination / checksum mismatch, 400 unsafe or symlink source). |
 | `test_bb_file_upload.py` | File upload use case (resume, compression, overwrite, validation, disk‑space 507, decompression‑bomb guard). |
 | `test_bb_members_presence.py` | Bucket membership (grant/list/revoke) and presence counters with a connected member. |
+| `test_bb_metrics_auth.py` | Monitoring endpoint: the exposition is refused without a token, and the authenticated document is Prometheus text that never leaks the bearer. |
 | `test_bb_server_concurrency.py` | Parallel REST load (upload/list/download/delete from several clients) and WebSocket relay fan-out from concurrent publishers. WS helpers shared via `tests/ws_helpers.py`. |
+| `test_bb_symlinks.py` | Structural symlink replication: `POST /symlinks` creates the link, the listing carries `(path, target)`, download serves the target, delete removes only the link, and the refusals hold (escaping target/path, empty target, non-empty directory, move of a link). |
 | `test_bb_tombstones_status.py` | Tombstone listing, causal merge, and resumable upload‑status. |
 | `test_bb_websocket_relay.py` | WebSocket event‑relay (handshake, fan‑out, echo suppression, rejection). |
 | `test_bb_security.py` | **Opt‑in** (`HSYNC_BB_SECURITY=1`): adversarial security probes — auth bypass, path traversal/confinement, upload integrity/DoS, delta‑token binding, info disclosure, WebSocket abuse. Shared probes in `pentest/probes.py`; report in `pentest/SECURITY_FINDINGS.md`. |

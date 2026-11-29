@@ -93,8 +93,9 @@ class TestAuthAndProtocol:
         # When hitting the health endpoint
         r = httpx.get(f"{base}/health", timeout=10.0)
 
-        # Then it succeeds without authentication
+        # Then it succeeds without authentication, with no payload
         assert r.status_code == 200
+        assert r.content == b""
 
     def test_time_endpoint_returns_timestamp(self, bb_http: httpx.Client):
         # Given an authenticated client

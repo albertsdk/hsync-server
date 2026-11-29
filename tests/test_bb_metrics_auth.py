@@ -8,6 +8,7 @@ Requires ``HSYNC_BB_SERVER=1`` to run.
 
 import os
 
+import httpx
 import pytest
 
 _BB_SERVER_ENABLED = os.environ.get("HSYNC_BB_SERVER") == "1"
@@ -17,6 +18,17 @@ pytestmark = pytest.mark.skipif(not _BB_SERVER_ENABLED, reason=_BB_SERVER_REASON
 
 
 class TestMetricsEndpoint:
+    def test_unauthenticated_metrics_are_refused(self, live_server: tuple[str, str]):
+        # Given a caller with no account token
+        base, _ = live_server
+
+        # When it reads the monitoring endpoint anonymously
+        r = httpx.get(f"{base}/metrics", timeout=10.0)
+
+        # Then the exposition is not disclosed
+        assert r.status_code in (401, 403), r.text
+        assert "hsync_" not in r.text
+
     def test_authenticated_metrics_are_prometheus_text(self, bb_http):
         # Given an authenticated admin client
         # When it reads the monitoring endpoint
