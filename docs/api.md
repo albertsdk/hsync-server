@@ -181,7 +181,9 @@ Responses: `200` with `{info, file, version}` (the destination entry and the
 causal version the caller must record as its new merge base), `404` when the
 source is missing, `409` when the destination exists or the checksum guard
 fails, `400` for an unsafe path or a symlink (links replicate as links, not by
-move).
+move), `500` when the filesystem refuses the move — the source is left intact
+and its deletion marker is withdrawn, so a failed move never advertises the
+source as deleted.
 
 The move is causal, not merely physical: the vacated path gets a deletion marker
 (so peers that were offline do not resurrect it), the destination's stale

@@ -1,14 +1,29 @@
-"""Tests for bucket provisioning ownership.
+"""Tests for bucket provisioning ownership and rollback.
 
 The admin CLI creates buckets as root on a packaged install; the directory must
 end up owned by the account the server runs as, otherwise every upload fails
 with ``EACCES``.
+
+The same module is the single creation decision for the REST endpoint, the
+upload auto-create and the admin CLI, so the rollback rules are covered here:
+a losing creator never removes a directory it did not create, and an ownership
+failure withdraws only an empty directory.
 """
 
+import hashlib
+import io
+import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+from httpx import AsyncClient
+
 from hsync_server import bucket_provisioning
-from hsync_server.auth_store import BUILTIN_ADMIN_ID
+from hsync_server.api import authz
+from hsync_server.auth import AuthContext
+from hsync_server.auth_store import BUILTIN_ADMIN_ID, get_auth_store
+from hsync_server.exceptions import BucketNotFoundError, ConflictError, DeleteError
 
 
 def _buckets_root() -> Path:
@@ -47,3 +62,145 @@ class TestBucketOwnership:
 
         assert created.is_dir()
         assert chowns == []
+
+
+class _FailingOwnerStore:
+    """Auth store whose owner insert fails like a duplicate-owner conflict."""
+
+    def set_owner_on_create(self, bucket: str, account_id: str) -> None:
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: bucket_members.bucket")
+
+
+class _StoreWritingThenFailing(_FailingOwnerStore):
+    """A racing writer that obtained access and wrote before the insert failed."""
+
+    def __init__(self, bucket_dir: Path) -> None:
+        self._bucket_dir = bucket_dir
+
+    def set_owner_on_create(self, bucket: str, account_id: str) -> None:
+        (self._bucket_dir / "racing.bin").write_bytes(b"racing payload")
+        super().set_owner_on_create(bucket, account_id)
+
+
+class _RacePath:
+    """Path stand-in whose first existence check misses an existing directory.
+
+    Reproduces the upload auto-create window: the directory is absent when the
+    handler checks and present by the time the creation runs.
+    """
+
+    def __init__(self, real: Path) -> None:
+        self._real = real
+        self._misses = 1
+
+    def exists(self) -> bool:
+        if self._misses:
+            self._misses -= 1
+            return False
+        return self._real.exists()
+
+
+def _racy_bucket_dir(real_root: Path) -> Callable[[str], _RacePath]:
+    """Return a ``_bucket_dir`` replacement that misses the first check."""
+    seen: dict[str, _RacePath] = {}
+
+    def _resolve(name: str) -> _RacePath:
+        return seen.setdefault(name, _RacePath(real_root / name))
+
+    return _resolve
+
+
+class TestCreationRace:
+    """A losing creator never removes a directory it did not create."""
+
+    def test_an_existing_bucket_is_a_conflict_and_keeps_its_files(self) -> None:
+        bucket = "racebucket"
+        winner = _buckets_root() / bucket
+        winner.mkdir()
+        (winner / "keep.bin").write_bytes(b"winner payload")
+
+        with pytest.raises(ConflictError):
+            bucket_provisioning.create_bucket(
+                bucket, owner_account_id=BUILTIN_ADMIN_ID, owner_name="admin"
+            )
+
+        assert (winner / "keep.bin").read_bytes() == b"winner payload"
+
+    def test_upload_auto_create_keeps_the_winners_files(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A lost race re-checks access instead of rolling back the winner."""
+        bucket = "uploadrace"
+        winner = _buckets_root() / bucket
+        winner.mkdir()
+        (winner / "payload.bin").write_bytes(b"payload")
+        store = get_auth_store()
+        owner_id, _token = store.create_account("race-winner", "client")
+        store.set_owner_on_create(bucket, owner_id)
+
+        loser = AuthContext(id="race-loser-id", name="race-loser", role="client", key_generation=1)
+        monkeypatch.setattr(authz, "_bucket_dir", _racy_bucket_dir(_buckets_root()))
+
+        with pytest.raises(BucketNotFoundError):
+            authz.ensure_bucket_access(bucket, loser)
+
+        assert (winner / "payload.bin").read_bytes() == b"payload"
+        owner = store.get_owner(bucket)
+        assert owner is not None and owner.id == owner_id
+
+
+class TestUploadAutoCreate:
+    """The first upload to an absent bucket creates it and assigns its owner."""
+
+    @pytest.mark.asyncio
+    async def test_first_upload_creates_the_bucket_and_its_owner(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ) -> None:
+        bucket = "autocreated"
+        content = b"first upload"
+
+        response = await client.post(
+            f"/api/v1/buckets/{bucket}/files",
+            files={"file": ("first.bin", io.BytesIO(content), "application/octet-stream")},
+            data={
+                "cid": "TestClientX1234567890",
+                "path": "",
+                "permissions": "644",
+                "sha256sum": hashlib.sha256(content).hexdigest(),
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert Path(temp_buckets_dir, bucket, "first.bin").read_bytes() == content
+        owner = get_auth_store().get_owner(bucket)
+        assert owner is not None and owner.id == BUILTIN_ADMIN_ID
+
+
+class TestOwnershipFailureRollback:
+    """A failed ownership insert withdraws only an empty directory."""
+
+    def test_an_empty_orphan_is_removed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(bucket_provisioning, "get_auth_store", _FailingOwnerStore)
+
+        with pytest.raises(DeleteError):
+            bucket_provisioning.create_bucket(
+                "orphanbucket", owner_account_id=BUILTIN_ADMIN_ID, owner_name="admin"
+            )
+
+        assert not (_buckets_root() / "orphanbucket").exists()
+
+    def test_a_directory_holding_data_survives(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        bucket = "busybucket"
+        monkeypatch.setattr(
+            bucket_provisioning,
+            "get_auth_store",
+            lambda: _StoreWritingThenFailing(_buckets_root() / bucket),
+        )
+
+        with pytest.raises(DeleteError):
+            bucket_provisioning.create_bucket(
+                bucket, owner_account_id=BUILTIN_ADMIN_ID, owner_name="admin"
+            )
+
+        payload = _buckets_root() / bucket / "racing.bin"
+        assert payload.read_bytes() == b"racing payload"

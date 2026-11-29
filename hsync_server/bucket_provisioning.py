@@ -72,7 +72,8 @@ def create_bucket(bucket: str, *, owner_account_id: str, owner_name: str) -> str
         InvalidBucketNameError: The bucket name is invalid.
         ConflictError: A bucket (directory) with the same name already exists.
         DeleteError: The directory was created but ownership could not be
-            recorded; the orphan directory is removed before raising.
+            recorded; the orphan directory is removed before raising when it is
+            still empty (a directory holding data is never deleted).
     """
     if not is_valid_bucket_name(bucket):
         raise InvalidBucketNameError(details={"bucket": bucket})
@@ -91,14 +92,15 @@ def create_bucket(bucket: str, *, owner_account_id: str, owner_name: str) -> str
     try:
         store.set_owner_on_create(bucket, owner_account_id)
     except Exception:
-        # INSERT failed after mkdir — remove the orphan directory.
-        from shutil import rmtree
-
+        # INSERT failed after mkdir — withdraw the orphan directory. Only an
+        # EMPTY directory is removed: a racing writer that obtained access
+        # first may already have written into it, and a lost ownership row must
+        # never delete payload bytes.
         log.error(f"Failed to record ownership for bucket '{bucket}'", exc_info=True)
         try:
-            rmtree(bucket_directory)
+            bucket_directory.rmdir()
         except OSError:
-            pass  # Best-effort cleanup.
+            pass  # Not empty (or already gone): keep what is there.
         raise DeleteError(
             message=f"Failed to create bucket: {bucket}",
             details={"bucket": bucket},

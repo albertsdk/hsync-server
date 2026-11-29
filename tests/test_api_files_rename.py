@@ -9,6 +9,7 @@ plus the causal bookkeeping (source tombstone, carried version) that keeps
 offline peers from resurrecting the vacated path.
 """
 
+import errno
 import hashlib
 import io
 import os
@@ -208,6 +209,41 @@ class TestRenameFile:
         assert (bucket_path / "sub" / ".hsynckeep").exists()
 
     @pytest.mark.asyncio
+    async def test_a_failed_move_withdraws_the_source_deletion_marker(
+        self,
+        client: AsyncClient,
+        temp_buckets_dir: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A failed move must not advertise the still-present source as deleted.
+
+        The marker is recorded before the move (a crash must never lose the
+        deletion proof), so a reported failure has to withdraw it: peers treat a
+        dominant marker as proof that their copy is a stale ancestor and delete
+        it.
+        """
+        bucket = "renameiofail"
+        bucket_path = Path(temp_buckets_dir, bucket)
+        bucket_path.mkdir()
+        await _upload(client, bucket, "old.bin", b"survivor")
+
+        def _fail(*_args: object, **_kwargs: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr("hsync_server.api.files.rename.replace", _fail)
+
+        response = await client.patch(
+            f"/api/v1/buckets/{bucket}/files",
+            params={"src": "old.bin", "dst": "new.bin"},
+        )
+
+        assert response.status_code == 500
+        assert (bucket_path / "old.bin").read_bytes() == b"survivor"
+        assert not (bucket_path / "new.bin").exists()
+        markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()
+        assert tombstone_key("old.bin") not in markers
+
+    @pytest.mark.asyncio
     async def test_path_traversal_is_rejected(self, client: AsyncClient, temp_buckets_dir: str):
         bucket = "renametraversal"
         os.makedirs(os.path.join(temp_buckets_dir, bucket))
@@ -269,3 +305,32 @@ class TestRenameDirectory:
         markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()
         assert tombstone_key("tree/one.bin") in markers
         assert tombstone_key("tree/two.bin") in markers
+
+    @pytest.mark.asyncio
+    async def test_a_failed_tree_move_withdraws_the_descendant_markers(
+        self,
+        client: AsyncClient,
+        temp_buckets_dir: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A failed directory move keeps its tree and leaves no markers behind."""
+        bucket = "renamediriofail"
+        bucket_path = Path(temp_buckets_dir, bucket)
+        (bucket_path / "tree").mkdir(parents=True)
+        await _upload(client, bucket, "tree/one.bin", b"one")
+
+        def _fail(*_args: object, **_kwargs: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr("hsync_server.api.files.rename.replace", _fail)
+
+        response = await client.patch(
+            f"/api/v1/buckets/{bucket}/files",
+            params={"src": "tree", "dst": "moved"},
+        )
+
+        assert response.status_code == 500
+        assert (bucket_path / "tree" / "one.bin").read_bytes() == b"one"
+        assert not (bucket_path / "moved").exists()
+        markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()
+        assert tombstone_key("tree/one.bin") not in markers

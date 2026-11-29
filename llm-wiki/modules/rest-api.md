@@ -65,7 +65,12 @@ the client's autotune can measure throughput (`measure_bandwidth_active`).
 bucket on the fly (`hsync_server/api/authz.py::ensure_bucket_access`); every
 other bucket-scoped endpoint calls `hsync_server/api/authz.py::check_bucket_access`,
 which answers 404 both for a missing bucket and for one the caller has no
-membership on (existence is never leaked). A client sync starts with the listing,
+membership on (existence is never leaked). The auto-create delegates the
+ownership decision to the same
+`hsync_server/bucket_provisioning.py::create_bucket` used by `POST /buckets` and
+the admin CLI, so a request that loses a creation race (a second worker, the
+admin CLI) gets `ConflictError` and only re-checks membership: it never rolls
+back a directory another writer created. A client sync starts with the listing,
 so a bucket that does not exist must be created first — `POST /buckets` (the
 creator becomes the owner, 409 when it exists) or `hsync-server admin bucket
 create`. The desktop offers that creation from Settings and the wizard's
@@ -88,7 +93,10 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
   (`admin bucket create` / `admin bucket delete`, `__main__.py`):
   - `create_bucket` (`hsync_server/bucket_provisioning.py::create_bucket`) mkdir under
     `get_buckets_path()` + `AuthStore.set_owner_on_create`; on ownership
-    failure the orphan directory is removed before raising `DeleteError`.
+    failure the orphan directory is withdrawn with `rmdir` before raising
+    `DeleteError`, so only a still-empty directory is removed and payload bytes
+    are never deleted. This is the single ownership decision for the REST
+    endpoint, the upload auto-create and the admin CLI.
     Existing name → `ConflictError` (REST maps it to 409). The admin
     create-on-behalf endpoint (`api/admin.py`) delegates here too, so it
     inherits the same name validation and orphan rollback.
@@ -372,6 +380,11 @@ transports.
   then `hsync_server/versions.py::move_version` / `hsync_server/versions.py::move_version_prefix` carry the
   stored clock to the destination unchanged (a rename is not an edit) and
   `clear_deletion` / `clear_deletion_tree` drop stale destination markers.
+- **A failed move withdraws the source marker.** When `os.replace` (or the
+  destination parent `mkdir`) raises, `hsync_server/api/files/rename.py::_apply_rename_move`
+  clears the marker it just recorded while the source still holds content and
+  answers 500: a marker left on a live path would advertise a deletion that
+  never happened, and a dominant marker makes peers delete their own copies.
 - The response is `{info, file, version}` — the destination listing entry plus
   the carried `VersionInfo` the caller records as its new merge base (a rename
   never ticks a clock). Metadata (`mtime`, sanitized `permissions`) is applied so

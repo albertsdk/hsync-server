@@ -163,6 +163,9 @@ def _apply_rename_move(
     Runs without an ``await`` between the destination check and the move, so the
     pair is atomic on one event loop. Returns the source's ``File`` model (files
     only) for the caller's metadata pass.
+
+    A failed move withdraws the source marker before raising: a marker for a
+    path that still holds content advertises a deletion that never happened.
     """
     src_meta: File | None = None
     try:
@@ -216,6 +219,23 @@ def _apply_rename_move(
             move_version(bucket, local_bucket, src_path, dst_path)
             clear_deletion(bucket, local_bucket, dst_path)
     except OSError as e:
+        # The move did not complete (``replace`` or the parent ``mkdir``
+        # failed): the source is still on disk. A marker recorded before the
+        # move would advertise a live path as deleted, which drives peers to
+        # remove their copies of a file that was never moved, so it is
+        # withdrawn while the source still exists — a failure *after* the move
+        # leaves the source gone and the marker legitimate.
+        if Path(src_path).exists():
+            try:
+                if is_dir:
+                    clear_deletion_tree(bucket, local_bucket, src_path)
+                else:
+                    clear_deletion(bucket, local_bucket, src_path)
+            except Exception:
+                log.warning(
+                    f'Rename failed for "{src}": the source deletion marker could not be withdrawn',
+                    exc_info=True,
+                )
         # Only the exception type is exposed: the raw message embeds absolute
         # filesystem paths.
         log.error(f'Rename failed for "{src}" -> "{dst}": {e}')
