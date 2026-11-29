@@ -115,6 +115,8 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HSYNC_PORT` | `9753` | Server listen port. Clients connect over `https://` only; the packaged unit grants `CAP_NET_BIND_SERVICE`, so `443` is allowed without root |
+| `HSYNC_HOST` | `127.0.0.1` | Bind address. Loopback by default, so the API is reachable from this host only; set `0.0.0.0` to serve the network |
+| `HSYNC_ALLOW_PLAINTEXT` | `false` | Allow HTTP/WS without TLS on a non-loopback bind. The server refuses that combination otherwise; enable it only when a TLS-terminating reverse proxy is the only reachable path |
 | `HSYNC_WORKERS` | `1` | Number of worker processes (must be `1` — WebSocket state is not shared) |
 | `HSYNC_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warning`, `error`, `critical` |
 | `HSYNC_TZ` | `UTC` | Timezone (IANA format, e.g. `Europe/Rome`) used to render log timestamps |
