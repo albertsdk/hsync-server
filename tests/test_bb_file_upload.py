@@ -184,8 +184,9 @@ class TestUploadHappy:
 
 
 class TestUploadResumable:
+    @pytest.mark.parametrize("filename", ["res.bin", "界" * 85], ids=["short", "limit"])
     def test_partial_then_status_then_resume_completes(
-        self, bb_upload, bb_http: httpx.Client, bb_bucket: str
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str, filename: str
     ):
         # Given a file split into two chunks
         full = b"01234567"
@@ -193,7 +194,7 @@ class TestUploadResumable:
         sha = _sha(full)
 
         # When sending the first chunk as a partial upload
-        r1 = bb_upload(bb_http, bb_bucket, "res.bin", first, sha256sum=sha, size=len(full))
+        r1 = bb_upload(bb_http, bb_bucket, filename, first, sha256sum=sha, size=len(full))
 
         # Then the server acknowledges the partial with the received offset
         assert r1.status_code == 202
@@ -202,7 +203,7 @@ class TestUploadResumable:
         # And the upload-status endpoint reports it as resumable from that offset
         status = bb_http.get(
             f"/api/v1/buckets/{bb_bucket}/files/upload-status",
-            params={"filename": "res.bin", "sha256sum": sha, "size": len(full)},
+            params={"filename": filename, "sha256sum": sha, "size": len(full)},
         )
         assert status.status_code == 200
         assert status.json()["status"] == "resumable"
@@ -210,13 +211,13 @@ class TestUploadResumable:
 
         # When resuming with the remaining bytes
         r2 = bb_upload(
-            bb_http, bb_bucket, "res.bin", rest, sha256sum=sha, offset=len(first), size=len(full)
+            bb_http, bb_bucket, filename, rest, sha256sum=sha, offset=len(first), size=len(full)
         )
 
         # Then the upload completes and the downloaded content matches the original
         assert r2.status_code == 201
         dl = bb_http.get(
-            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": "res.bin"}
+            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": filename}
         )
         assert dl.content == full
 
@@ -322,8 +323,13 @@ class TestUploadOverwrite:
         assert dl.content == new
         assert self._conflicted_copies(bb_http, bb_bucket, "stale") == []
 
+    @pytest.mark.parametrize(
+        "filename",
+        ["tie.bin", "t" * 251 + ".bin", "t." + "e" * 253],
+        ids=["short", "long-stem", "long-extension"],
+    )
     def test_concurrent_tie_break_deterministic_and_preserves_loser(
-        self, bb_upload, bb_http: httpx.Client, bb_bucket: str
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str, filename: str
     ):
         """True divergence (concurrent clocks from two authors) is resolved by
         the deterministic SHA-256 tie-break. The incoming content either wins
@@ -338,10 +344,10 @@ class TestUploadOverwrite:
         # Compute the deterministic winner up front (highest SHA-256 wins).
         win, lose = sorted((old, new), key=_sha, reverse=True)
 
-        bb_upload(bb_http, bb_bucket, "tie.bin", old, vclock=self._vclock(cid_a, 1))
-        r = bb_upload(bb_http, bb_bucket, "tie.bin", new, vclock=self._vclock(cid_b, 1))
+        bb_upload(bb_http, bb_bucket, filename, old, vclock=self._vclock(cid_a, 1))
+        r = bb_upload(bb_http, bb_bucket, filename, new, vclock=self._vclock(cid_b, 1))
 
-        copies = self._conflicted_copies(bb_http, bb_bucket, "tie")
+        copies = self._conflicted_copies(bb_http, bb_bucket, "")
         if new == win:
             # Incoming wins the tie-break → accepted, previous preserved.
             assert r.status_code == 201
@@ -367,7 +373,7 @@ class TestUploadOverwrite:
 
         # The main path always keeps the deterministic winner.
         dl = bb_http.get(
-            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": "tie.bin"}
+            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": filename}
         )
         assert dl.status_code == 200
         assert dl.content == win
