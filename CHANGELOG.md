@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The upload that creates a bucket enforces `HSYNC_MAX_BUCKETS_PER_ACCOUNT`
   too: a first upload can no longer exceed the per-account cap (403, nothing
   created); the admin CLI and the admin create-on-behalf endpoint stay exempt.
+- A `deleted` event shaped as a directory for a symlink now removes the link
+  (a dir-symlink included) instead of failing the `rmtree` and leaving it on the
+  hub; the target tree is never touched.
 
 ## [1.1.0] - 2026-11-11
 

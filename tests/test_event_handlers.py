@@ -363,6 +363,45 @@ class TestHandleDeletedEvent:
         assert not os.path.lexists(link)
 
     @pytest.mark.asyncio
+    async def test_delete_removes_a_dir_symlink_and_keeps_its_target(self, tmp_path):
+        """A directory-shaped event naming a link unlinks it, never its tree."""
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(os.path.join(bucket_dir, "target"))
+        Path(bucket_dir, "target", "keep.bin").write_bytes(b"keep")
+        link = Path(bucket_dir, "linkdir")
+        try:
+            link.symlink_to("target")
+        except OSError:
+            pytest.skip("symlink creation is not permitted on this platform")
+
+        result = await handle_deleted_event(
+            {"path": "linkdir", "permissions": "755"}, bucket_dir, "bucket", "cid"
+        )
+
+        assert result is not None
+        assert not os.path.lexists(link)
+        assert Path(bucket_dir, "target", "keep.bin").read_bytes() == b"keep"
+        assert tombstones.get_tombstone_store("bucket").get("linkdir") is not None
+
+    @pytest.mark.asyncio
+    async def test_delete_removes_a_dangling_dir_symlink(self, tmp_path):
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(bucket_dir)
+        link = Path(bucket_dir, "deadlink")
+        try:
+            link.symlink_to("missing-target")
+        except OSError:
+            pytest.skip("symlink creation is not permitted on this platform")
+
+        result = await handle_deleted_event(
+            {"path": "deadlink", "permissions": "755"}, bucket_dir, "bucket", "cid"
+        )
+
+        assert result is not None
+        assert not os.path.lexists(link)
+        assert tombstones.get_tombstone_store("bucket").get("deadlink") is not None
+
+    @pytest.mark.asyncio
     async def test_delete_file_records_tombstone(self, tmp_path):
         """Deleting a file records a tombstone so offline peers do not resurrect it."""
         bucket_dir = str(tmp_path / "bucket")

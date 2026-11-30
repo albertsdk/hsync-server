@@ -124,8 +124,13 @@ upload publish a new descendant mid-walk that the `rmtree` then removes without
 a tombstone (a resurrection risk).
 
 A `deleted` event for a **symlink path** unlinks the entry itself, a dangling
-link included (the rule and its three anchors are in
-[rest-api.md](rest-api.md), Delete section).
+link included — in the `filepath` shape and in the **directory** (`path`) shape:
+a dir-symlink is an entry, never a tree (`rmtree` refuses a symlink, and the
+walk behind it marks nothing). The producer cannot tell the two shapes apart —
+the watcher reports a removed link as a directory event, and the entry is
+already gone — so the tolerance lives in the handler's `_remove_entry`
+(`hsync_server/api/events_handlers/handlers.py::_remove_entry`).
+The rule and its anchors are in [rest-api.md](rest-api.md), Delete section.
 
 The removal is also **authoritative for its subtree**: `handle_deleted_event`
 opens an in-flight window (`hsync-common/hsync_common/deletions.py::begin_tree_delete`, closed in
