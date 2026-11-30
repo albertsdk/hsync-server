@@ -9,10 +9,10 @@ import os
 from pathlib import Path
 
 import pytest
+from hsync_common.transfer_paths import transfer_sidecar
 
 from hsync_server import maintenance
 from hsync_server.constants import BACKUP_SUFFIX
-from hsync_server.transfer_paths import transfer_sidecar
 
 
 def _touch(path: Path, mtime: float) -> None:

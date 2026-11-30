@@ -36,6 +36,7 @@ from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, t
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import invalidate_sha256_cache
 from hsync_common.models.history import HistoryEntry
+from hsync_common.transfer_paths import needs_compact_name, transfer_sidecar
 from loguru import logger as log
 
 from hsync_server.api.file_utils import prune_empty_dirs
@@ -44,7 +45,6 @@ from hsync_server.hashes import set_sha256_hash
 from hsync_server.history import capture_file
 from hsync_server.history import entry as history_entry
 from hsync_server.tombstones import clear_deletion, deletion_vclock, record_path_deletion
-from hsync_server.transfer_paths import needs_compact_name, transfer_sidecar
 from hsync_server.versions import (
     clear_version,
     get_server_cid,
