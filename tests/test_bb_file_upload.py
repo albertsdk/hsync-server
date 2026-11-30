@@ -184,42 +184,57 @@ class TestUploadHappy:
 
 
 class TestUploadResumable:
-    @pytest.mark.parametrize("filename", ["res.bin", "界" * 85], ids=["short", "limit"])
+    @pytest.mark.parametrize(
+        "filename", ["res.bin", "f" * 255, "界" * 85], ids=["short", "ascii-255", "utf8-255"]
+    )
     def test_partial_then_status_then_resume_completes(
-        self, bb_upload, bb_http: httpx.Client, bb_bucket: str, filename: str
+        self, restartable_live_server, bb_upload, filename: str
     ):
-        # Given a file split into two chunks
-        full = b"01234567"
-        first, rest = full[:4], full[4:]
-        sha = _sha(full)
+        bucket = "bb-resume"
+        files = f"/api/v1/buckets/{bucket}/files"
+        original = bytes(range(256)) * 8
+        digest = _sha(original)
+        split = 753
 
-        # When sending the first chunk as a partial upload
-        r1 = bb_upload(bb_http, bb_bucket, filename, first, sha256sum=sha, size=len(full))
+        with (
+            restartable_live_server() as (url, key),
+            httpx.Client(base_url=url, headers={"Authorization": f"Bearer {key}"}) as client,
+        ):
+            assert client.post("/api/v1/buckets", params={"bucket": bucket}).status_code == 201
+            partial = bb_upload(
+                client, bucket, filename, original[:split], sha256sum=digest, size=len(original)
+            )
+            assert partial.status_code == 202, partial.text
+            assert partial.json()["offset"] == split
 
-        # Then the server acknowledges the partial with the received offset
-        assert r1.status_code == 202
-        assert r1.json()["offset"] == len(first)
+        # A new process and connection must recover the offset from the same storage.
+        with (
+            restartable_live_server() as (url, key),
+            httpx.Client(base_url=url, headers={"Authorization": f"Bearer {key}"}) as client,
+        ):
+            status = client.get(
+                f"{files}/upload-status",
+                params={"filename": filename, "sha256sum": digest, "size": len(original)},
+            )
+            assert status.status_code == 200, status.text
+            assert status.json()["status"] == "resumable"
+            offset = status.json()["offset"]
+            assert offset == split
 
-        # And the upload-status endpoint reports it as resumable from that offset
-        status = bb_http.get(
-            f"/api/v1/buckets/{bb_bucket}/files/upload-status",
-            params={"filename": filename, "sha256sum": sha, "size": len(full)},
-        )
-        assert status.status_code == 200
-        assert status.json()["status"] == "resumable"
-        assert status.json()["offset"] == len(first)
-
-        # When resuming with the remaining bytes
-        r2 = bb_upload(
-            bb_http, bb_bucket, filename, rest, sha256sum=sha, offset=len(first), size=len(full)
-        )
-
-        # Then the upload completes and the downloaded content matches the original
-        assert r2.status_code == 201
-        dl = bb_http.get(
-            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": filename}
-        )
-        assert dl.content == full
+            completed = bb_upload(
+                client,
+                bucket,
+                filename,
+                original[offset:],
+                sha256sum=digest,
+                offset=offset,
+                size=len(original),
+            )
+            assert completed.status_code == 201, completed.text
+            download = client.get(f"{files}/download", params={"filename": filename})
+            assert download.status_code == 200, download.text
+            assert _sha(download.content) == digest
+            assert download.content == original
 
 
 class TestUploadCompressed:
@@ -570,6 +585,7 @@ class TestUploadFilesystemPathLimits:
             headers={"Accept-Encoding": "identity"},
         )
         assert dl.status_code == 200, dl.text
+        assert _sha(dl.content) == _sha(content)
         assert dl.content == content
 
     def test_overlong_filename_rejected_not_truncated(
