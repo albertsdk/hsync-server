@@ -8,7 +8,7 @@ This module provides functions to validate paths and symlink targets
 to prevent path traversal and symlink attacks.
 """
 
-from pathlib import Path
+from hsync_common.path_validation import is_within_dir
 
 
 def is_path_within_bucket(path: str, bucket_dir: str, allow_root: bool = True) -> bool:
@@ -29,12 +29,4 @@ def is_path_within_bucket(path: str, bucket_dir: str, allow_root: bool = True) -
     Returns:
         True if the path is within the bucket, False otherwise.
     """
-    if not path:
-        return False
-    bucket_path = Path(bucket_dir).resolve()
-    target_path = Path(path).resolve()
-    try:
-        target_path.relative_to(bucket_path)
-    except ValueError:
-        return False
-    return allow_root or target_path != bucket_path
+    return is_within_dir(path, bucket_dir, allow_root=allow_root)

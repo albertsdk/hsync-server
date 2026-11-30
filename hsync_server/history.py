@@ -33,6 +33,7 @@ from hsync_common.constants import (
     PARTIAL_DOWNLOAD_SUFFIX,
 )
 from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT
+from hsync_common.fs import atomic_write_text
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.history import (
     HistoryEntry,
@@ -43,6 +44,7 @@ from hsync_common.models.history import (
     parse_history_entry,
 )
 from hsync_common.models.trash import is_safe_relpath
+from hsync_common.models.version import relpath_in_bucket
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
@@ -89,25 +91,13 @@ def _mint_entry_id() -> str:
     return f"{int(time.time())}-{uuid.uuid4().hex[:12]}"
 
 
-def _relpath(abs_path: str, bucket_dir: str) -> str | None:
-    """Bucket-relative POSIX path of *abs_path*, or ``None`` when it escapes."""
-    try:
-        return Path(abs_path).relative_to(bucket_dir).as_posix()
-    except ValueError:
-        return None
-
-
 def _write_entry(directory: Path, record: HistoryEntry) -> bool:
     """Write ``entry.json`` atomically; a partial record is never observable."""
     target = directory / HISTORY_ENTRY_FILENAME
-    partial = directory / (HISTORY_ENTRY_FILENAME + ".part")
     try:
-        partial.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
-        os.chmod(partial, 0o640)
-        os.replace(partial, target)
+        atomic_write_text(target, json.dumps(record, indent=2, sort_keys=True), mode=0o640)
     except OSError:
         log.warning(f"history: could not write {target}")
-        partial.unlink(missing_ok=True)
         return False
     return True
 
@@ -127,7 +117,7 @@ def capture_file(
     """
     if reason not in HISTORY_REASONS:
         raise ValueError(f"unknown history reason: {reason!r}")
-    relpath = _relpath(abs_path, bucket_dir)
+    relpath = relpath_in_bucket(abs_path, bucket_dir)
     if relpath is None or not is_safe_relpath(relpath):
         return None
     src = Path(abs_path)

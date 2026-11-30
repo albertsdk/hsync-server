@@ -147,20 +147,25 @@ Bucket membership is enforced by `check_bucket_access` (`hsync_server/api/authz.
 
 ## Hash cache (`hashes.py`)
 
-In-memory `FILE_HASHES: dict[str, tuple[str, int, int, int]]` (`hsync_server/hashes.py::FILE_HASHES`)
-mapping `sha256(filepath) -> (file_sha256, mtime_ns, ctime_ns, size)`, bounded as an LRU:
-past `FILE_HASHES_MAX_SIZE` (`hsync_server/hashes.py::FILE_HASHES_MAX_SIZE`, 100 000) the
+In-memory `FILE_HASHES: dict[str, tuple[str | int, ...]]` (`hsync_server/hashes.py::FILE_HASHES`)
+mapping `sha256(filepath) -> (file_sha256, *content_identity)`, where the identity
+is the filesystem-aware tuple from `hsync_common.fs_identity.content_identity`
+(see `hsync-common/llm-wiki/modules/fs-profile.md`); bounded as an LRU:
+past `FILE_HASHES_MAX_SIZE` (`hsync_server/hashes.py::FILE_HASHES_MAX_SIZE`) the
 least-recently-used entry is evicted. The map is keyed by every path the server
 lists or accepts, so an unbounded map would grow with the whole file population;
 a fresh or moved file is only ever a cache miss, never a wrong result. A fresh
-read marks the entry most-recently-used, and a stale mtime/size on read drops
+read marks the entry most-recently-used, and a changed identity on read drops
 it. `set_sha256_hash` (`hsync_server/hashes.py::set_sha256_hash`) captures
-the current (mtime_ns, size) with the digest; `get_sha256_hash` (`hsync_server/hashes.py::get_sha256_hash`) serves the
-digest **only while the file's current `(mtime_ns, ctime_ns, size)` matches the
-captured triple** (`ctime_ns` catches a rewrite that restores mtime and size) —
+the current identity with the digest; `get_sha256_hash` (`hsync_server/hashes.py::get_sha256_hash`) serves the
+digest **only while the file's current identity matches the captured one** —
 a changed or vanished file drops the stale entry and returns `None`, so
 callers (download checksum header, upload dup-skip, delta race check) always
-recompute instead of trusting an outdated checksum. Every access to `FILE_HASHES` is serialized by `_hashes_lock`
+recompute instead of trusting an outdated checksum. The startup preload
+`set_sha256_hashes` (`hsync_server/hashes.py::set_sha256_hashes`) stats each file
+**before** hashing, so a change during a long hash leaves an entry the next
+freshness check rejects instead of a fresh identity paired with a stale digest.
+Every access to `FILE_HASHES` is serialized by `_hashes_lock`
 (`hsync_server/hashes.py::_hashes_lock`): since the provider routes listing
 lookups here, the map is read from anyio worker threads while the event loop
 mutates it, and the LRU touch/eviction are compound operations.

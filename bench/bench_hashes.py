@@ -4,8 +4,8 @@
 """L1 — server hash-cache micro-benchmark (temp file + seeded FILE_HASHES).
 
 The server serves a SHA-256 digest per file on list/upload/download. Its cache
-maps ``SHA-256(filepath)`` → ``(content_sha256, mtime_ns, size)`` and refuses a
-stale entry whose current stat no longer matches (``hashes.py``). This measures
+maps ``SHA-256(filepath)`` → ``(content_sha256, *content_identity)`` and refuses a
+stale entry whose current identity no longer matches (``hashes.py``). This measures
 the per-file cache wrapper, not the digest computation itself (that is the
 ``hsync-common`` hashing path, already benchmarked there):
 

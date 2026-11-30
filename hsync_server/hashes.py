@@ -13,22 +13,24 @@ path the server lists or accepts, so an unbounded map would grow with the whole
 file population of the host (one entry per file, ~360 bytes each measured).
 """
 
-import hashlib
+import os
 from os import stat as os_stat
 from os import walk
 from pathlib import Path
 from threading import RLock
 
-from hsync_common.hashing import compute_sha256, compute_sha256_async
+from hsync_common.fs_identity import content_identity
+from hsync_common.hashing import compute_sha256, compute_sha256_async, sha256_hex
 from hsync_common.models.dir import is_hidden_dir
 from hsync_common.models.file import is_hidden_file, set_sha256_cache_provider
 
 # In-memory storage for file hashes
-# Maps SHA256(filepath) -> (SHA256(file_content), mtime_ns, ctime_ns, size),
-# ordered least-recently-used first. A plain dict is used (insertion-ordered)
-# rather than OrderedDict, so the map stays a drop-in for callers/tests that
-# rebind it.
-FILE_HASHES: dict[str, tuple[str, int, int, int]] = {}
+# Maps SHA256(filepath) -> (SHA256(file_content), *content_identity), where the
+# identity is the filesystem-aware tuple from
+# ``hsync_common.fs_identity.content_identity``; ordered least-recently-used
+# first. A plain dict is used (insertion-ordered) rather than OrderedDict, so the
+# map stays a drop-in for callers/tests that rebind it.
+FILE_HASHES: dict[str, tuple[str | int, ...]] = {}
 
 # Guards every FILE_HASHES access. Since hsync-common's File.get provider
 # routes listing lookups here, the map is read/mutated from anyio worker threads
@@ -46,10 +48,10 @@ FILE_HASHES_MAX_SIZE: int = 100_000
 
 def _hashed_path_key(filepath: str) -> str:
     """Return the cache key for *filepath* (SHA-256 of the path, privacy)."""
-    return hashlib.sha256(filepath.encode()).hexdigest()
+    return sha256_hex(filepath)
 
 
-def _cache_sha256_hash(hashed_key: str, entry: tuple[str, int, int, int]) -> None:
+def _cache_sha256_hash(hashed_key: str, entry: tuple[str | int, ...]) -> None:
     """Insert/refresh *entry* as most-recently-used, evicting the LRU at the cap."""
     with _hashes_lock:
         # Re-insert so the key becomes most-recently-used: a plain dict
@@ -60,16 +62,21 @@ def _cache_sha256_hash(hashed_key: str, entry: tuple[str, int, int, int]) -> Non
             del FILE_HASHES[next(iter(FILE_HASHES))]  # evict least-recently-used
 
 
+def _store_sha256(filepath: str, sha256sum: str, st: os.stat_result) -> None:
+    """Store *sha256sum* with the identity derived from the caller's *st*."""
+    identity = content_identity(st, filepath)
+    _cache_sha256_hash(_hashed_path_key(filepath), (sha256sum, *identity))
+
+
 def set_sha256_hash(filepath: str, sha256sum: str) -> None:
     """
-    Store a SHA-256 hash for a file path, with its current metadata.
+    Store a SHA-256 hash for a file path, with its current change identity.
 
-    The digest is stored together with the ``(mtime_ns, ctime_ns, size)``
-    observed now, so :func:`get_sha256_hash` can refuse stale entries instead of
-    serving a checksum that no longer describes the file on disk. ``ctime_ns``
-    catches a rewrite that restores mtime and size (``touch -r``-style), which
-    the mtime/size pair alone cannot. A missing/unreadable file is not cached
-    (there is nothing verifiable to attach the digest to).
+    The digest is stored together with the identity from
+    :func:`hsync_common.fs_identity.content_identity` observed now, so
+    :func:`get_sha256_hash` can refuse stale entries instead of serving a
+    checksum that no longer describes the file on disk. A missing/unreadable
+    file is not cached (there is nothing verifiable to attach the digest to).
 
     The file path is hashed with SHA-256 before storage for privacy.
 
@@ -81,20 +88,18 @@ def set_sha256_hash(filepath: str, sha256sum: str) -> None:
         st = os_stat(filepath)
     except OSError:
         return
-    _cache_sha256_hash(
-        _hashed_path_key(filepath),
-        (sha256sum, st.st_mtime_ns, st.st_ctime_ns, st.st_size),
-    )
+    _store_sha256(filepath, sha256sum, st)
 
 
 def get_sha256_hash(filepath: str) -> str | None:
     """
     Retrieve the stored SHA-256 hash for a file path if it is still fresh.
 
-    The cached digest is served only while the file's current
-    ``(mtime_ns, ctime_ns, size)`` match the values captured at caching time; a
-    changed or vanished file returns ``None`` and the stale entry is dropped, so
-    callers recompute instead of trusting an outdated checksum.
+    The cached digest is served only while the file's current change identity
+    (:func:`hsync_common.fs_identity.content_identity`) matches the one captured
+    at caching time; a changed or vanished file returns ``None`` and the stale
+    entry is dropped, so callers recompute instead of trusting an outdated
+    checksum.
 
     Args:
         filepath: Absolute path to the file.
@@ -107,19 +112,19 @@ def get_sha256_hash(filepath: str) -> str | None:
         entry = FILE_HASHES.get(hashed_key)
         if entry is None:
             return None
-        sha256sum, mtime_ns, ctime_ns, size = entry
         try:
             st = os_stat(filepath)
         except OSError:
             del FILE_HASHES[hashed_key]
             return None
-        if (st.st_mtime_ns, st.st_ctime_ns, st.st_size) != (mtime_ns, ctime_ns, size):
+        if entry[1:] != content_identity(st, filepath):
             del FILE_HASHES[hashed_key]
             return None
         # Fresh hit: mark as most-recently-used so it survives LRU eviction.
         FILE_HASHES.pop(hashed_key, None)
         FILE_HASHES[hashed_key] = entry
-        return sha256sum
+        cached = entry[0]
+        return cached if isinstance(cached, str) else None
 
 
 def del_sha256_hash(filepath: str) -> bool:
@@ -158,30 +163,25 @@ def register_sha256_cache_provider() -> None:
     )
 
 
-def _provider_get_sha256(filepath: str, mtime_ns: int, ctime_ns: int, size: int) -> str | None:
+def _provider_get_sha256(filepath: str, identity: tuple[int, ...]) -> str | None:
     """Serve a fresh preloaded digest to ``File.get``."""
     hashed_key = _hashed_path_key(filepath)
     with _hashes_lock:
         entry = FILE_HASHES.get(hashed_key)
         if entry is None:
             return None
-        sha256sum, cached_mtime_ns, cached_ctime_ns, cached_size = entry
-        if (cached_mtime_ns, cached_ctime_ns, cached_size) != (mtime_ns, ctime_ns, size):
+        if entry[1:] != identity:
             FILE_HASHES.pop(hashed_key, None)
             return None
         FILE_HASHES.pop(hashed_key, None)
         FILE_HASHES[hashed_key] = entry  # touch: survive LRU eviction
-        return sha256sum
+        cached = entry[0]
+        return cached if isinstance(cached, str) else None
 
 
-def _provider_set_sha256(
-    filepath: str, sha256sum: str, mtime_ns: int, ctime_ns: int, size: int
-) -> None:
-    """Store a ``File.get`` miss in the server cache with its stat identity."""
-    _cache_sha256_hash(
-        _hashed_path_key(filepath),
-        (sha256sum, mtime_ns, ctime_ns, size),
-    )
+def _provider_set_sha256(filepath: str, sha256sum: str, identity: tuple[int, ...]) -> None:
+    """Store a ``File.get`` miss in the server cache with its change identity."""
+    _cache_sha256_hash(_hashed_path_key(filepath), (sha256sum, *identity))
 
 
 def _provider_invalidate_sha256(filepath: str) -> None:
@@ -239,9 +239,18 @@ def set_sha256_hashes(directory: str) -> int:
         for file in files:
             file_path = f"{root}/{file}"  # string concat: no Path object per entry
             # Skip hidden files using is_hidden_file
-            if not is_hidden_file(file_path):
-                sha256 = compute_sha256(file_path)
-                set_sha256_hash(file_path, sha256)
-                file_count += 1
+            if is_hidden_file(file_path):
+                continue
+            # Stat before hashing so the stored identity describes the content
+            # the digest was computed from: a change during a long hash then
+            # leaves an entry the next get_sha256_hash rejects, never a fresh
+            # identity paired with a stale digest.
+            try:
+                st = os_stat(file_path)
+            except OSError:
+                continue
+            sha256 = compute_sha256(file_path)
+            _store_sha256(file_path, sha256, st)
+            file_count += 1
 
     return file_count

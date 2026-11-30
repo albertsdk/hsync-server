@@ -274,6 +274,36 @@ class TestSetSHA256Hashes:
             # Only new file should be present
             assert len(hashes.FILE_HASHES) == 1
 
+    def test_preload_does_not_pair_a_new_identity_with_a_stale_digest(self, tmp_path, monkeypatch):
+        """A change during the preload hash must leave no served stale digest.
+
+        Regression: the preload used to hash first and stat afterwards, so a
+        file changed mid-hash was stored under the *new* identity with the *old*
+        digest — a fresh-looking entry that served stale content. Statting before
+        the hash leaves an entry the next freshness check rejects.
+        """
+        hashes.FILE_HASHES = {}
+        root = tmp_path / "bucket"
+        root.mkdir()
+        target = root / "f.txt"
+        target.write_bytes(b"AAAAAAAA")
+
+        real_compute = hashes.compute_sha256
+
+        def compute_then_rewrite(path):
+            digest = real_compute(path)
+            # Same-size rewrite after the digest was read, before the identity
+            # would be captured under the old ordering.
+            with open(path, "wb") as handle:
+                handle.write(b"BBBBBBBB")
+            return digest
+
+        monkeypatch.setattr(hashes, "compute_sha256", compute_then_rewrite)
+
+        assert hashes.set_sha256_hashes(str(root)) == 1
+        # The stale digest must never be served for the changed file.
+        assert hashes.get_sha256_hash(str(target)) is None
+
 
 class TestListingHashCacheBridge:
     """The listing shares the preloaded cache through hsync-common's provider.

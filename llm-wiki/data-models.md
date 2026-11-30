@@ -26,9 +26,10 @@ process-local state and the installation SQLite store.
 | Version stores (per bucket) | `versions.py` cache | process memory + SQLite | per-bucket DB `server/<bucket>.db` (`versions` table) |
 | Accounts + membership | `auth_store/` | SQLite | global `server/auth.db` (`clients`, `bucket_members` tables) |
 
-The SHA-256 cache maps `sha256(filepath) -> (file_sha256, mtime_ns, ctime_ns, size)`: a
-cached digest is served only while the file's current metadata matches the
-captured pair, otherwise the entry is dropped and callers recompute (see
+The SHA-256 cache maps `sha256(filepath) -> (file_sha256, *content_identity)`: a
+cached digest is served only while the file's current identity
+(`hsync_common.fs_identity.content_identity`) matches the captured one, otherwise
+the entry is dropped and callers recompute (see
 [modules/infrastructure.md](modules/infrastructure.md) — Hash cache).
 
 ## Accounts and membership (`auth_store/`)
