@@ -95,7 +95,10 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
   `enforce_quota=True` — the two self-service paths, `POST /buckets` and the
   upload auto-create — and skipped by the admin CLI and the admin
   create-on-behalf endpoint. The check runs before `mkdir`, so a refusal leaves
-  no directory behind.
+  no directory behind. It is a **policy** cap, not a hard invariant: two
+  creations racing across processes (a second worker, the admin CLI) can both
+  read the same count and land one bucket over — the same count-then-create
+  window the endpoint always had.
 - Filesystem + ownership logic lives in `bucket_provisioning.py`, the single
   path shared by the REST endpoint AND the local admin CLI
   (`admin bucket create` / `admin bucket delete`, `__main__.py`):
