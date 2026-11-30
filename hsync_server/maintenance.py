@@ -371,8 +371,6 @@ def prune_orphaned_backups(
             # Only a surviving primary can identify a compact snapshot for pruning.
             primary = entry
             path = Path(transfer_sidecar(primary, BACKUP_SUFFIX))
-            if path.name.endswith(BACKUP_SUFFIX):
-                continue  # The legacy snapshot is visited in its own right.
         else:
             continue
         if not _is_stale_regular(path, cutoff) or not primary.exists():
