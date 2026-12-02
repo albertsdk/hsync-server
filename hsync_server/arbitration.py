@@ -23,9 +23,9 @@ per path by the caller via :class:`hsync_server.file_lock_manager.FileLockManage
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
+from hsync_common.hashing import sha256_hex
 from hsync_common.models.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
@@ -54,7 +54,7 @@ def conflicted_copy_name(file_location: str, cid: str | None, ts: str) -> str:
     if not needs_compact_name(Path(proposed).name):
         return proposed
     path = Path(file_location)
-    digest = hashlib.sha256(path.name.encode("utf-8")).hexdigest()
+    digest = sha256_hex(path.name)
     compact = canonical_copy_name(str(path.with_name(digest)), cid, ts)
     if needs_compact_name(Path(compact).name, path.suffix):
         return compact

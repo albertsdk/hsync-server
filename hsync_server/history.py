@@ -30,10 +30,9 @@ from hsync_common.constants import (
     HISTORY_DIRNAME,
     HISTORY_ENTRY_FILENAME,
     HISTORY_REASONS,
-    PARTIAL_DOWNLOAD_SUFFIX,
 )
 from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT
-from hsync_common.fs import atomic_write_text
+from hsync_common.fs import atomic_copy, atomic_write_text
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.history import (
     HistoryEntry,
@@ -45,7 +44,6 @@ from hsync_common.models.history import (
 )
 from hsync_common.models.trash import is_safe_relpath
 from hsync_common.models.version import relpath_in_bucket
-from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
 from hsync_server.config import get_state_dir
@@ -140,9 +138,7 @@ def capture_file(
             os.link(src, payload)
         except OSError:
             # Another volume (or a filesystem without links): copy the bytes.
-            partial = transfer_sidecar(payload, PARTIAL_DOWNLOAD_SUFFIX)
-            shutil.copy2(src, partial)
-            os.replace(partial, payload)
+            atomic_copy(src, payload)
     except (OSError, ValueError):
         # Without its record the directory is unreadable garbage; leaving it
         # would inflate the store until a prune sweep found it.

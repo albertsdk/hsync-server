@@ -16,7 +16,6 @@ Consumers: ``hsync_server.routers`` (auth_router), ``hsync_server.api``
 
 from __future__ import annotations
 
-import hashlib
 import threading
 import time
 from dataclasses import dataclass
@@ -24,6 +23,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from hsync_common.hashing import sha256_hex
 from loguru import logger as log
 
 from hsync_server.auth_store import (
@@ -76,7 +76,7 @@ _cache_lock = threading.Lock()
 
 
 def _cache_key(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return sha256_hex(token)
 
 
 def _cache_get(token: str) -> tuple[str, int, str, str] | None:

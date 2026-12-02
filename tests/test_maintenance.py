@@ -207,3 +207,30 @@ class TestDeletePathState:
         assert removed is not None  # the model belongs to the link path
         assert not os.path.lexists(link)
         assert target.read_bytes() == b"payload"
+
+
+def test_copy_payload_publishes_and_cleans_the_partial(tmp_path):
+    payload = tmp_path / "payload.bin"
+    payload.write_bytes(b"restored")
+    destination = tmp_path / "sub" / "target.bin"
+
+    maintenance._copy_payload(payload, destination)
+
+    assert destination.read_bytes() == b"restored"
+    assert not list(destination.parent.glob("*.part"))
+
+
+def test_copy_payload_cleans_the_partial_on_failure(tmp_path, monkeypatch):
+    payload = tmp_path / "payload.bin"
+    payload.write_bytes(b"restored")
+    destination = tmp_path / "target.bin"
+
+    def _boom(*_a, **_k):
+        raise OSError("simulated copy failure")
+
+    monkeypatch.setattr("hsync_common.fs.shutil.copy2", _boom)
+    with pytest.raises(OSError):
+        maintenance._copy_payload(payload, destination)
+
+    assert not destination.exists()
+    assert not list(tmp_path.glob("*.part"))

@@ -18,7 +18,6 @@ publish does, or the next sync cycle would treat the restored path as deleted.
 from __future__ import annotations
 
 import os
-import shutil
 import stat as stat_module
 import time
 from collections.abc import Iterator
@@ -29,8 +28,8 @@ from pathlib import Path
 from hsync_common.constants import (
     HISTORY_REASON_DELETE,
     HISTORY_REASON_OVERWRITE,
-    PARTIAL_DOWNLOAD_SUFFIX,
 )
+from hsync_common.fs import atomic_copy
 from hsync_common.hashing import compute_sha256
 from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, tick_vclock
 from hsync_common.models.file import File as LocalFile
@@ -116,24 +115,13 @@ class RestoreOutcome:
 
 
 def _copy_payload(payload: Path, destination: Path) -> None:
-    """Copy *payload* to *destination* through a flushed ``.part`` sibling.
+    """Copy *payload* to *destination* atomically.
 
-    The rename publishes a complete file, so a listing (which skips ``.part``)
-    never sees a half-written restore, and a crash leaves the transient artifact
-    rather than a truncated destination.
+    The rename publishes a complete file, so a listing (which skips the ``.part``
+    sidecar) never sees a half-written restore, and a crash leaves the transient
+    artifact rather than a truncated destination.
     """
-    partial = Path(transfer_sidecar(destination, PARTIAL_DOWNLOAD_SUFFIX))
-    try:
-        with payload.open("rb") as reader, partial.open("wb") as writer:
-            shutil.copyfileobj(reader, writer, length=1024 * 1024)
-            writer.flush()
-            os.fsync(writer.fileno())
-        os.replace(partial, destination)
-    except OSError:
-        # The destination is untouched, so the failed attempt must not leave a
-        # transient artifact behind for the next sweep to guess about.
-        partial.unlink(missing_ok=True)
-        raise
+    atomic_copy(payload, destination)
 
 
 def _apply_entry_metadata(destination: Path, entry: HistoryEntry) -> None:
