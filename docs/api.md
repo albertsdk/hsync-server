@@ -275,7 +275,34 @@ per-operation:
 |--------|----------|-------------|------|
 | `GET` | `/health` | Health check (empty `200 OK`) | No |
 | `GET` | `/metrics` | Prometheus metrics | Yes (any account) |
-| `GET` | `/api/v1/time` | Server timestamp for client clock sync | No |
+| `GET` | `/api/v1/time` | The server's clock anchor for group-wide clock sync (see [Clock sync](#clock-sync)) | No |
+
+### Clock sync
+
+`GET /api/v1/time` answers the body shared by every HSYNC time authority — the
+sync server here, the elected p2p master in a LAN group:
+
+```json
+{
+  "timestamp": 1767225600.125,
+  "reference": "server",
+  "uncertainty_s": null,
+  "age_s": null
+}
+```
+
+`reference` names what anchors the *answering node's* clock (`server`, `ntp`,
+`rendezvous`, or `null` when it cannot vouch for it); `uncertainty_s` and
+`age_s` are the answering node's own measurement error and its age, present
+exactly for `ntp`/`rendezvous`. The server is the reference by definition, so it
+answers `server` with both fields `null`. Clients derive the offset from their
+own round trip (`t1` before the request, `t3` after it) and never from this
+value alone.
+
+The response schema is published in the committed OpenAPI snapshot
+(`hsync-common/hsync_common/protocol/rest/openapi.json`) and generated from the
+shared model (`hsync_common.models.time.time_sync_reply_schema`), so the
+contract has one owner and the snapshot drift test pins it.
 
 ## Request/Response Examples
 
@@ -439,11 +466,18 @@ GET /api/v1/time HTTP/1.1
 **Response (200 OK):**
 ```json
 {
-  "timestamp": 1737000000.123
+  "timestamp": 1737000000.123,
+  "reference": "server",
+  "uncertainty_s": null,
+  "age_s": null
 }
 ```
 
-Unix epoch seconds. Clients use this for NTP-like clock-offset estimation.
+Unix epoch seconds plus the anchor that produced them. `reference` is what
+anchors the answering node's clock (`server` here, `ntp`/`rendezvous` for a p2p
+master, `null` when it cannot vouch for it); `uncertainty_s` and `age_s` are that
+measurement's error and age, present exactly for the measured anchors. Clients
+use the reply for NTP-like clock-offset estimation against their own round trip.
 
 ## WebSocket API
 

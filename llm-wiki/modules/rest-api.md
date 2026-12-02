@@ -61,6 +61,16 @@ client mirrors cannot drift.
 `HEALTH_MAX_PROBE_BYTES`, `hsync_server/api/health.py::HEALTH_MAX_PROBE_BYTES`): it returns that many NUL bytes so
 the client's autotune can measure throughput (`measure_bandwidth_active`).
 
+`GET /api/v1/time` answers the shared time-authority contract
+(`hsync_common/models/time.py::TimeSyncReply`): `timestamp`, `reference`
+(`"server"` here — the server *is* the reference), `uncertainty_s: null` and
+`age_s: null`. The p2p master answers the same body naming the anchor it
+measured itself (`hsync-common/docs/p2p-protocol.md`, *Time authority*). The
+route publishes the model's own JSON Schema
+(`hsync_common/models/time.py::time_sync_reply_schema` via
+`hsync_server/api/health.py::_TIME_SYNC_REPLY_RESPONSE`) in the committed
+OpenAPI snapshot, and `tests/test_openapi_contract.py` pins route ↔ SSOT.
+
 **Bucket creation is explicit.** Only the upload endpoint creates a missing
 bucket on the fly (`hsync_server/api/authz.py::ensure_bucket_access`); every
 other bucket-scoped endpoint calls `hsync_server/api/authz.py::check_bucket_access`,

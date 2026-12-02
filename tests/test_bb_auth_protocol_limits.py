@@ -102,11 +102,15 @@ class TestAuthAndProtocol:
         # When requesting the server time
         r = bb_http.get("/api/v1/time")
 
-        # Then a numeric timestamp is returned
+        # Then the shared time-authority body is returned: a numeric timestamp
+        # and the reference the client must adopt
         assert r.status_code == 200
-        ts = r.json()["timestamp"]
-        assert isinstance(ts, (int, float))
-        assert ts > 0
+        body = r.json()
+        assert isinstance(body["timestamp"], (int, float))
+        assert body["timestamp"] > 0
+        assert body["reference"] == "server"
+        assert body["uncertainty_s"] is None
+        assert body["age_s"] is None
 
 
 class TestRateLimits:

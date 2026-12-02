@@ -609,7 +609,7 @@ class TestHealthCoverageGaps:
 
     @pytest.mark.asyncio
     async def test_time_endpoint_unit(self):
-        """The /api/v1/time endpoint returns a timestamp."""
+        """The /api/v1/time body is the shared time-authority contract."""
         from hsync_server.api.health import get_time
 
         response = await get_time()
@@ -617,7 +617,11 @@ class TestHealthCoverageGaps:
         import json
 
         data = json.loads(response.body.decode())
-        assert "timestamp" in data
+        assert isinstance(data["timestamp"], float)
+        # The server *is* the reference: it names itself and measures nothing.
+        assert data["reference"] == "server"
+        assert data["uncertainty_s"] is None
+        assert data["age_s"] is None
 
 
 # ---------------------------------------------------------------------------

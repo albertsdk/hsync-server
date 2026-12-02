@@ -12,6 +12,7 @@ This module provides:
 import time
 
 from fastapi.responses import JSONResponse, PlainTextResponse
+from hsync_common.models.time import TimeSyncReply, WireReference, time_sync_reply_schema
 from hsync_common.protocol.rest import REST_HEALTH_PATH, REST_TIME_PATH
 from loguru import logger as log
 
@@ -22,6 +23,15 @@ from hsync_server.routers import public_router
 # Kept at the client autotune default (256 KB) — the autotune probe is
 # unauthenticated by design, so the cap is the mitigation.
 HEALTH_MAX_PROBE_BYTES = 256 * 1024  # 256 KB
+
+# The time response schema is published in the committed OpenAPI snapshot, but
+# hsync-common owns the shape: the field list and the accepted ``reference``
+# values are derived from the shared model, so the server never restates the
+# contract (and the snapshot drift test pins the result).
+_TIME_SYNC_REPLY_RESPONSE: dict[str, object] = {
+    "description": "The server's clock anchor (shared time-authority body)",
+    "content": {"application/json": {"schema": time_sync_reply_schema()}},
+}
 
 
 @public_router.get(
@@ -53,20 +63,28 @@ async def root(size: int = 0) -> str:
 @public_router.get(
     REST_TIME_PATH,
     name="Clock synchronization endpoint",
+    responses={200: _TIME_SYNC_REPLY_RESPONSE},
 )
 async def get_time() -> JSONResponse:
-    """
-    Return the server's current timestamp for clock synchronization.
+    """Serve the server's clock anchor to every client.
 
-    Clients use this endpoint to calculate clock offset via round-trip
-    measurement (NTP-like): the client records T1 before the request,
-    the server returns T2, and the client records T3 after the response.
-    Offset = T2 - (T1 + RTT/2), where RTT = T3 - T1.
+    The sync server *is* the group's time reference, so it reports
+    ``reference: server`` and no measurement of its own: ``uncertainty_s`` and
+    ``age_s`` are null. Clients still compute the offset from their own
+    round-trip (T1 before the request, T3 after it) and never from this value
+    alone; the shared body is
+    ``hsync_common.models.time.TimeSyncReply``, the same one the p2p master
+    answers, so a client reads trust from one field in both modes.
 
-    Returns:
-        JSON with ``{"timestamp": <float>}`` (Unix epoch seconds).
+    The endpoint is public: a client needs a reference before it holds a
+    bucket-scoped credential.
+
+    Consumers: ``hsync-client`` (``timesync.probe_authority_clock_offset``),
+    ``hsync-android`` (``TimeSync`` / ``HsyncApi.getServerTime``).
     """
-    return JSONResponse({"timestamp": time.time()})
+    return JSONResponse(
+        TimeSyncReply(timestamp=time.time(), reference=WireReference.SERVER).to_wire()
+    )
 
 
 log.info(f"Module {__name__} loaded")

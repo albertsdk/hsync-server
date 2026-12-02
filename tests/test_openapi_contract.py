@@ -32,3 +32,11 @@ class TestOpenApiContract:
             "from the committed snapshot. Regenerate it with:\n"
             "  poetry run python scripts/export_openapi.py"
         )
+
+    def test_the_time_response_publishes_the_shared_schema(self):
+        """The time body is documented by the SSOT schema, never restated here."""
+        from hsync_common.models.time import time_sync_reply_schema
+        from hsync_common.protocol.rest import REST_TIME_PATH
+
+        response = app.openapi()["paths"][REST_TIME_PATH]["get"]["responses"]["200"]
+        assert response["content"]["application/json"]["schema"] == time_sync_reply_schema()
