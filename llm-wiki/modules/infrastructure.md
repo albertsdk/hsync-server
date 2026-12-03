@@ -64,6 +64,13 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   (`hsync_common` constants), so the server has no min-file-size / change-ratio
   knobs).
 - Validation sets: `VALID_LOG_LEVELS` (`hsync_server/config.py::VALID_LOG_LEVELS`), `VALID_LOG_FORMATS` (`hsync_server/config.py::VALID_LOG_FORMATS`).
+- Storage roots in the test suite: modules import the accessors by name
+  (`from hsync_server.config import get_state_dir`), so patching `config` alone
+  leaves the alias in `history.py`/`history_maintenance.py`/`state_maintenance.py`
+  pointing at the checkout. `tests/conftest.py::_isolate_config_accessors` rebinds
+  every loaded `hsync_server.*` module that still holds the original function, and
+  `tests/conftest.py::no_tests_touch_real_repo_state` fails a test that writes to
+  the checkout's `state/` tree or `buckets/` anyway.
 - Admin-key validity (64 lowercase hex) enforced by a field_validator at load
   time; the `lifespan` creates the built-in admin account (`hsync_server/main.py::lifespan`).
 - Response disclosure: `expose_version_headers` (`hsync_server/config.py::Settings.expose_version_headers`

@@ -18,6 +18,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 from fastapi import FastAPI
+from hsync_common.constants import HISTORY_DIRNAME, SERVER_STATE_SUBDIR
 from httpx import ASGITransport, AsyncClient
 
 # Set test configuration before importing app.
@@ -93,24 +94,46 @@ _REAL_STATE_DIR = _REPO_ROOT / "state"
 _REAL_BUCKETS_DIR = _REPO_ROOT / "buckets"
 
 
-def _real_db_snapshot() -> tuple[tuple[str, tuple[int, int]], ...] | None:
-    """Snapshot the repo's real ``state/server/`` DB files (name + size + mtime).
+def _real_state_snapshot() -> tuple[tuple[str, int, int, int], ...]:
+    """Snapshot the repo's real ``state/`` tree (path, kind, size, mtime).
 
-    Returns ``None`` when the directory does not exist (nothing to protect).
-    Read-only: only ``stat``, never opens the files, so taking the snapshot can
-    never create ``-wal``/``-shm`` side files in the real state dir.
+    Read-only: only ``stat``, never ``open``, so taking the snapshot can never
+    create ``-wal``/``-shm`` side files in the real state dir. Depth stops at two
+    levels — ``state/<name>``, ``state/history/<bucket>`` and
+    ``state/server/*.db`` — because a directory's mtime already changes when a
+    child is created or removed, so new history entries and new DBs are caught
+    while every test pays only a handful of stats.
     """
-    directory = _REAL_STATE_DIR / "server"
-    if not directory.is_dir():
-        return None
+    if not _REAL_STATE_DIR.is_dir():
+        return ()
+    entries: list[tuple[str, int, int, int]] = []
     try:
-        entries = []
-        for path in sorted(directory.rglob("*.db")):
+        for path in sorted(_REAL_STATE_DIR.iterdir()):
             st = path.stat()
-            entries.append((str(path.relative_to(_REAL_STATE_DIR)), (st.st_size, st.st_mtime_ns)))
-        return tuple(entries)
+            entries.append((path.name, int(path.is_dir()), st.st_size, st.st_mtime_ns))
+        history_dir = _REAL_STATE_DIR / HISTORY_DIRNAME
+        if history_dir.is_dir():
+            for bucket_dir in sorted(history_dir.iterdir()):
+                if not bucket_dir.is_dir():
+                    continue
+                entries.append(
+                    (
+                        f"{HISTORY_DIRNAME}/{bucket_dir.name}",
+                        1,
+                        len(list(bucket_dir.iterdir())),
+                        bucket_dir.stat().st_mtime_ns,
+                    )
+                )
+        server_dir = _REAL_STATE_DIR / SERVER_STATE_SUBDIR
+        if server_dir.is_dir():
+            for db in sorted(server_dir.rglob("*.db")):
+                st = db.stat()
+                entries.append(
+                    (str(db.relative_to(_REAL_STATE_DIR)), 0, st.st_size, st.st_mtime_ns)
+                )
     except OSError:  # pragma: no cover - defensive
-        return None
+        pass
+    return tuple(entries)
 
 
 def _real_buckets_snapshot() -> frozenset[str]:
@@ -130,22 +153,23 @@ def no_tests_touch_real_repo_state(
     state dir and buckets dir; the black-box harness scrubs ``HSYNC_*`` and
     points the subprocess server at temp dirs too. This fixture is the safety
     net for the residual risk: if any code path still resolves to the repo's
-    real ``state/server/`` DBs (or creates directories under ``buckets/``),
-    the logical snapshot changes and the offending test fails instead of
-    silently leaving test buckets behind (see the ``bb-*`` ghost rows that
+    real ``state/`` tree — the per-bucket DBs, but also the history store and the
+    server cid file — or creates directories under ``buckets/``, the snapshot
+    changes and the offending test fails instead of silently leaving test data
+    behind (see the ``bb-*`` ghost rows and the 40 MB ``state/history`` that
     motivated it).
     """
-    before_db = _real_db_snapshot()
+    before_state = _real_state_snapshot()
     before_buckets = _real_buckets_snapshot()
     yield
-    after_db = _real_db_snapshot()
+    after_state = _real_state_snapshot()
     after_buckets = _real_buckets_snapshot()
-    if after_db != before_db:
+    if after_state != before_state:
+        changed = sorted({entry[0] for entry in set(after_state) ^ set(before_state)})
         pytest.fail(
-            f"{request.node.nodeid} mutated the repository's real "
-            f"{_REAL_STATE_DIR}/server/ state DBs. "
-            "Tests must use the isolated tmp dirs provided by the fast_scrypt fixture "
-            "or scrub HSYNC_* in subprocess servers."
+            f"{request.node.nodeid} mutated the repository's real {_REAL_STATE_DIR} "
+            f"(changed: {', '.join(changed)}). Tests must use the isolated tmp dirs "
+            "provided by the fast_scrypt fixture or scrub HSYNC_* in subprocess servers."
         )
     if after_buckets != before_buckets:
         pytest.fail(
@@ -172,6 +196,67 @@ def deterministic_cli_output(monkeypatch: pytest.MonkeyPatch) -> None:
     import typer.rich_utils as rich_utils
 
     monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", False, raising=False)
+
+
+_CONFIG_ACCESSORS = ("get_state_dir", "get_buckets_path")
+
+# Modules that alias a config accessor with ``from ... import``. They are not
+# guaranteed to be imported when the isolation fixture runs, so they are loaded
+# before the sweep; the sweep itself matches by identity and therefore also
+# covers a module added later.
+_ACCESSOR_ALIAS_MODULES = (
+    "hsync_server.auth",
+    "hsync_server.versions",
+    "hsync_server.history",
+    "hsync_server.history_maintenance",
+    "hsync_server.state_maintenance",
+    "hsync_server.api.authz",
+    "hsync_server.api.buckets",
+    "hsync_server.api.utils",
+    "hsync_server.api.events",
+    "hsync_server.api.members",
+    "hsync_server.api.files.upload",
+    "hsync_server.api.files.list",
+    "hsync_server.api.files.permissions",
+    "hsync_server.api.files.delete",
+    "hsync_server.api.files.rename",
+    "hsync_server.api.files.download",
+    "hsync_server.api.files.delta.apply",
+    "hsync_server.api.files.delta.tokens",
+    "hsync_server.api.admin",
+    "hsync_server.bucket_provisioning",
+)
+
+
+def _isolate_config_accessors(monkeypatch: pytest.MonkeyPatch, state: str, buckets: str) -> None:
+    """Point every module's ``get_state_dir``/``get_buckets_path`` at temp dirs.
+
+    A module that does ``from hsync_server.config import get_state_dir`` keeps
+    its own binding, so patching ``hsync_server.config`` alone left
+    ``hsync_server.history`` resolving the repository's real state dir and the
+    suite wrote its preserved versions into ``<repo>/state/history``. Matching on
+    the function object (not on a hand-kept list) keeps a module that starts
+    aliasing an accessor isolated without touching this helper.
+    """
+    import hsync_server.config as config
+
+    for mod_name in _ACCESSOR_ALIAS_MODULES:
+        try:
+            __import__(mod_name)
+        except ImportError:  # pragma: no cover - defensive
+            pass
+
+    replacements = {
+        "get_state_dir": (config.get_state_dir, lambda: state),
+        "get_buckets_path": (config.get_buckets_path, lambda: buckets),
+    }
+    for name, module in list(sys.modules.items()):
+        if name != "hsync_server" and not name.startswith("hsync_server."):
+            continue
+        for attr in _CONFIG_ACCESSORS:
+            original, value = replacements[attr]
+            if getattr(module, attr, None) is original:
+                monkeypatch.setattr(module, attr, value, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -213,33 +298,7 @@ def fast_scrypt(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
     os.makedirs(buckets, exist_ok=True)
 
     # Patch get_state_dir and get_buckets_path everywhere they're imported.
-    for mod_name, attr, val in [
-        ("hsync_server.config", "get_state_dir", lambda: state),
-        ("hsync_server.config", "get_buckets_path", lambda: buckets),
-        ("hsync_server.auth", "get_buckets_path", lambda: buckets),
-        ("hsync_server.versions", "get_state_dir", lambda: state),
-        ("hsync_server.api.authz", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.buckets", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.utils", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.events", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.members", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.upload", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.list", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.permissions", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.delete", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.rename", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.download", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.delta.apply", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.files.delta.tokens", "get_buckets_path", lambda: buckets),
-        ("hsync_server.api.admin", "get_buckets_path", lambda: buckets),
-        ("hsync_server.bucket_provisioning", "get_buckets_path", lambda: buckets),
-    ]:
-        try:
-            mod = __import__(mod_name, fromlist=[attr])
-            if hasattr(mod, attr):
-                monkeypatch.setattr(mod, attr, val)
-        except ImportError:
-            pass
+    _isolate_config_accessors(monkeypatch, state, buckets)
 
     # --- Clear caches ---
     from hsync_server.auth import reset_auth_cache as _reset_auth_cache

@@ -113,6 +113,12 @@ tombstone and the unlink) and into both publish paths
 before the atomic `replace`), so an overwrite and a deletion both leave a
 recoverable copy.
 
+The store root is `hsync_server/history.py::_root` (`<state dir>/history`), and the
+state dir of a source checkout is `<repo>/state`. The suite therefore isolates the
+accessors (`tests/conftest.py::_isolate_config_accessors`) and
+`tests/test_state_isolation.py` fails if any loaded module resolves the repository
+root again.
+
 ## On-disk layout
 
 ```
