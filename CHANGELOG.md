@@ -7,18 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The startup hash preload (`set_sha256_hashes`) stats each file before hashing,
-  so a file changed during the hash is no longer stored under a fresh identity
-  with a stale digest.
-
-### Changed
-
-- The hash-cache identity follows the filesystem via
-  `hsync_common.fs_identity.content_identity`.
-
-## [1.2.0]
+## [1.2.0] - 2026-12-05
 
 ### Added
 
@@ -43,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The hash-cache identity follows the filesystem via
+  `hsync_common.fs_identity.content_identity`.
 - Upload arbitration orders concurrent uploads by the advertised corrected mtimes
   (a fixed one-second guard; content identity within it). The receiver's own clock
   trust never gates it: a host that cannot vouch for its clock already advertises
@@ -69,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The startup hash preload (`set_sha256_hashes`) stats each file before hashing,
+  so a file changed during the hash is no longer stored under a fresh identity
+  with a stale digest.
 - Upload, resume and overwrite files with names up to 255 UTF-8 bytes without exceeding the filesystem limit for temporary files.
 - `DELETE …/files` prunes the directory the deletion emptied (and its emptied
   ancestors) instead of keeping it as an intentional empty folder, so a folder a
