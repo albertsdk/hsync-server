@@ -31,7 +31,7 @@ from hsync_common.permissions import is_valid_octal_permissions, sanitize_remote
 from hsync_common.protocol.rest import REST_FILES_PERMISSIONS_SUFFIX, rest_bucket_template
 from loguru import logger as log
 
-from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.authz import bucket_path, check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import update_file_timestamp
 from hsync_server.api.utils import (
@@ -40,7 +40,6 @@ from hsync_server.api.utils import (
     set_permissions,
 )
 from hsync_server.auth import AuthContext, verify_api_key
-from hsync_server.config import get_buckets_path
 from hsync_server.constants import ActionLabel
 from hsync_server.exceptions import (
     ConflictError,
@@ -127,13 +126,16 @@ async def apply_metadata_to_existing_file(
     # re-emit the (unchanged) file as a `modified` event so they apply
     # just the metadata (their content dedup sees the same hash).
     if changed:
+        # One validated path for this whole block: ``bucket_path`` refuses a
+        # malformed name with the same 400 the REST gate raises.
+        bucket_directory = str(bucket_path(bucket))
         # Record the metadata change as a real causal version. Without this the
         # version store keeps the old corrected mtime and clock, so every later
         # sync re-detects the divergence and re-sends the metadata (churn) and
         # the listing advertises stale metadata. The content hash is unchanged.
         record_version(
             bucket,
-            _bucket_dir(bucket),
+            bucket_directory,
             file_location,
             base_hash=get_sha256_hash(file_location) or "",
             vclock=vclock,
@@ -147,18 +149,13 @@ async def apply_metadata_to_existing_file(
         # pre-existing loop hold is the safer trade-off.
         src = None if is_hidden_file(file_location) else LocalFile.get(file_location)
         if src is not None:
-            src.version = server_version_info(bucket, _bucket_dir(bucket), file_location)
+            src.version = server_version_info(bucket, bucket_directory, file_location)
         if src:
             manager = bucket_manager.get_manager(bucket)
             await manager.send_message(
-                Event(cid, _bucket_dir(bucket), bucket, EventName.modified, src)
+                Event(cid, bucket_directory, bucket, EventName.modified, src)
             )
     return changed
-
-
-def _bucket_dir(bucket: str) -> str:
-    """Return the absolute storage directory for ``bucket``."""
-    return f"{get_buckets_path()}/{bucket}"
 
 
 def _parse_wire_vclock(vclock: str) -> dict[str, int] | None:

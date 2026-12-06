@@ -134,8 +134,8 @@ The rule and its anchors are in [rest-api.md](rest-api.md), Delete section.
 
 The removal is also **authoritative for its subtree**: `handle_deleted_event`
 opens an in-flight window (`hsync-common/hsync_common/deletions.py::begin_tree_delete`, closed in
-`finally`) and removes the tree with `_rmtree_converging`
-(`hsync_server/api/events_handlers/handlers.py::_rmtree_converging`), which
+`finally`) and removes the tree with `rmtree_converging`
+(`hsync-common/hsync_common/fs.py::rmtree_converging`), which
 retries over content a writer already past the gate published. Blocking the
 event loop is not enough on its own — an upload or delta streaming on a worker
 thread writes to the filesystem regardless — so every writer checks the same

@@ -29,12 +29,11 @@ from hsync_common.constants import (
     HISTORY_REASON_DELETE,
     HISTORY_REASON_OVERWRITE,
 )
-from hsync_common.fs import atomic_copy
+from hsync_common.fs import apply_recorded_metadata, atomic_copy
 from hsync_common.hashing import compute_sha256
 from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, tick_vclock
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import invalidate_sha256_cache
-from hsync_common.models.history import HistoryEntry
 from hsync_common.transfer_paths import needs_compact_name, transfer_sidecar
 from loguru import logger as log
 
@@ -124,24 +123,6 @@ def _copy_payload(payload: Path, destination: Path) -> None:
     atomic_copy(payload, destination)
 
 
-def _apply_entry_metadata(destination: Path, entry: HistoryEntry) -> None:
-    """Re-apply the recorded mtime and permission bits (best effort).
-
-    The bytes are already in place; a filesystem without POSIX modes (or one
-    that refuses the timestamp) must not undo a completed restore.
-    """
-    if entry["mtime_ns"] > 0:
-        try:
-            os.utime(destination, ns=(entry["mtime_ns"], entry["mtime_ns"]))
-        except OSError:
-            pass
-    if entry["mode"] and os.name == "posix":
-        try:
-            os.chmod(destination, entry["mode"])
-        except OSError:
-            pass
-
-
 def restore_entry(
     bucket: str,
     entry_id: str,
@@ -215,7 +196,9 @@ def restore_entry(
             )
         destination.parent.mkdir(parents=True, exist_ok=True)
         _copy_payload(item.payload, destination)
-        _apply_entry_metadata(destination, item.entry)
+        apply_recorded_metadata(
+            destination, mtime_ns=item.entry["mtime_ns"], mode=item.entry["mode"]
+        )
     except OSError as exc:
         log.warning(f'history: could not restore "{destination}": {exc}')
         return RestoreOutcome(

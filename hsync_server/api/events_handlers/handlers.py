@@ -15,10 +15,10 @@ This module provides handler functions for different event types:
 from os import remove, rename, unlink
 from os import symlink as os_symlink
 from pathlib import Path
-from shutil import rmtree
 from typing import Any
 
 from hsync_common.deletions import begin_tree_delete, covered_by_tree_delete, end_tree_delete
+from hsync_common.fs import rmtree_converging
 from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File
@@ -70,28 +70,6 @@ def _drop_inside_tree_delete(path: str) -> bool:
         return False
     log.debug(f"[TREE-DELETE] Dropped a write inside an in-flight delete: {path}")
     return True
-
-
-def _rmtree_converging(path: str, attempts: int = 3) -> None:
-    """Remove a tree even when content is written into it mid-removal.
-
-    ``rmtree`` walks depth-first and raises ``ENOTEMPTY`` when an entry appears
-    inside a directory after its children were removed. The in-flight window
-    keeps new writers out, but one already past the gate (a streaming upload on
-    a worker thread) can still land a byte: the delete is the peer's intent, so
-    retry instead of reporting a half-deleted tree as an error.
-    """
-    for attempt in range(attempts):
-        try:
-            rmtree(path, ignore_errors=False)
-            return
-        except FileNotFoundError:
-            # A concurrent request removed the tree first.
-            return
-        except OSError:
-            if attempt == attempts - 1 or not Path(path).exists():
-                raise
-            log.debug(f"[TREE-DELETE] Retrying a recursive delete after a concurrent write: {path}")
 
 
 def _remove_entry(
@@ -279,7 +257,7 @@ async def handle_deleted_event(
                 # (409) while it is open; see hsync_common.deletions.
                 begin_tree_delete(dir_obj.path)
                 try:
-                    _rmtree_converging(dir_obj.path)
+                    rmtree_converging(dir_obj.path)
                 finally:
                     end_tree_delete(dir_obj.path)
             return Event(cid, bucket_dir, bucket, EventName.deleted, dir_obj)

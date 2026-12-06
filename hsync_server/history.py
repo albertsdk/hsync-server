@@ -17,7 +17,6 @@ operation it is trying to make recoverable.
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import stat as stat_module
@@ -32,7 +31,7 @@ from hsync_common.constants import (
     HISTORY_REASONS,
 )
 from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT
-from hsync_common.fs import atomic_copy, atomic_write_text
+from hsync_common.fs import atomic_copy, read_json_record, write_json_record
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.history import (
     HistoryEntry,
@@ -91,11 +90,10 @@ def _mint_entry_id() -> str:
 
 def _write_entry(directory: Path, record: HistoryEntry) -> bool:
     """Write ``entry.json`` atomically; a partial record is never observable."""
-    target = directory / HISTORY_ENTRY_FILENAME
     try:
-        atomic_write_text(target, json.dumps(record, indent=2, sort_keys=True), mode=0o640)
+        write_json_record(directory, HISTORY_ENTRY_FILENAME, record, mode=0o640)
     except OSError:
-        log.warning(f"history: could not write {target}")
+        log.warning(f"history: could not write {directory / HISTORY_ENTRY_FILENAME}")
         return False
     return True
 
@@ -185,11 +183,7 @@ def buckets() -> list[str]:
 
 def _read_entry(directory: Path) -> HistoryEntry | None:
     """Read and parse one entry's record; None when absent or unreadable."""
-    try:
-        raw = json.loads((directory / HISTORY_ENTRY_FILENAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return parse_history_entry(raw)
+    return read_json_record(directory, HISTORY_ENTRY_FILENAME, parse_history_entry)
 
 
 def entry(bucket: str, entry_id: str) -> HistoryItem | None:

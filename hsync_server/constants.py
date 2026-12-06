@@ -22,7 +22,7 @@ from hsync_common.constants import (  # noqa: F401
     HSYNCKEEP_FILENAME,
     is_valid_client_name,
 )
-from hsync_common.ids import CID_ALPHABET, mint_cid
+from hsync_common.ids import CID_ALPHABET, CID_LENGTH, mint_cid
 from hsync_common.labels import ActionLabel  # noqa: F401
 from hsync_common.protocol.handshake import PROTOCOL_VERSION_REST  # noqa: F401
 
@@ -62,17 +62,18 @@ BACKUP_SUFFIX = ".backup"
 # Alphanumeric IDs
 # =============================================================================
 
-# Canonical alphanumeric id alphabet — same shape as the wire CID ([A-Za-z0-9]).
-# The alphabet and the mint are the hsync-common SSOT (``models.event``) so the
-# server account id and the client CID cannot diverge.
+# Canonical alphanumeric id alphabet and length — the same shape as the wire CID
+# ([A-Za-z0-9], CID_LENGTH chars). Alphabet, length and mint are the
+# ``hsync_common.ids`` SSOT, so the server account id and the client CID cannot
+# diverge.
 ACCOUNT_ID_ALPHABET = CID_ALPHABET
-ACCOUNT_ID_LEN = 21
+ACCOUNT_ID_LEN = CID_LENGTH
 
 
 def mint_alnum_id(length: int = ACCOUNT_ID_LEN) -> str:
     """Mint a cryptographically random alphanumeric id of *length* characters.
 
-    Delegates to the shared :func:`hsync_common.models.event.mint_cid` (unbiased
+    Delegates to the shared :func:`hsync_common.ids.mint_cid` (unbiased
     ``secrets.choice`` over the canonical 62-character alphabet).
     """
     return mint_cid(length)

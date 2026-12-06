@@ -41,7 +41,7 @@ def state_dir(tmp_path, monkeypatch) -> Path:
 @pytest.fixture
 def bucket_dir() -> Path:
     """Create the served bucket directory both endpoints check for."""
-    root = Path(admin_api.get_buckets_path()) / BUCKET
+    root = admin_api.bucket_path(BUCKET)
     root.mkdir(parents=True, exist_ok=True)
     return root
 

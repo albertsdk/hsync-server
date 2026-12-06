@@ -61,10 +61,10 @@ class TestConvergingRmtree:
                 raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
             return real_rmtree(path, ignore_errors=ignore_errors)
 
-        from hsync_server.api.events_handlers.handlers import _rmtree_converging
+        from hsync_server.api.events_handlers.handlers import rmtree_converging
 
-        with patch("hsync_server.api.events_handlers.handlers.rmtree", flaky):
-            _rmtree_converging(str(tree))
+        with patch("shutil.rmtree", flaky):
+            rmtree_converging(str(tree))
 
         assert len(calls) == 2
         assert not tree.exists()
@@ -76,13 +76,13 @@ class TestConvergingRmtree:
         def always_failing(path, ignore_errors=False):
             raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
 
-        from hsync_server.api.events_handlers.handlers import _rmtree_converging
+        from hsync_server.api.events_handlers.handlers import rmtree_converging
 
         with (
-            patch("hsync_server.api.events_handlers.handlers.rmtree", always_failing),
+            patch("shutil.rmtree", always_failing),
             pytest.raises(OSError),
         ):
-            _rmtree_converging(str(tree))
+            rmtree_converging(str(tree))
 
 
 class TestDeleteEventOwnsItsWindow:
@@ -97,9 +97,7 @@ class TestDeleteEventOwnsItsWindow:
             seen["covered"] = covered_by_tree_delete(str(tree / "i_o" / "1.mp3"))
             shutil.rmtree(path)
 
-        with patch(
-            "hsync_server.api.events_handlers.handlers._rmtree_converging", observing_rmtree
-        ):
+        with patch("hsync_server.api.events_handlers.handlers.rmtree_converging", observing_rmtree):
             event = await handle_deleted_event({"path": "Music"}, str(tmp_path), "test", CID)
 
         assert event is not None
@@ -117,7 +115,7 @@ class TestDeleteEventOwnsItsWindow:
             raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
 
         with (
-            patch("hsync_server.api.events_handlers.handlers._rmtree_converging", always_failing),
+            patch("hsync_server.api.events_handlers.handlers.rmtree_converging", always_failing),
             pytest.raises(OSError),
         ):
             await handle_deleted_event({"path": "Music"}, str(tmp_path), "test", CID)

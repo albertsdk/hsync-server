@@ -90,7 +90,7 @@ them, the wire protocol is unchanged.
 
 | Symbol | Role |
 | --- | --- |
-| `capture_file` | link-or-copy a regular file into a new entry (`reason` = `overwrite` \| `delete`), write `entry.json` atomically, return the entry id (or `None` on any failure — a recovery copy never aborts the operation) |
+| `capture_file` | link-or-copy a regular file into a new entry (`reason` = `overwrite` \| `delete`), write `entry.json` through the shared envelope (`hsync-common/hsync_common/fs.py::write_json_record`, atomic, 0640), return the entry id (or `None` on any failure — a recovery copy never aborts the operation) |
 | `entry` | one entry by id (`HistoryItem`: the record plus its verified payload path), or `None` when absent or unreadable |
 | `entries` | the bucket's entries, newest first, skipping a damaged record |
 | `prune` | retention by age (`retention_days`) then the oldest over `max_bytes`; the byte budget counts the recorded payload, not the record |

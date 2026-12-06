@@ -96,6 +96,12 @@ the next grace window, while repeated requests within one grace window still
 skip scrypt. `key_prefix` (8 hex) is logged instead of the secret. Wired as a
 router-level dependency on `auth_router`; `require_admin` (`hsync_server/auth.py::require_admin`) gates `admin_router`.
 Bucket membership is enforced by `check_bucket_access` (`hsync_server/api/authz.py::check_bucket_access`).
+Every bucket directory path is built by the one validated helper `bucket_path`
+(`hsync_server/api/authz.py::bucket_path`, no existence check; `bucket_or_404`
+(`hsync_server/api/authz.py::bucket_or_404`) adds the 404), shared by the authz
+gate, the admin history endpoints (`api/admin.py`) and the permissions PATCH
+(`api/files/permissions.py`) — a malformed name is the same 400 wherever a bucket
+is addressed.
 
 ## Rate limiting (`rate_limiter.py`)
 
@@ -299,8 +305,11 @@ per-endpoint checks being too late. `0` disables the cap.
 **Action-label colorization**: the server has no project-local label table.
 `ActionLabel` is re-exported from `hsync_common.labels`
 (`hsync-common/hsync_common/labels.py::ActionLabel`), and the formatter's `message_transform`
-calls `hsync_common.labels.colorize_labels` (via `hsync_server/logger.py::_transform_colored`) so the server's
-log lines are colorized identically to the client's. REST/WS handlers emit
+is the shared `hsync_common.logger.build_message_transform` (`colors=True`) registered as
+`hsync_server/logger.py::_COLORED_MESSAGE_TRANSFORM`, so the server's log lines are
+colorized — and markup-escaped — identically to the client's (the plain/file
+formatter uses the `colors=False` variant, `hsync_server/logger.py::_PLAIN_MESSAGE_TRANSFORM`).
+REST/WS handlers emit
 labels via `ActionLabel.*` (e.g. `[UPLOAD]`/`[DOWNLOAD]` in `api/files/`,
 `[WS]` infra messages in `api/events.py` + `api/connection_manager.py`,
 `[CREATE]`/`[MODIFY]`/`[DELETE]`/`[RENAME]`/`[SYMLINK]`/`[SECURITY]` in the
@@ -396,7 +405,9 @@ tombstone) and the upload publish path
 `reason=overwrite`, before the atomic `replace`).
 
 - `capture_file()` (`hsync_server/history.py::capture_file`) hardlinks the source
-  (copy fallback on another volume), writes `entry.json` atomically at 0640 and
+  (copy fallback on another volume), writes `entry.json` through the shared
+  record envelope (`hsync-common/hsync_common/fs.py::write_json_record`, atomic,
+  0640) and
   returns the entry id. It skips a symlink, a non-regular file and a path outside
   the bucket, and returns `None` instead of raising: a recovery copy must never
   abort the operation it makes recoverable. The link shares the inode with the

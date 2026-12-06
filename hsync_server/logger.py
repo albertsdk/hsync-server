@@ -35,9 +35,9 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from hsync_common.labels import colorize_labels
 from hsync_common.logger import (
     BaseInterceptHandler,
+    build_message_transform,
     build_record_formatter,
     configure_handlers,
 )
@@ -94,9 +94,8 @@ def get_log_format() -> str:
     return get_config_log_format()
 
 
-def _transform_colored(record, message: str) -> str:
-    """Colorize action labels in the message."""
-    return colorize_labels(message, use_colors=True)
+_COLORED_MESSAGE_TRANSFORM = build_message_transform(colors=True)
+_PLAIN_MESSAGE_TRANSFORM = build_message_transform(colors=False)
 
 
 # Format functions sharing the common factory; the server adds the per-request
@@ -122,12 +121,13 @@ def _build_formatters():
     colored = build_record_formatter(
         colored=True,
         extra_fields=("request_id",),
-        message_transform=_transform_colored,
+        message_transform=_COLORED_MESSAGE_TRANSFORM,
         timestamp_formatter=timestamp_formatter,
     )
     plain = build_record_formatter(
         colored=False,
         extra_fields=("request_id",),
+        message_transform=_PLAIN_MESSAGE_TRANSFORM,
         timestamp_formatter=timestamp_formatter,
     )
     return colored, plain

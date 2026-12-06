@@ -32,11 +32,20 @@ from hsync_server.bucket_provisioning import create_bucket
 from hsync_server.config import get_buckets_path
 from hsync_server.exceptions import BucketNotFoundError, ConflictError, InvalidBucketNameError
 
-__all__ = ["bucket_or_404", "check_bucket_access", "ensure_bucket_access"]
+__all__ = ["bucket_or_404", "bucket_path", "check_bucket_access", "ensure_bucket_access"]
 
 
-def _bucket_dir(bucket: str) -> Path:
-    """Return the bucket directory path, rejecting a malformed name (400)."""
+def bucket_path(bucket: str) -> Path:
+    """Return a bucket's storage directory, rejecting a malformed name (400).
+
+    No existence check: a caller that needs the 404 too uses :func:`bucket_or_404`.
+    One definition for every bucket-scoped path build (the authz gate, the admin
+    history endpoints and the permissions PATCH), so a malformed name is refused
+    by the same rule wherever it is addressed.
+
+    Consumers: ``hsync_server/api/authz.py``, ``hsync_server/api/admin.py``
+    (bucket history) and ``hsync_server/api/files/permissions.py``.
+    """
     if not is_valid_bucket(bucket):
         raise InvalidBucketNameError(details={"bucket": bucket})
     return Path(get_buckets_path()) / bucket
@@ -49,7 +58,7 @@ def bucket_or_404(bucket: str) -> Path:
     400 and a missing directory a 404, so the callers agree on the two
     rejections before applying their own authorization decision.
     """
-    bucket_dir = _bucket_dir(bucket)
+    bucket_dir = bucket_path(bucket)
     if not bucket_dir.exists():
         raise BucketNotFoundError(details={"bucket": bucket})
     return bucket_dir
@@ -83,7 +92,7 @@ def ensure_bucket_access(bucket: str, ctx: AuthContext) -> None:
     If the directory already exists, this is equivalent to
     :func:`check_bucket_access`.
     """
-    if not _bucket_dir(bucket).exists():
+    if not bucket_path(bucket).exists():
         try:
             create_bucket(bucket, owner_account_id=ctx.id, owner_name=ctx.name, enforce_quota=True)
         except ConflictError:

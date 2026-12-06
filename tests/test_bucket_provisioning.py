@@ -106,7 +106,7 @@ class _RacePath:
 
 
 def _racy_bucket_dir(real_root: Path) -> Callable[[str], _RacePath]:
-    """Return a ``_bucket_dir`` replacement that misses the first check."""
+    """Return a ``bucket_path`` replacement that misses the first check."""
     seen: dict[str, _RacePath] = {}
 
     def _resolve(name: str) -> _RacePath:
@@ -144,7 +144,7 @@ class TestCreationRace:
         store.set_owner_on_create(bucket, owner_id)
 
         loser = AuthContext(id="race-loser-id", name="race-loser", role="client", key_generation=1)
-        monkeypatch.setattr(authz, "_bucket_dir", _racy_bucket_dir(_buckets_root()))
+        monkeypatch.setattr(authz, "bucket_path", _racy_bucket_dir(_buckets_root()))
 
         with pytest.raises(BucketNotFoundError):
             authz.ensure_bucket_access(bucket, loser)

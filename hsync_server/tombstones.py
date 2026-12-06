@@ -21,8 +21,10 @@ from hsync_common.models.file import File
 from hsync_common.models.tombstone import (
     MarkerSnapshot,
     TombstoneStore,
+    clear_deletion_marker,
     destination_mutated,
     marker_snapshot,
+    record_deletion_marker,
     relpath_in_bucket,
 )
 from loguru import logger as log
@@ -89,16 +91,14 @@ def record_deletion(
     if not relpath:
         return
     with _registry.lock(bucket):
-        store = get_tombstone_store(bucket)
-        store.record(
+        record_deletion_marker(
+            get_tombstone_store(bucket),
             relpath,
             sha256sum=sha256sum,
             origin_cid=origin_cid,
             prev_vclock=prev_vclock,
             timestamp=timestamp,
         )
-        store.prune()
-        store.save()
 
 
 def clear_deletion(bucket: str, bucket_dir: str, abs_path: str) -> None:
@@ -111,9 +111,7 @@ def clear_deletion(bucket: str, bucket_dir: str, abs_path: str) -> None:
     if not relpath:
         return
     with _registry.lock(bucket):
-        store = get_tombstone_store(bucket)
-        if store.clear(relpath):
-            store.save()
+        clear_deletion_marker(get_tombstone_store(bucket), relpath)
 
 
 def clear_deletion_tree(bucket: str, bucket_dir: str, abs_dir: str) -> None:

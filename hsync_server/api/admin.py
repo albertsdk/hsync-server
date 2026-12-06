@@ -14,7 +14,6 @@ Consumers: ``hsync_server.main`` (router inclusion).
 from __future__ import annotations
 
 from asyncio import to_thread
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
@@ -34,6 +33,7 @@ from loguru import logger as log
 from pydantic import BaseModel, Field
 
 from hsync_server import history
+from hsync_server.api.authz import bucket_path
 from hsync_server.api.responses import (
     account_not_found_response,
     conflict_response,
@@ -50,7 +50,6 @@ from hsync_server.auth_store import (
     validate_name,
 )
 from hsync_server.bucket_provisioning import create_bucket
-from hsync_server.config import get_buckets_path
 from hsync_server.exceptions import FileOperationError, InvalidBucketNameError, ValidationError
 from hsync_server.maintenance import RestoreStatus, restore_entry
 from hsync_server.rate_limiter import RATE_LIMIT_ADMIN, limiter
@@ -348,17 +347,6 @@ async def create_bucket_on_behalf(
 # =============================================================================
 
 
-def _bucket_dir(bucket: str) -> Path:
-    """Return one bucket's storage directory; the name is validated first.
-
-    Raises:
-        InvalidBucketNameError: The name is one the bucket layer would refuse.
-    """
-    if not is_valid_bucket(bucket):
-        raise InvalidBucketNameError(details={"bucket": bucket})
-    return Path(get_buckets_path()) / bucket
-
-
 @admin_router.get(REST_ADMIN_BUCKET_HISTORY_PATH)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
@@ -368,7 +356,7 @@ async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
     longer exists still answers with whatever it preserved (possibly nothing), as
     ``admin history list`` does. No absolute server path is ever exposed.
     """
-    _bucket_dir(bucket)
+    bucket_path(bucket)
     items = await to_thread(history.entries, bucket)
     return JSONResponse(
         status_code=status.HTTP_200_OK,
@@ -404,7 +392,7 @@ async def restore_bucket_history_entry(
     bytes, clearing the deletion marker and recording a new version must stay that
     single implementation, whatever the front-end.
     """
-    directory = _bucket_dir(bucket)
+    directory = bucket_path(bucket)
     if not directory.is_dir():
         return not_found_response("Bucket not found.")
     overwrite = req.overwrite if req is not None else False
