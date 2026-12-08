@@ -15,16 +15,16 @@ import hashlib
 import os
 import stat as stat_module
 from collections.abc import AsyncIterator
-from pathlib import Path
 from time import monotonic
 from typing import Annotated, BinaryIO
 
 from fastapi import BackgroundTasks, Depends, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from hsync_common.constants import HEADER_CHECKSUM_SHA256, HEADER_UNCOMPRESSED_SIZE
 from hsync_common.format import format_bytes, format_duration
 from hsync_common.hashing import adaptive_chunk_size
 from hsync_common.http_range import parse_range_header
+from hsync_common.path_validation import open_within
 from hsync_common.protocol.rest import REST_FILES_DOWNLOAD_SUFFIX, rest_bucket_template
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
@@ -37,7 +37,11 @@ from hsync_server.compression import (
     async_compress_stream,
     should_compress,
 )
-from hsync_server.config import get_compression_enabled
+from hsync_server.config import (
+    get_buckets_path,
+    get_compression_enabled,
+    get_max_concurrent_downloads,
+)
 from hsync_server.constants import BACKUP_SUFFIX, CONTENT_TYPE_OCTET_STREAM, ActionLabel
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
 from hsync_server.exceptions import InvalidPathError
@@ -48,6 +52,45 @@ from hsync_server.routers import auth_router
 # Body read size for identity serves: large enough to keep syscall overhead out
 # of a multi-GB transfer, small enough to bound the memory a slow reader pins.
 _BODY_CHUNK_BYTES = 256 * 1024
+
+# Concurrent download streams. Each one pins a descriptor and a reader for as
+# long as the client keeps reading, so an unbounded set of slow readers can
+# exhaust the process's file descriptors even though the start rate is limited.
+_ACTIVE_DOWNLOADS = 0
+
+
+def _acquire_download_slot() -> bool:
+    """Reserve one of the ``HSYNC_MAX_CONCURRENT_DOWNLOADS`` slots."""
+    global _ACTIVE_DOWNLOADS
+    limit = get_max_concurrent_downloads()
+    if limit > 0 and limit <= _ACTIVE_DOWNLOADS:
+        return False
+    _ACTIVE_DOWNLOADS += 1
+    return True
+
+
+def _release_download_slot() -> None:
+    """Return a download slot once its body is finished or aborted."""
+    global _ACTIVE_DOWNLOADS
+    _ACTIVE_DOWNLOADS = max(_ACTIVE_DOWNLOADS - 1, 0)
+
+
+async def _stream_with_slot(iterator: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Yield *iterator*, releasing the download slot when the body ends."""
+    try:
+        async for chunk in iterator:
+            yield chunk
+    finally:
+        _release_download_slot()
+
+
+def _too_many_downloads() -> JSONResponse:
+    """Answer 503 when the concurrent-download budget is exhausted."""
+    return JSONResponse(
+        status_code=503,
+        content={"error": "HSYNC-1008", "message": "Too many downloads in flight"},
+        headers={"Retry-After": "1"},
+    )
 
 
 @auth_router.get(rest_bucket_template(REST_FILES_DOWNLOAD_SUFFIX))
@@ -107,19 +150,23 @@ async def download_file(
 
     # One descriptor serves the whole request: the digest is computed from it and
     # the body is bounded to the length taken with it, so the checksum header and
-    # the streamed bytes always describe the same version (ADR-0063). A file
-    # removed or replaced between the path resolution and the open maps to the
+    # the streamed bytes always describe the same version (ADR-0063). The open is
+    # descriptor-relative and walks the parents with O_NOFOLLOW, so a parent
+    # swapped for a symlink after the path validation cannot redirect the read.
+    # A file removed or replaced between the resolution and the open maps to the
     # same 404 a stat would have produced rather than an unhandled 500.
     try:
-        stream, st = await asyncio.to_thread(_open_serving_file, file)
+        stream, st = await asyncio.to_thread(_open_serving_file, bucket, filename)
     except OSError:
-        if not Path(backup_file).exists():
-            raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
-        file = backup_file
+        # The transient ``<path>.backup`` sidecar is service-owned: its name is
+        # derived from the already-validated path (and may be a compacted alias
+        # for a 255-byte name), so it is opened by path rather than through the
+        # wire-path walk.
         try:
-            stream, st = await asyncio.to_thread(_open_serving_file, file)
+            stream, st = await asyncio.to_thread(_open_serving_path, backup_file)
         except OSError:
             raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
+        file = backup_file
     if not stat_module.S_ISREG(st.st_mode):
         stream.close()
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
@@ -172,13 +219,20 @@ async def download_file(
 
     background_tasks.add_task(_log_download_duration)
 
+    # Take a download slot only now: the descriptor is open and the response is
+    # about to stream, so the budget covers the sockets that actually pin a
+    # reader for their whole duration.
+    if not _acquire_download_slot():
+        stream.close()
+        return _too_many_downloads()
+
     if use_compression:
         # Streaming compression over the *served descriptor*, so the frame
         # carries the version whose digest is advertised. Nothing is buffered:
         # the file and its compressed form stay on the wire chunk by chunk.
         log.debug(f"Compressed streaming download: {file} ({file_size} bytes)")
         return StreamingResponse(
-            async_compress_stream(file, stream=stream, size=file_size),
+            _stream_with_slot(async_compress_stream(file, stream=stream, size=file_size)),
             media_type=CONTENT_TYPE_OCTET_STREAM,
             headers={
                 "Content-Encoding": CONTENT_ENCODING_ZSTD,
@@ -196,7 +250,7 @@ async def download_file(
     if byte_range is not None:
         start, end = byte_range
         return StreamingResponse(
-            _iter_descriptor(stream, start, end),
+            _stream_with_slot(_iter_descriptor(stream, start, end)),
             status_code=206,
             media_type=CONTENT_TYPE_OCTET_STREAM,
             headers={
@@ -208,7 +262,7 @@ async def download_file(
         )
 
     return StreamingResponse(
-        _iter_descriptor(stream, 0, file_size),
+        _stream_with_slot(_iter_descriptor(stream, 0, file_size)),
         media_type=CONTENT_TYPE_OCTET_STREAM,
         headers={
             "Content-Length": str(file_size),
@@ -218,12 +272,38 @@ async def download_file(
     )
 
 
-def _open_serving_file(path: str) -> tuple[BinaryIO, os.stat_result]:
-    """Open *path* and describe it from the same descriptor.
+def _open_serving_file(bucket: str, rel: str) -> tuple[BinaryIO, os.stat_result]:
+    """Open *rel* inside *bucket* and describe it from the same descriptor.
 
-    The descriptor — not the path — is the source of truth for the response: its
-    ``fstat`` gives the length the body is bounded to, and the digest is computed
-    from it, so a concurrent replace cannot make the two disagree.
+    The walk is descriptor-relative and refuses a symlink at any intermediate
+    directory (``hsync_common.path_validation.open_within``), so a parent
+    swapped for a link between the path validation and the open cannot redirect
+    the read into another bucket. A link at the endpoint is served through its
+    target — the standard static-server semantics the sync model replicates the
+    link with ``is_safe_symlink_target``, so it cannot escape the bucket. The
+    descriptor — not the path — is the source of truth for the response: its
+    ``fstat`` gives the length the body is bounded to, and the digest is
+    computed from it, so a concurrent replace cannot make the two disagree.
+    """
+    base = get_buckets_path() + "/" + bucket
+    try:
+        fd = open_within(base, rel, os.O_RDONLY, resolve_final=False)
+    except PermissionError:
+        # Endpoint is a link: follow it (the parents were already validated).
+        fd = open_within(base, rel, os.O_RDONLY)
+    stream = os.fdopen(fd, "rb")
+    try:
+        return stream, os.fstat(stream.fileno())
+    except OSError:
+        stream.close()
+        raise
+
+
+def _open_serving_path(path: str) -> tuple[BinaryIO, os.stat_result]:
+    """Open a service-owned path and describe it from the descriptor.
+
+    Used only for the ``.backup`` sidecar, whose name the server derives itself
+    (the client-supplied endpoint goes through :func:`_open_serving_file`).
     """
     stream = open(path, "rb")
     try:

@@ -30,6 +30,7 @@ from .constants import (
     is_valid_client_name,
 )
 from .logger import set_request_id
+from .rate_limiter import resolve_client_ip
 
 # Accepted incoming correlation IDs: a narrow charset prevents log markup
 # injection and header abuse through a client-controlled value. Anything else
@@ -168,35 +169,135 @@ class VersionMiddleware(BaseHTTPMiddleware):
 
 
 class MaxRequestSizeMiddleware:
-    """Reject HTTP request bodies larger than *max_size* before they are buffered.
+    """Reject HTTP request bodies larger than the applicable cap before they are buffered.
 
     FastAPI reads and spools the entire request body — multipart file parts
     included — *before* it resolves the authentication dependency, so the
     per-endpoint size checks run too late to bound what a client can make the
-    server store in memory or in a spool file. This middleware enforces the cap
-    at the ASGI ``receive`` boundary: a declared ``Content-Length`` over the
-    limit is answered immediately with 413, and a chunked body (no length) is
-    aborted as soon as the running total crosses it.
+    server store in memory or in a spool file.
 
-    ``max_size <= 0`` disables the cap.
+    Two caps apply, chosen from the request shape: only a
+    ``multipart/form-data`` body (or a JSON body on a path listed in
+    ``large_json_suffixes``, such as the delta signature batch) carries a
+    transfer payload and earns the large cap, while every other body (JSON
+    metadata, form fields) is held to ``metadata_max_size``. A body that is
+    never read is never spooled, so a caller cannot dodge the small cap by
+    declaring multipart on a metadata route — that route simply stops reading
+    before the payload is transferred, and the large path stays bounded by the
+    in-flight budget below.
+
+    The in-flight budget bounds how many large bodies are received at once
+    (process-wide and per client IP), so a set of authenticated or forged
+    requests cannot pin the whole disk budget simultaneously.
+
+    ``max_size <= 0`` and ``metadata_max_size <= 0`` disable their caps; a
+    non-positive budget disables that budget.
 
     Usage:
-        app.add_middleware(MaxRequestSizeMiddleware, max_size=...)
+        app.add_middleware(
+            MaxRequestSizeMiddleware,
+            max_size=...,
+            metadata_max_size=...,
+            max_in_flight=...,
+            max_in_flight_per_ip=...,
+        )
     """
 
-    def __init__(self, app: ASGIApp, max_size: int) -> None:
+    # Body-carrying methods: only these can hold an in-flight slot. A GET with a
+    # body is not a transfer and stays bounded by the metadata cap.
+    _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_size: int,
+        *,
+        metadata_max_size: int = 0,
+        large_json_suffixes: tuple[str, ...] = (),
+        max_in_flight: int = 0,
+        max_in_flight_per_ip: int = 0,
+    ) -> None:
         self._app = app
         self._max_size = max_size
+        self._metadata_max_size = metadata_max_size
+        # Endpoints that carry a large payload in a *non-multipart* body (the
+        # delta signature batches are JSON) keep the large cap.
+        self._large_json_suffixes = large_json_suffixes
+        self._max_in_flight = max_in_flight
+        self._max_in_flight_per_ip = max_in_flight_per_ip
+        self._in_flight = 0
+        self._in_flight_per_ip: dict[str, int] = {}
+
+    def _is_multipart(self, scope: Scope) -> bool:
+        """True when the request announces a multipart transfer body."""
+        for name, value in scope.get("headers", []):
+            if name == b"content-type":
+                return value.lower().startswith(b"multipart/form-data")
+        return False
+
+    def _carries_transfer_payload(self, scope: Scope, multipart: bool) -> bool:
+        """True when the body may legitimately reach the large cap."""
+        if multipart:
+            return True
+        path = scope.get("path", "")
+        return any(path.endswith(suffix) for suffix in self._large_json_suffixes)
+
+    def _effective_limit(self, large: bool) -> int:
+        """Size cap for this request, or ``0`` when it is unbounded."""
+        if large:
+            return self._max_size
+        if self._metadata_max_size > 0:
+            return self._metadata_max_size
+        return self._max_size
+
+    def _try_acquire_slot(self, client_ip: str) -> bool:
+        """Reserve an in-flight transfer slot for *client_ip*."""
+        if self._max_in_flight > 0 and self._in_flight >= self._max_in_flight:
+            return False
+        if (
+            self._max_in_flight_per_ip > 0
+            and self._in_flight_per_ip.get(client_ip, 0) >= self._max_in_flight_per_ip
+        ):
+            return False
+        self._in_flight += 1
+        self._in_flight_per_ip[client_ip] = self._in_flight_per_ip.get(client_ip, 0) + 1
+        return True
+
+    def _release_slot(self, client_ip: str) -> None:
+        """Return an in-flight slot to the shared budget."""
+        self._in_flight = max(self._in_flight - 1, 0)
+        remaining = self._in_flight_per_ip.get(client_ip, 0) - 1
+        if remaining > 0:
+            self._in_flight_per_ip[client_ip] = remaining
+        else:
+            self._in_flight_per_ip.pop(client_ip, None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or self._max_size <= 0:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        multipart = self._is_multipart(scope)
+        max_size = self._effective_limit(self._carries_transfer_payload(scope, multipart))
+        if max_size <= 0:
             await self._app(scope, receive, send)
             return
 
         for name, value in scope.get("headers", []):
-            if name == b"content-length" and _declared_length_exceeds(value, self._max_size):
+            if name == b"content-length" and _declared_length_exceeds(value, max_size):
                 await _send_request_too_large(send)
                 return
+
+        holds_slot = False
+        client_ip = ""
+        if multipart and scope.get("method", "") in self._BODY_METHODS:
+            client = scope.get("client")
+            peer = client[0] if client else None
+            client_ip = _resolve_scope_client_ip(peer, scope.get("headers", []))
+            if not self._try_acquire_slot(client_ip):
+                await _send_server_busy(send)
+                return
+            holds_slot = True
 
         received = 0
 
@@ -205,7 +306,7 @@ class MaxRequestSizeMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self._max_size:
+                if received > max_size:
                     raise _RequestBodyTooLarge
             return message
 
@@ -223,6 +324,9 @@ class MaxRequestSizeMiddleware:
             if response_started:
                 raise
             await _send_request_too_large(send)
+        finally:
+            if holds_slot:
+                self._release_slot(client_ip)
 
 
 class _RequestBodyTooLarge(BaseException):
@@ -240,6 +344,33 @@ def _declared_length_exceeds(value: bytes, max_size: int) -> bool:
         return int(value) > max_size
     except ValueError:
         return False
+
+
+def _resolve_scope_client_ip(peer: str | None, headers: list[tuple[bytes, bytes]]) -> str:
+    """Client IP of a raw ASGI scope, honouring the trusted-proxy rule."""
+    forwarded_for = None
+    for name, value in headers:
+        if name == b"x-forwarded-for":
+            forwarded_for = value.decode("latin-1")
+            break
+    return resolve_client_ip(peer, forwarded_for)
+
+
+async def _send_server_busy(send: Send) -> None:
+    """Emit 503 when the in-flight transfer budget is exhausted."""
+    body = b'{"error": "HSYNC-1007", "message": "Too many transfers in flight"}'
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 503,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"retry-after", b"1"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 async def _send_request_too_large(send: Send) -> None:

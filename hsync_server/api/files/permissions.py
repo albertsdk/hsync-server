@@ -12,6 +12,7 @@ WITHOUT any file payload crossing the wire. Clients use it for pure metadata
 convergence (no bytes are re-read or re-sent).
 """
 
+import asyncio
 import hmac
 from pathlib import Path
 from typing import Annotated
@@ -33,11 +34,12 @@ from loguru import logger as log
 
 from hsync_server.api.authz import bucket_path, check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
-from hsync_server.api.file_utils import update_file_timestamp
 from hsync_server.api.utils import (
-    get_permissions,
+    chmod_within,
+    read_mode_within,
+    read_stat_within,
     resolve_within_bucket,
-    set_permissions,
+    set_mtime_within,
 )
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.constants import ActionLabel
@@ -54,21 +56,27 @@ from hsync_server.routers import auth_router
 from hsync_server.versions import record_version, server_version_info
 
 
-def _apply_mtime(file_location: str, target: int) -> bool:
+def _apply_mtime(bucket: str, relpath: str, file_location: str, target: int) -> bool:
     """Converge the file mtime to *target* when it diverges beyond tolerance.
 
     The utime pass changes the mtime_ns the hash cache keys on, so the
     (unchanged) digest is preserved and re-stored, keeping the next same-SHA
-    upload on the dup-skip path. Returns True when the mtime was rewritten.
+    upload on the dup-skip path. The change is applied through a confined
+    descriptor, so a parent swapped for a symlink cannot retarget the touch.
+    Returns True when the mtime was rewritten.
     """
-    try:
-        current_mtime = int(Path(file_location).stat().st_mtime)
-    except OSError:
-        current_mtime = 0
+    st = read_stat_within(bucket, relpath)
+    if st is None:
+        return False
+    # Keep the far-future guard the path-based ``update_file_timestamp`` applied:
+    # a peer-supplied mtime must never win every tie-break (ADR-0023).
+    target = int(clamp_incoming_raw_mtime(target))
+    current_mtime = int(st.st_mtime)
     if abs(current_mtime - target) <= MTIME_PROPAGATION_TOLERANCE_SECONDS:
         return False
     cached_hash = get_sha256_hash(file_location)
-    update_file_timestamp(file_location, mtime=str(target))
+    if not set_mtime_within(bucket, relpath, target * 1_000_000_000):
+        return False
     if cached_hash:
         set_sha256_hash(file_location, cached_hash)
     return True
@@ -77,6 +85,7 @@ def _apply_mtime(file_location: str, target: int) -> bool:
 async def apply_metadata_to_existing_file(
     *,
     bucket: str,
+    relpath: str,
     file_location: str,
     cid: str,
     permissions: str,
@@ -108,16 +117,20 @@ async def apply_metadata_to_existing_file(
     """
     changed = False
     if permissions and is_valid_octal_permissions(permissions):
-        current_permissions = await get_permissions(file_location)
-        if current_permissions != sanitize_remote_permissions(permissions):
-            await set_permissions(file_location, permissions)
+        sanitized = sanitize_remote_permissions(permissions)
+        current_mode = await asyncio.to_thread(read_mode_within, bucket, relpath)
+        if current_mode is None:
+            return False
+        if f"{current_mode:03o}" != sanitized:
+            if not await asyncio.to_thread(chmod_within, bucket, relpath, int(sanitized, 8)):
+                return False
             changed = True
     if mtime > 0:
-        if _apply_mtime(file_location, mtime):
+        if _apply_mtime(bucket, relpath, file_location, mtime):
             changed = True
     elif raw_mtime > 0:
         clamped_raw = int(clamp_incoming_raw_mtime(raw_mtime))
-        if _apply_mtime(file_location, clamped_raw):
+        if _apply_mtime(bucket, relpath, file_location, clamped_raw):
             changed = True
             # Store the corrected equivalent so the listing's version advertises
             # a value a trusted client can order against.
@@ -292,6 +305,7 @@ async def patch_file_permissions(
 
     changed = await apply_metadata_to_existing_file(
         bucket=bucket,
+        relpath=filename,
         file_location=file_location,
         cid=cid,
         permissions=permissions,

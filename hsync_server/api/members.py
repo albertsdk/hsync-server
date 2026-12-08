@@ -124,10 +124,10 @@ async def grant_member(
 ) -> JSONResponse:
     """Grant membership to an account (owner/admin only).
 
-    The response is uniform whether or not the target account exists;
-    a missing account does not create a membership but returns
-    the same 201 body, so the endpoint is not an account-existence oracle. The
-    owner can confirm the result via the member listing.
+    The response is uniform whether or not the target account exists or is
+    enabled; a missing or disabled account does not create a membership but
+    returns the same 201 body, so the endpoint is not an account-state oracle.
+    The owner can confirm the result via the member listing.
     """
     _check_owner_or_admin(bucket, ctx)
 
@@ -135,10 +135,13 @@ async def grant_member(
     if target is not None:
         store = get_auth_store()
         try:
-            store.grant_member(bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin"))
-            log.info(f"Granted membership on '{bucket}' to {target.name} (by {ctx.name})")
+            granted = store.grant_member(
+                bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin")
+            )
         except ConflictError as e:
             return conflict_response(str(e))
+        if granted:
+            log.info(f"Granted membership on '{bucket}' to {target.name} (by {ctx.name})")
 
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,

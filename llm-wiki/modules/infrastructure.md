@@ -53,6 +53,11 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   `get_admin_key` (`hsync_server/config.py::get_admin_key`), `get_max_upload_size` (`hsync_server/config.py::get_max_upload_size`),
   `get_max_request_body_size` (`hsync_server/config.py::get_max_request_body_size`; derives `max_upload_size + 64 MiB` when
   `max_request_body_size` is 0; 0 = uncapped),
+  `get_max_metadata_request_body_size` (`hsync_server/config.py::get_max_metadata_request_body_size`),
+  `get_max_in_flight_bodies`/`get_max_in_flight_bodies_per_ip`
+  (`hsync_server/config.py::get_max_in_flight_bodies`),
+  `get_max_concurrent_kdf` (`hsync_server/config.py::get_max_concurrent_kdf`) and
+  `get_max_concurrent_downloads` (`hsync_server/config.py::get_max_concurrent_downloads`),
   `get_compression_enabled` (`hsync_server/config.py::get_compression_enabled`), SSL getters
   (`hsync_server/config.py::get_ssl_enabled` / `::get_ssl_certfile` / `::get_ssl_keyfile` / `::get_ssl_cert_dir`),
   WS getters (`hsync_server/config.py::get_ws_auth_timeout` / `::get_ws_heartbeat_interval` /
@@ -309,14 +314,25 @@ Request correlation via `get_request_id`/`set_request_id` (`hsync_server/logger.
 `hsync_server/logger.py::set_request_id`), set by
 `RequestIdMiddleware` (`hsync_server/middleware.py::RequestIdMiddleware`).
 
-`MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) caps every HTTP request body at
-`get_max_request_body_size()` bytes *before* FastAPI parses/spools it and
-*before* the auth dependency runs: a declared `Content-Length` over the cap is
-answered with 413 immediately, and a chunked body is aborted mid-stream (the
-internal `_RequestBodyTooLarge` (`hsync_server/middleware.py::_RequestBodyTooLarge`) subclasses `BaseException` so FastAPI's
-body-parse `except Exception` cannot swallow it into a 400). This is what bounds
-what an unauthenticated client can make the server buffer on disk/in memory, the
-per-endpoint checks being too late. `0` disables the cap.
+`MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) caps every HTTP request body *before*
+FastAPI parses/spools it and *before* the auth dependency runs. Two caps are
+applied by content type: a `multipart/form-data` body (the only shape that
+carries a transfer payload) is held to `get_max_request_body_size`
+(`hsync_server/config.py::get_max_request_body_size`), everything else to the much
+smaller `get_max_metadata_request_body_size`
+(`hsync_server/config.py::get_max_metadata_request_body_size`) — except the paths
+listed in `large_json_suffixes` (the delta signature batch, whose JSON payload has
+its own 50 MB bound and therefore keeps the large cap). A declared
+`Content-Length` over the applicable cap is answered with 413 immediately, and a
+chunked body is aborted mid-stream (the internal `_RequestBodyTooLarge`
+(`hsync_server/middleware.py::_RequestBodyTooLarge`) subclasses `BaseException` so
+FastAPI's body-parse `except Exception` cannot swallow it into a 400). Multipart
+bodies also consume an in-flight budget
+(`get_max_in_flight_bodies`/`get_max_in_flight_bodies_per_ip`,
+`hsync_server/config.py::get_max_in_flight_bodies`), and an exhausted budget is
+answered `503` with `Retry-After` instead of queueing unbounded spools. This is
+what bounds what an unauthenticated client can make the server buffer on disk/in
+memory, the per-endpoint checks being too late. `0` disables a cap or budget.
 
 **Action-label colorization**: the server has no project-local label table.
 `ActionLabel` is re-exported from `hsync_common.labels`
@@ -386,7 +402,7 @@ uploads for the same file are ordered (ADR-0022).
   incoming `corrected_mtime` with the stored one (an unknown value is `0`) and
   falls back to SHA-256 on a missing value, a tie or a difference inside the
   fixed one-second guard; the receiver's own clock trust never gates it.
-  `conflicted_copy_name` (`hsync-common/hsync_common/arbitration.py::conflicted_copy_name`) builds the canonical `_conflicted_copy_` path.
+  `conflicted_copy_name` (`hsync_server/arbitration.py::conflicted_copy_name`) builds the canonical `_conflicted_copy_` path.
 - `plan_conflict_rejection` (`hsync_server/api/files/_conflicts.py::plan_conflict_rejection`) — the shared
   rejection plan for a lost upload: `superseded` (discard the incoming bytes,
   no copy) or `conflict_lost` (preserve them as the canonical conflicted copy),

@@ -13,11 +13,20 @@ from hsync_server.api.connection_manager import (
     ConnectionEntry,
     ConnectionManager,
 )
+from hsync_server.auth import AuthContext
 
 
-def _entry(ws, account_id="acct1", gen=1, bucket="bucket1"):
+def _entry(ws, account_id="acct1", gen=1, bucket="bucket1", key_kind="active", prior_expires=None):
     """Helper to create a ConnectionEntry."""
-    return ConnectionEntry(websocket=ws, account_id=account_id, key_generation=gen, bucket=bucket)
+    ctx = AuthContext(
+        id=account_id,
+        name=account_id,
+        role="client",
+        key_generation=gen,
+        key_kind=key_kind,
+        prior_expires_at=prior_expires,
+    )
+    return ConnectionEntry(websocket=ws, ctx=ctx, bucket=bucket)
 
 
 class TestConnectionManager:
@@ -300,3 +309,38 @@ class TestConnectionSlots:
             assert bucket_manager.try_acquire_slot("1.2.3.4") is False
             bucket_manager.release_slot("1.2.3.4")
             assert bucket_manager.try_acquire_slot("1.2.3.4") is True
+
+
+class TestCidOwnership:
+    """A member cannot reclaim another account's session CID."""
+
+    @staticmethod
+    def _ctx(account_id: str):
+        from hsync_server.auth import AuthContext
+
+        return AuthContext(id=account_id, name=account_id, role="client", key_generation=1)
+
+    def test_a_cid_owned_by_another_account_is_refused(self):
+        from hsync_server.api.events import _register_client
+
+        manager = ConnectionManager()
+        owner_socket = MagicMock()
+        attacker_socket = MagicMock()
+
+        assert _register_client(manager, "b", "shared-cid", owner_socket, self._ctx("acct1"))
+        assert not _register_client(manager, "b", "shared-cid", attacker_socket, self._ctx("acct2"))
+
+        entry = manager.active_connections["shared-cid"]
+        assert entry.account_id == "acct1"
+        assert entry.websocket is owner_socket
+
+    def test_the_same_account_may_reclaim_its_cid(self):
+        from hsync_server.api.events import _register_client
+
+        manager = ConnectionManager()
+        first, second = MagicMock(), MagicMock()
+
+        assert _register_client(manager, "b", "cid", first, self._ctx("acct1"))
+        assert _register_client(manager, "b", "cid", second, self._ctx("acct1"))
+
+        assert manager.active_connections["cid"].websocket is second

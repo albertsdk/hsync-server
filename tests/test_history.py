@@ -394,6 +394,25 @@ class TestRestore:
         assert second.status is maintenance.RestoreStatus.UNCHANGED
         assert len(history_mod.entries("photos")) == 1  # no spurious capture
 
+    def test_a_parent_swapped_for_an_escaping_link_is_refused(
+        self, state_dir, bucket_dir, tmp_path
+    ):
+        """A captured path now resolving outside the bucket is never published."""
+        source = _write(bucket_dir / "nested" / "file.txt", b"payload")
+        maintenance.delete_path_state("photos", str(source), bucket_dir=str(bucket_dir), cid=None)
+        (item,) = history_mod.entries("photos")
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        # The parent directory is replaced by a link that leaves the bucket.
+        shutil.rmtree(bucket_dir / "nested", ignore_errors=True)
+        (bucket_dir / "nested").symlink_to(outside)
+
+        outcome = maintenance.restore_entry("photos", item.entry_id, bucket_dir=str(bucket_dir))
+
+        assert outcome.status is maintenance.RestoreStatus.FAILED
+        assert not (outside / "file.txt").exists()
+
     def test_a_symlink_at_the_destination_is_not_replaced(self, state_dir, bucket_dir, tmp_path):
         entry_id = _capture(bucket_dir, "target.txt", payload=b"preserved")
         (bucket_dir / "target.txt").unlink()

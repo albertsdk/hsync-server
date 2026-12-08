@@ -33,14 +33,21 @@ HSYNC_ADMIN_KEY=ADMIN_SECRET_64_HEX
 HSYNC_SSL_ENABLED=true
 ```
 
-Protect and validate the configuration, then verify and start it:
+Protect and validate the configuration, then verify and start it. The verified
+tag is resolved to the manifest digest cosign signed, and **that** is the
+reference you must put in `.env`: a tag can be repointed after the check, a
+digest cannot.
 
 ```bash
 chmod 600 .env compose.yaml
-cosign verify \
+DIGEST="$(cosign verify \
   --certificate-identity-regexp '^https://github\.com/albertsdk/hsync-server/\.github/workflows/release\.yml@refs/tags/.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  "ghcr.io/albertsdk/hsync-server:v1.0.0"
+  "ghcr.io/albertsdk/hsync-server:v1.0.0" 2>/dev/null |
+  sed -n 's/.*"docker-manifest-digest"[[:space:]]*:[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' |
+  head -n 1)"
+test -n "$DIGEST" || { echo "cosign reported no digest" >&2; exit 1; }
+sed -i "s|^HSYNC_IMAGE=.*|HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server@$DIGEST|" .env
 docker compose config --quiet
 docker compose pull
 docker compose up -d --wait

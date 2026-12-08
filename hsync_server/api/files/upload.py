@@ -50,6 +50,7 @@ from hsync_server.api.file_utils import (
 )
 from hsync_server.api.files._conflicts import plan_conflict_rejection
 from hsync_server.api.utils import (
+    enforce_declared_size_cap,
     enforce_size_cap,
     ensure_disk_space,
     resolve_within_bucket,
@@ -134,6 +135,11 @@ def _backup_existing_file(file_location: str, backup_path: str) -> None:
     copy2(file_location, backup_path)
 
 
+def _bucket_relpath(path: str, filename: str | None) -> str:
+    """Bucket-relative path built from the multipart ``path`` field and the filename."""
+    return f"{path}/{filename}" if path else f"{filename}"
+
+
 def _wire_relpath(bucket: str, path: str, filename: str | None) -> str:
     """Bucket-relative path for wire responses and logs.
 
@@ -142,7 +148,7 @@ def _wire_relpath(bucket: str, path: str, filename: str | None) -> str:
     is empty (root upload). ``filename`` may be ``None`` for a malformed
     multipart part and is rendered as-is, matching the previous f-string.
     """
-    return f"{bucket}/{path}/{filename}" if path else f"{bucket}/{filename}"
+    return f"{bucket}/{_bucket_relpath(path, filename)}"
 
 
 def _partial_upload_response(total_bytes: int, size: int) -> JSONResponse:
@@ -304,6 +310,7 @@ async def _upload_duplicate_shortcut(
     # mtime when it diverges and re-broadcasts a causal `modified` event.
     permissions_only = await apply_metadata_to_existing_file(
         bucket=bucket,
+        relpath=_bucket_relpath(path, file.filename),
         file_location=file_location,
         cid=cid,
         permissions=permissions,
@@ -420,6 +427,7 @@ async def _append_resumable_upload(
             while chunk := await file.read(_UPLOAD_COPY_CHUNK):
                 total_bytes += len(chunk)
                 enforce_size_cap(total_bytes, max_upload_size)
+                enforce_declared_size_cap(total_bytes, size)
                 await f.write(chunk)
                 fused_sha.update(chunk)
             # Ensure appended data reaches physical storage
@@ -564,6 +572,9 @@ async def _receive_new_upload_body(
     move (the dot prefix keeps it out of /files listings).
     """
     total_bytes = 0
+    # A compressed body carries the decompressed size in ``size`` (enforced
+    # during expansion), so the raw stream is bounded only by the upload cap.
+    max_declared = 0 if is_compressed else size
     # If size > 0, this might be the first chunk of a multi-chunk upload.
     if size > 0 and Path(partial_file_path).exists():
         remove(partial_file_path)
@@ -576,6 +587,7 @@ async def _receive_new_upload_body(
             while chunk := await file.read(_UPLOAD_COPY_CHUNK):
                 total_bytes += len(chunk)
                 enforce_size_cap(total_bytes, max_upload_size)
+                enforce_declared_size_cap(total_bytes, max_declared)
                 await temp_file.write(chunk)
                 if fused_sha is not None:
                     fused_sha.update(chunk)

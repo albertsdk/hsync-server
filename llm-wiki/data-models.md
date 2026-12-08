@@ -45,6 +45,21 @@ common `sqlstore` schema):
 - **`bucket_members`** — PK `(bucket, client_id)`, `role` (`owner`/`member`);
   partial UNIQUE index enforces exactly one owner per bucket.
 
+Two in-memory views carry the authentication result:
+
+- **`AuthContext`** (`hsync_server/auth.py::AuthContext`) — frozen identity put on
+  `request.state.auth` and passed to the WS loop: `id`, `name`, `role`,
+  `key_generation`, plus `key_kind` (`active`/`prior`) and `prior_expires_at`.
+  The last two exist because a long-lived session must re-check the rotation
+  grace deadline itself (`hsync_server/auth.py::session_is_live`), which the
+  account row no longer expresses once the window lapses.
+- **`ConnectionEntry`** (`hsync_server/api/connection_manager.py::ConnectionEntry`) —
+  the registered socket plus its `ctx` and `bucket`; `account_id` and
+  `key_generation` are read-only projections of the context.
+
+A disabled target is refused without a membership and without a distinct
+answer (`grant_member` returns `False`), so the grant endpoint stays uniform.
+
 `AuthStore` (`hsync_server/auth_store/store.py::AuthStore`) is the single source of truth for account CRUD,
 membership, transfer/reclaim, cascade delete, and the last-admin invariant.
 

@@ -154,6 +154,52 @@ class Settings(BaseSettings):
             "body is buffered (0 = derive from max_upload_size)"
         ),
     )
+    max_metadata_request_body_size: int = Field(
+        default=1 * 1024 * 1024,
+        ge=0,
+        description=(
+            "Hard cap in bytes on a request body that is not a multipart "
+            "transfer (JSON metadata, form fields). Enforced at the ASGI "
+            "receive boundary, so a metadata route cannot be made to spool a "
+            "large body before authentication (0 = use max_request_body_size)"
+        ),
+    )
+    max_in_flight_bodies: int = Field(
+        default=64,
+        ge=0,
+        description=(
+            "Maximum number of multipart transfer bodies (upload, delta apply) "
+            "received concurrently by the process; excess requests are refused "
+            "with 503 (0 = unlimited). Sized above the client's own transfer "
+            "concurrency so a legitimate sync never trips it"
+        ),
+    )
+    max_in_flight_bodies_per_ip: int = Field(
+        default=32,
+        ge=0,
+        description=(
+            "Per-client-IP share of max_in_flight_bodies, so one source cannot "
+            "consume the whole budget (0 = unlimited). Kept above the client's "
+            "maximum transfer concurrency for the same reason"
+        ),
+    )
+    max_concurrent_kdf: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "Concurrent scrypt verifications allowed process-wide. Each one "
+            "allocates ~128 MB at the production parameters, so the default of "
+            "1 bounds the memory a burst of authentication attempts can pin"
+        ),
+    )
+    max_concurrent_downloads: int = Field(
+        default=64,
+        ge=0,
+        description=(
+            "Concurrent download streams served by the process; each pins a "
+            "descriptor and a reader, so the cap bounds both (0 = unlimited)"
+        ),
+    )
     max_buckets_per_account: int = Field(
         default=100,
         ge=0,
@@ -563,6 +609,34 @@ def get_max_request_body_size() -> int:
     if settings.max_upload_size > 0:
         return settings.max_upload_size + MAX_REQUEST_BODY_OVERHEAD
     return 0
+
+
+def get_max_metadata_request_body_size() -> int:
+    """Cap on a non-multipart request body in bytes (late binding).
+
+    ``0`` means "no separate cap": the multipart cap applies to every body.
+    """
+    return get_settings().max_metadata_request_body_size
+
+
+def get_max_in_flight_bodies() -> int:
+    """Concurrent multipart transfer bodies allowed process-wide (0 = unlimited)."""
+    return get_settings().max_in_flight_bodies
+
+
+def get_max_in_flight_bodies_per_ip() -> int:
+    """Per-client-IP share of the in-flight transfer budget (0 = unlimited)."""
+    return get_settings().max_in_flight_bodies_per_ip
+
+
+def get_max_concurrent_kdf() -> int:
+    """Concurrent scrypt verifications allowed process-wide."""
+    return get_settings().max_concurrent_kdf
+
+
+def get_max_concurrent_downloads() -> int:
+    """Concurrent download streams allowed process-wide (0 = unlimited)."""
+    return get_settings().max_concurrent_downloads
 
 
 def get_cors_enabled() -> bool:

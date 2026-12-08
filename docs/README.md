@@ -125,6 +125,11 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_ADMIN_KEY` | *(optional)* | Built-in admin secret (64 hex). If unset, the server generates and prints a one-time admin token. |
 | `HSYNC_MAX_UPLOAD_SIZE` | `10737418240` (10 GiB) | Maximum upload size in bytes (`0` = unlimited, which also disables the request-body cap below unless it is set explicitly) |
 | `HSYNC_MAX_REQUEST_BODY_SIZE` | `0` (auto) | Hard cap in bytes on any HTTP request body, enforced before it is buffered. `0` derives `HSYNC_MAX_UPLOAD_SIZE` + 64 MiB |
+| `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` | `1048576` (1 MiB) | Cap on a request body that is **not** a multipart transfer (JSON metadata, form fields). Applied before the body is buffered, so a metadata route cannot be made to spool a large body pre-authentication. The delta signature batch (`POST …/files/delta/signatures`, JSON) keeps the large cap and its own 50 MB bound (`0` = use `HSYNC_MAX_REQUEST_BODY_SIZE`) |
+| `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent multipart transfer bodies received by the process; excess requests get `503` (`0` = unlimited) |
+| `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` | `32` | Per-client-IP share of the transfer budget (`0` = unlimited) |
+| `HSYNC_MAX_CONCURRENT_KDF` | `1` | Concurrent scrypt verifications. Each allocates ~128 MB at the production parameters, so `1` bounds the memory a burst of authentication attempts can pin |
+| `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
 | `HSYNC_MAX_BUCKETS_PER_ACCOUNT` | `100` | Maximum buckets a single account may own (`0` = unlimited); exceeded → `403` on `POST /buckets` and on an upload that would create a new bucket |
 | `HSYNC_MIN_FREE_DISK_SPACE` | `500MB` | Minimum free disk before rejecting uploads, as a size with an explicit unit (`500MB`, `2GB`; a bare number is rejected; `0` = disabled) |
 | `HSYNC_CORS_ENABLED` | `false` | Enable CORS headers (requires a non-empty `HSYNC_CORS_ORIGINS`; credentials are never combined with a wildcard) |

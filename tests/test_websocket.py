@@ -169,7 +169,13 @@ class TestWebSocketAuthentication:
 
     @pytest.mark.asyncio
     async def test_connection_limit_rejected(self, mock_websocket):
-        """When the connection cap is reached the socket is closed with 1013 (2.10)."""
+        """When the connection cap is reached the socket is closed with 1013 (2.10).
+
+        The slot is reserved only after authentication, so the handshake must
+        succeed before the per-IP cap is consulted.
+        """
+        _ensure_test_bucket()
+        mock_websocket.receive_text.return_value = _auth_frame(TEST_TOKEN)
         with patch(
             "hsync_server.api.events.bucket_manager.try_acquire_slot",
             return_value=False,
@@ -178,8 +184,6 @@ class TestWebSocketAuthentication:
 
         mock_websocket.accept.assert_called_once()
         mock_websocket.close.assert_called_with(code=1013, reason="Connection limit reached")
-        # No auth attempt should have been made once the slot was refused.
-        mock_websocket.receive_text.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_auth_invalid_message_type(self, mock_websocket):
@@ -460,3 +464,43 @@ class TestWebSocketEvents:
         await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
 
         mock_websocket.close.assert_called()
+
+
+class TestFrameBudget:
+    """The message budget is consumed before any parsing, and frames are not logged."""
+
+    @staticmethod
+    def _ctx():
+        from hsync_server.auth import AuthContext
+
+        return AuthContext(id="acct", name="acct", role="client", key_generation=1)
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_frame_consumes_the_message_budget(self):
+        from unittest.mock import MagicMock
+
+        from hsync_server.api.events import _process_one_message
+        from hsync_server.rate_limiter import TokenBucket
+
+        bucket = TokenBucket(rate=0.0, burst=1)
+
+        assert await _process_one_message(
+            "not json", bucket, "cid", "bucket", MagicMock(), self._ctx()
+        )
+        assert bucket.tokens < 1
+
+    @pytest.mark.asyncio
+    async def test_a_frame_is_not_parsed_once_the_budget_is_spent(self):
+        from unittest.mock import MagicMock
+
+        from hsync_server.api.events import _process_one_message
+        from hsync_server.rate_limiter import TokenBucket
+
+        bucket = TokenBucket(rate=0.0, burst=1)
+        await _process_one_message("not json", bucket, "cid", "bucket", MagicMock(), self._ctx())
+
+        with patch("hsync_server.api.events.loads") as parse:
+            assert await _process_one_message(
+                "still not json", bucket, "cid", "bucket", MagicMock(), self._ctx()
+            )
+            parse.assert_not_called()

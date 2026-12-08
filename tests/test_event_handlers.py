@@ -668,6 +668,59 @@ class TestHandleRenamedEvent:
         assert get_tombstone_store("bucket").get(relpath_in_bucket(dst_child, bucket_dir)) is None
 
 
+class TestRenameConfinesLinks:
+    """A move must never rebase a relative link outside the authorized bucket."""
+
+    @pytest.mark.asyncio
+    async def test_directory_move_that_rebases_a_link_out_of_the_bucket_is_refused(self, tmp_path):
+        """``x/y/l -> ../../B`` pointed inside; one level up it points at a sibling."""
+        bucket_dir = str(tmp_path / "A")
+        (tmp_path / "B").mkdir()
+        deep = Path(bucket_dir) / "x" / "y"
+        deep.mkdir(parents=True)
+        (deep / "l").symlink_to("../../B")
+
+        src = {"path": "x/y", "permissions": "755"}
+        dst = {"path": "y", "permissions": "755"}
+        result = await handle_renamed_event(src, dst, bucket_dir, "A", "cid")
+
+        assert result is None
+        # The tree was not moved.
+        assert (deep / "l").is_symlink()
+        assert not (Path(bucket_dir) / "y").exists()
+
+    @pytest.mark.asyncio
+    async def test_directory_move_with_an_in_bucket_link_is_applied(self, tmp_path):
+        """A link whose target stays inside remains safe after the move."""
+        bucket_dir = str(tmp_path / "A")
+        (Path(bucket_dir) / "d").mkdir(parents=True)
+        (Path(bucket_dir) / "d" / "target.bin").write_bytes(b"x")
+        (Path(bucket_dir) / "d" / "g").symlink_to("target.bin")
+
+        src = {"path": "d", "permissions": "755"}
+        dst = {"path": "d2", "permissions": "755"}
+        result = await handle_renamed_event(src, dst, bucket_dir, "A", "cid")
+
+        assert result is not None
+        assert (Path(bucket_dir) / "d2" / "g").is_symlink()
+
+    @pytest.mark.asyncio
+    async def test_file_rename_of_a_link_that_would_escape_is_refused(self, tmp_path):
+        """``d/link -> ../B`` is safe in ``d`` and escapes at the bucket root."""
+        bucket_dir = str(tmp_path / "A")
+        (tmp_path / "B").mkdir()
+        (Path(bucket_dir) / "d").mkdir(parents=True)
+        (Path(bucket_dir) / "d" / "link").symlink_to("../B")
+
+        src = {"filepath": "d/link", "sha256sum": "abc", "permissions": "644"}
+        dst = {"filepath": "link", "sha256sum": "abc", "permissions": "644"}
+        result = await handle_renamed_event(src, dst, bucket_dir, "A", "cid")
+
+        assert result is None
+        assert (Path(bucket_dir) / "d" / "link").is_symlink()
+        assert not (Path(bucket_dir) / "link").exists()
+
+
 class TestHandleSymlinkEvent:
     """Tests for handle_symlink_event function."""
 

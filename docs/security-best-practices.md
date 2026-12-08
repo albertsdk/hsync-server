@@ -49,7 +49,10 @@ sudo hsync-server admin client rotate-key \
 ```
 
 The `--grace` window keeps the old key valid briefly so clients can migrate
-without a hard disconnect. Disable an account immediately with
+without a hard disconnect. It applies only to a key that is still valid: rotating
+an already-expired key never revives it, and every connection authenticated with
+the previous key (REST and WebSocket) stops working the moment the window lapses.
+Disable an account immediately with
 `sudo hsync-server admin client disable --name ACCOUNT` to revoke access
 outright. On another installation use its invocation instead — see
 [Roles and Permissions → Invoke the CLI](roles-and-permissions.md#invoke-the-cli-on-your-installation).
@@ -261,9 +264,33 @@ headroom); set it explicitly to a smaller value to tighten the surface, or to
 export HSYNC_MAX_REQUEST_BODY_SIZE=2147483648   # 2 GiB hard cap
 ```
 
+Only a `multipart/form-data` body carries a transfer payload. Every other body
+(JSON metadata, form fields) is held to the much smaller
+`HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` (1 MiB by default), so an unauthenticated
+caller cannot make a metadata route spool a multi-gigabyte body. The delta
+signature batch (`POST …/files/delta/signatures`) is the exception: it is JSON
+but carries its own 50 MB bound, so it keeps the large cap:
+
+```bash
+export HSYNC_MAX_METADATA_REQUEST_BODY_SIZE=65536   # 64 KiB
+```
+
+The number of transfer bodies received at once is budgeted too, process-wide and
+per client IP. Requests over the budget are answered `503` with `Retry-After`
+instead of queueing unbounded work:
+
+```bash
+export HSYNC_MAX_IN_FLIGHT_BODIES=64
+export HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP=32
+```
+
 A delta upload (`POST …/delta/apply`) rebuilds a file on disk, so it is bound by
 the same `HSYNC_MAX_UPLOAD_SIZE` and `HSYNC_MIN_FREE_DISK_SPACE` guards as a full
-upload — an oversized delta result is rejected instead of written.
+upload — an oversized delta result is rejected instead of written, and the
+free-space reserve is re-checked once the literal payload is staged.
+
+An upload never publishes more bytes than it declared: a body that keeps
+streaming past the declared `size` is rejected with `400`.
 
 ---
 
@@ -291,6 +318,23 @@ HSYNC_WS_HEARTBEAT_TIMEOUT=10    # wait 10s for pong
 A connection is dropped after `HEARTBEAT_INTERVAL + HEARTBEAT_TIMEOUT` (40s
 by default) of silence. Increase these values for high-latency satellite links;
 decrease them for LAN deployments where quick disconnect detection matters.
+
+### Admission and session rules
+
+- A connection slot is reserved only **after** the token is accepted, so
+  unauthenticated sockets cannot exhaust the per-IP allowance.
+- A session CID already owned by another account is refused (`4000`): a member
+  cannot evict someone else's session by reusing its CID.
+- The message budget is consumed **before** the frame is parsed, and frame
+  bodies are never logged, so malformed frames cost neither unbounded parsing
+  nor log volume.
+- A session authenticated with the previous key (rotation grace) is closed when
+  that window lapses, not only at the next rotation.
+
+### Message rate
+
+`HSYNC_RATE_LIMIT_WS_MESSAGES` (default `10/second`) caps the event frames a
+connection may submit; per-connection excess is dropped rather than queued.
 
 ---
 

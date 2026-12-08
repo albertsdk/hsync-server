@@ -454,6 +454,12 @@ async def delta_apply(
                 file, file_location, compressed=meta.get("compressed") is True
             )
 
+            # The literal is now resident, so it is already reflected in the
+            # free-space reading: re-run the reserve check before the rebuild
+            # allocates another ``new_size`` beside it. The preflight above ran
+            # before the staging existed and therefore could not see it.
+            ensure_disk_space(new_size)
+
             # 2. Validate ops against the real bounds before touching anything.
             base_size = Path(file_location).stat().st_size
             invalid = validate_op_bounds(

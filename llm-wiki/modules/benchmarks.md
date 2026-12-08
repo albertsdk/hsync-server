@@ -62,7 +62,7 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 | `is_sentinel_file(hit\|miss)` | `api.file_utils.is_sentinel_file` (`hsync-common/hsync_common/models/sentinel.py::is_sentinel_file`) |
 | `update_file_timestamp(normal\|clamp\|missing)` | `api.file_utils.update_file_timestamp` (`hsync_server/api/file_utils.py::update_file_timestamp`) — mtime restore + far-future clamp |
 | `arbitrate_upload(first\|dominant\|superseded\|conflict_won\|conflict_lost)` | `arbitration.arbitrate_upload` (`hsync_server/arbitration.py::arbitrate_upload`) — per-upload causal gate |
-| `conflicted_copy_name` | `arbitration.conflicted_copy_name` (`hsync-common/hsync_common/arbitration.py::conflicted_copy_name`) |
+| `conflicted_copy_name` | `arbitration.conflicted_copy_name` (`hsync_server/arbitration.py::conflicted_copy_name`) |
 | `server_version_info(recorded\|missing)` | `versions.server_version_info` (`hsync_server/versions.py::server_version_info`) — per-listing version |
 | `record_version(persist)` | `versions.record_version` (`hsync_server/versions.py::record_version`) — per-upload record + SQLite save |
 | `try_acquire_slot(under\|global_cap\|per_ip_cap)` / `release_slot` | `api.connection_manager.BucketConnectionManager` (`hsync_server/api/connection_manager.py::BucketConnectionManager`) — per-WS-join DoS gate |

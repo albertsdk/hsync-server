@@ -12,6 +12,8 @@ This module provides handler functions for different event types:
 - handle_symlink_event: Create or update symbolic links
 """
 
+import asyncio
+import os
 from os import remove, rename, unlink
 from os import symlink as os_symlink
 from pathlib import Path
@@ -70,6 +72,50 @@ def _drop_inside_tree_delete(path: str) -> bool:
         return False
     log.debug(f"[TREE-DELETE] Dropped a write inside an in-flight delete: {path}")
     return True
+
+
+def _links_stay_confined(src_root: Path, dst_root: Path, bucket_dir: str) -> bool:
+    """True when *src_root*'s symlinks still resolve inside *bucket_dir* once moved.
+
+    A rename rebases every relative link target: ``d/e/g -> ../B`` referred to
+    ``d/B`` and refers to the sibling bucket ``B`` once ``d/e`` becomes the
+    bucket root. The check resolves each link from its *destination* parent, so
+    a move that would retarget a link outside the authorized bucket is refused
+    instead of silently replicated.
+    """
+    if src_root.is_symlink():
+        target = os.readlink(src_root)
+        return Path(target).is_absolute() or is_safe_symlink_target(
+            str(dst_root), target, bucket_dir
+        )
+    if not src_root.is_dir():
+        return True
+    # ``os.walk`` does not descend into links, so each one is inspected at the
+    # depth where it is stored.
+    for dirpath, dirnames, filenames in os.walk(src_root):
+        for name in (*dirnames, *filenames):
+            entry = Path(dirpath) / name
+            if not entry.is_symlink():
+                continue
+            target = os.readlink(entry)
+            if Path(target).is_absolute():
+                continue
+            moved_entry = dst_root / entry.relative_to(src_root)
+            if not is_safe_symlink_target(str(moved_entry), target, bucket_dir):
+                return False
+    return True
+
+
+def _remove_tree_with_tombstones(bucket: str, bucket_dir: str, path: str, cid: str) -> None:
+    """Record every descendant's tombstone, then remove the tree (worker thread).
+
+    Runs off the event loop: the walk hashes each file and writes one row per
+    descendant, which on a large tree is unbounded work for a single frame. The
+    caller holds the tree-delete window open for the whole call, so no writer
+    can materialise a descendant between the walk and the ``rmtree``.
+    """
+    record_deletion_tree(bucket, bucket_dir, path, cid=cid)
+    rmtree_converging(path)
 
 
 def _remove_entry(
@@ -242,24 +288,20 @@ async def handle_deleted_event(
             else:
                 # A recursive directory event replaces the per-descendant
                 # delete stream: record the descendants' causal tombstones
-                # before the tree disappears (ADR-0003). Tombstone walk and
-                # rmtree stay synchronous ON PURPOSE: offloading them would
-                # let uploads publish new descendants into the tree mid-walk
-                # that the rmtree then removes without a tombstone — a
-                # resurrection regression.
-                record_deletion_tree(bucket, bucket_dir, dir_obj.path, cid=cid)
-                log.info(f'{ActionLabel.DELETE} Deleted dir "{dir_obj.path}" (CID: {cid})')
-                # The window closes the tree for the whole removal: the event
-                # loop is blocked here, but an upload/delta streaming on a
-                # worker thread can still publish a file inside it, and the
-                # rmtree would then fail with ENOTEMPTY and leave the tree half
-                # present. Writers consult the same registry and are refused
-                # (409) while it is open; see hsync_common.deletions.
+                # before the tree disappears (ADR-0003). Both steps run on a
+                # worker thread because the walk hashes every file and writes a
+                # row per descendant. The delete window is opened FIRST: writers
+                # (upload, delta, rename destination, events) consult the same
+                # registry and are refused while it is open, so the offloaded
+                # walk cannot race a newly published descendant.
                 begin_tree_delete(dir_obj.path)
                 try:
-                    rmtree_converging(dir_obj.path)
+                    await asyncio.to_thread(
+                        _remove_tree_with_tombstones, bucket, bucket_dir, dir_obj.path, cid
+                    )
                 finally:
                     end_tree_delete(dir_obj.path)
+                log.info(f'{ActionLabel.DELETE} Deleted dir "{dir_obj.path}" (CID: {cid})')
             return Event(cid, bucket_dir, bucket, EventName.deleted, dir_obj)
 
     elif "filepath" in src:
@@ -327,6 +369,12 @@ def _handle_dir_rename(
         return None
     if not (src_dir.path and dst_dir.path):
         return None
+    if not _links_stay_confined(Path(src_dir.path), Path(dst_dir.path), bucket_dir):
+        log.warning(
+            f"{ActionLabel.SECURITY} Refused directory move {src_dir.path!r} -> "
+            f"{dst_dir.path!r}: a link inside would resolve outside the bucket (CID: {cid})"
+        )
+        return None
     try:
         rename(src_dir.path, dst_dir.path)
     except FileNotFoundError:
@@ -366,6 +414,12 @@ def _handle_file_rename(
     if not _validate_path(dst_file.filepath, bucket_dir):
         return None
     if not (src_file.filepath and dst_file.filepath):
+        return None
+    if not _links_stay_confined(Path(src_file.filepath), Path(dst_file.filepath), bucket_dir):
+        log.warning(
+            f"{ActionLabel.SECURITY} Refused rename of link {src_file.filepath!r} -> "
+            f"{dst_file.filepath!r}: it would resolve outside the bucket (CID: {cid})"
+        )
         return None
     try:
         rename(src_file.filepath, dst_file.filepath)

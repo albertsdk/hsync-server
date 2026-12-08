@@ -59,7 +59,7 @@ from hsync_server.api.events_handlers.handlers import (
     handle_symlink_event,
 )
 from hsync_server.api.utils import is_valid_bucket
-from hsync_server.auth import AuthContext, account_is_live, verify_token
+from hsync_server.auth import AuthContext, session_is_live, verify_token
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import (
     get_buckets_path,
@@ -122,7 +122,8 @@ def _check_ws_access(ctx: AuthContext, bucket: str) -> bool:
     """Re-check that *ctx* still has access to *bucket*.
 
     Returns True if access is valid, False otherwise.  Called on every
-    inbound frame, every ping, and before every broadcast.
+    inbound frame, every ping, and before every broadcast.  A session opened
+    with a prior key also stops when its rotation grace window lapses.
     """
     if not _bucket_exists(bucket):
         return False
@@ -130,7 +131,7 @@ def _check_ws_access(ctx: AuthContext, bucket: str) -> bool:
     account = store.get_account(ctx.id)
     if account is None:
         return False
-    if not account_is_live(account, ctx.key_generation):
+    if not session_is_live(account, ctx):
         return False
     return store.has_access(ctx.id, bucket, is_admin=(ctx.role == "admin"))
 
@@ -217,12 +218,19 @@ def _register_client(
     cid: str,
     websocket: WebSocket,
     ctx: AuthContext,
-) -> None:
-    """Register *websocket* under *cid* with auth metadata, evicting stale first."""
+) -> bool:
+    """Register *websocket* under *cid* with auth metadata, evicting the same account's stale socket.
+
+    Returns ``False`` when *cid* is already owned by a **different** account:
+    the registry is keyed by the client-supplied CID, so letting a member
+    reclaim another account's CID would let it evict that account's session.
+    """
     from hsync_server.api.connection_manager import ConnectionEntry
 
     stale = manager.active_connections.get(cid)
     if stale is not None:
+        if stale.account_id != ctx.id:
+            return False
         log.warning(f"{ActionLabel.WS} cid {cid} reconnected: evicting stale registration")
         try:
             fire_and_forget(
@@ -231,13 +239,9 @@ def _register_client(
         except Exception:
             pass
         manager._drop_if_current(cid, stale.websocket)
-    manager.active_connections[cid] = ConnectionEntry(
-        websocket=websocket,
-        account_id=ctx.id,
-        key_generation=ctx.key_generation,
-        bucket=bucket,
-    )
+    manager.active_connections[cid] = ConnectionEntry(websocket=websocket, ctx=ctx, bucket=bucket)
     log.info(f"{ActionLabel.WS} Client connected: {cid} (bucket: {bucket}, account: {ctx.name})")
+    return True
 
 
 async def _broadcast_presence(
@@ -268,21 +272,27 @@ async def _process_one_message(
     Returns True if the connection should continue, False if it should be
     closed (authz re-check failed).
     """
-    # Re-check authz before processing (after rate-limit check).
-    log.debug(f"{ActionLabel.WS} Received message: {escape_loguru_markup(data)}")
+    # The message budget is consumed **before** any parsing: otherwise a member
+    # could spend the server's JSON work and log volume for free by sending
+    # frames that never parse. The frame body is never logged — it is
+    # attacker-controlled and unbounded.
+    if not ws_bucket.acquire():
+        log.warning(f"{ActionLabel.WS} Rate limit exceeded for {cid}, dropping event")
+        return True
+
     try:
         message = loads(data)
+    except JSONDecodeError as e:
+        log.error(f"{ActionLabel.WS} Invalid JSON from {cid} ({len(data)} bytes): {e.msg}")
+        return True
 
+    try:
         msg_type = message.get("type")
         if msg_type == "pong":
             log.debug(f"{ActionLabel.WS} Received pong from {cid}")
             return True
 
-        if not ws_bucket.acquire():
-            log.warning(f"{ActionLabel.WS} Rate limit exceeded for {cid}, dropping event")
-            return True
-
-        # Authz re-check after rate-limit gate (avoids unbounded DB contention).
+        # Authz re-check after the rate-limit gate (avoids unbounded DB contention).
         if not _check_ws_access(ctx, bucket):
             log.warning(f"{ActionLabel.WS} Access revoked for {cid} on bucket {bucket}")
             return False
@@ -315,11 +325,10 @@ async def _process_one_message(
             # Broadcast with internal authz re-check per connection.
             await manager.send_message(event)
 
-    except JSONDecodeError:
-        log.error(f"{ActionLabel.WS} Invalid JSON received: {escape_loguru_markup(data)}")
     except Exception as e:
-        log.error(f"{ActionLabel.WS} Exception data: {escape_loguru_markup(data)}")
-        log.error(f"{ActionLabel.WS} Exception: {e}", exc_info=True)
+        # The frame body is never echoed into the log: it is attacker-controlled
+        # and unbounded, and the exception already names the failure.
+        log.error(f"{ActionLabel.WS} Failed to apply a frame from {cid}: {e}", exc_info=True)
 
     return True
 
@@ -453,15 +462,10 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
             websocket.client.host if websocket.client else None,
             websocket.headers.get("x-forwarded-for"),
         )
-        if not bucket_manager.try_acquire_slot(client_ip):
-            log.warning(
-                f"{ActionLabel.WS} Connection limit reached, rejecting {cid} from {client_ip}"
-            )
-            await websocket.close(code=1013, reason="Connection limit reached")
-            return
-        slot_acquired = True
 
-        # Authenticate via the shared account token.
+        # Authenticate **before** reserving a connection slot: the slot budgets
+        # a per-IP resource, and charging it to unauthenticated sockets let an
+        # attacker exhaust the allowance of the addresses behind a proxy.
         ctx = await _dispatching_authenticate(websocket, cid, client_ip)
         if ctx is None:
             return
@@ -472,8 +476,19 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
             await websocket.close(code=4009, reason="Bucket not found")
             return
 
+        if not bucket_manager.try_acquire_slot(client_ip):
+            log.warning(
+                f"{ActionLabel.WS} Connection limit reached, rejecting {cid} from {client_ip}"
+            )
+            await websocket.close(code=1013, reason="Connection limit reached")
+            return
+        slot_acquired = True
+
         manager = bucket_manager.get_manager(bucket)
-        _register_client(manager, bucket, cid, websocket, ctx)
+        if not _register_client(manager, bucket, cid, websocket, ctx):
+            log.warning(f"{ActionLabel.WS} Rejecting cid {cid}: already in use by another account")
+            await websocket.close(code=4000, reason="Client ID already in use")
+            return
         registered = manager
         await _broadcast_presence(bucket, manager, bucket_manager)
 

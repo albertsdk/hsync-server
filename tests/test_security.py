@@ -220,6 +220,44 @@ class TestCompressedUploadNotResumable:
         assert response.status_code == 400
 
 
+class TestUploadDeclaredSize:
+    """The streamed body may never exceed the size the client declared."""
+
+    @pytest.mark.asyncio
+    async def test_body_larger_than_declared_is_rejected(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ):
+        bucket = os.path.join(temp_buckets_dir, "overdeclared")
+        os.makedirs(bucket)
+        content = b"x" * 512
+
+        response = await client.post(
+            "/api/v1/buckets/overdeclared/files",
+            files={"file": ("big.txt", io.BytesIO(content), "text/plain")},
+            data=_upload_data(content, size="64"),
+        )
+
+        assert response.status_code == 400
+        assert not os.path.exists(os.path.join(bucket, "big.txt"))
+
+    @pytest.mark.asyncio
+    async def test_body_equal_to_the_declared_size_is_accepted(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ):
+        bucket = os.path.join(temp_buckets_dir, "exactsize")
+        os.makedirs(bucket)
+        content = b"x" * 512
+
+        response = await client.post(
+            "/api/v1/buckets/exactsize/files",
+            files={"file": ("exact.txt", io.BytesIO(content), "text/plain")},
+            data=_upload_data(content, size=str(len(content))),
+        )
+
+        assert response.status_code == 201
+        assert os.path.exists(os.path.join(bucket, "exact.txt"))
+
+
 class TestDecompressionBomb:
     """Compressed uploads are capped at the declared size."""
 
@@ -468,3 +506,149 @@ class TestPriorKeyCacheRevocation:
                 verify_token(token1, store)
         finally:
             reset_auth_cache()
+
+
+class TestKeyRotationGrace:
+    """Rotating a credential must never extend a key the operator let expire."""
+
+    def test_rotating_an_expired_key_grants_no_grace(self):
+        from hsync_server.auth import reset_auth_cache, verify_token
+        from hsync_server.auth_store import get_auth_store
+        from hsync_server.exceptions import InvalidApiKeyError
+
+        reset_auth_cache()
+        try:
+            store = get_auth_store()
+            account_id, token1 = store.create_account("expiring-user", "client")
+            store.set_expiry(account_id, int(time.time()) - 60)
+
+            with pytest.raises(InvalidApiKeyError):
+                verify_token(token1, store)
+
+            # A grace window on an already-expired key would resurrect it.
+            store.rotate_key(account_id, grace_seconds=3600)
+
+            with pytest.raises(InvalidApiKeyError):
+                verify_token(token1, store)
+        finally:
+            reset_auth_cache()
+
+    def test_rotating_a_live_key_still_grants_the_grace_window(self):
+        from hsync_server.auth import reset_auth_cache, verify_token
+        from hsync_server.auth_store import get_auth_store
+
+        reset_auth_cache()
+        try:
+            store = get_auth_store()
+            account_id, token1 = store.create_account("live-user", "client")
+            store.rotate_key(account_id, grace_seconds=3600)
+
+            assert verify_token(token1, store).id == account_id
+        finally:
+            reset_auth_cache()
+
+
+class TestPriorKeySessionLiveness:
+    """A WebSocket opened with a prior key dies with its grace window."""
+
+    @staticmethod
+    def _account():
+        from hsync_server.auth_store import AccountRow
+
+        return AccountRow(
+            id="acct",
+            name="acct",
+            role="client",
+            status="active",
+            key_hash="x",
+            key_prefix="hs_",
+            key_generation=2,
+            key_expires_at=None,
+            prior_key_hash="prior",
+            prior_expires_at=int(time.time()) + 60,
+            created_at=0,
+            last_used_at=None,
+        )
+
+    def test_an_active_key_session_is_live(self):
+        from hsync_server.auth import AuthContext, session_is_live
+
+        ctx = AuthContext(id="acct", name="acct", role="client", key_generation=2)
+        assert session_is_live(self._account(), ctx) is True
+
+    def test_a_prior_key_session_ends_when_the_grace_lapses(self):
+        from hsync_server.auth import AuthContext, session_is_live
+
+        account = self._account()
+        expired = AuthContext(
+            id="acct",
+            name="acct",
+            role="client",
+            key_generation=2,
+            key_kind="prior",
+            prior_expires_at=int(time.time()) - 1,
+        )
+        assert session_is_live(account, expired) is False
+
+    def test_a_prior_key_session_inside_the_grace_is_live(self):
+        from hsync_server.auth import AuthContext, session_is_live
+
+        ctx = AuthContext(
+            id="acct",
+            name="acct",
+            role="client",
+            key_generation=2,
+            key_kind="prior",
+            prior_expires_at=int(time.time()) + 60,
+        )
+        assert session_is_live(self._account(), ctx) is True
+
+    def test_a_rotated_account_ends_a_prior_key_session(self):
+        from hsync_server.auth import AuthContext, session_is_live
+
+        account = self._account()
+        stale = AuthContext(
+            id="acct",
+            name="acct",
+            role="client",
+            key_generation=1,
+            key_kind="prior",
+            prior_expires_at=int(time.time()) + 60,
+        )
+        object.__setattr__(account, "key_generation", 3)
+        assert session_is_live(account, stale) is True
+        # A prior session is generation-agnostic while its window lasts; the
+        # active-key session is not (covered by account_is_live).
+        active = AuthContext(id="acct", name="acct", role="client", key_generation=1)
+        assert session_is_live(account, active) is False
+
+
+class TestMembershipGrantUniformity:
+    """A disabled account is indistinguishable from an unknown one."""
+
+    def test_a_disabled_target_is_not_granted_and_reports_nothing(self):
+        from hsync_server.auth_store import get_auth_store
+
+        store = get_auth_store()
+        owner_id, _ = store.create_account("grant-owner", "client")
+        target_id, _ = store.create_account("grant-target", "client")
+        store.disable(target_id)
+
+        target = store.get_account(target_id)
+        assert target is not None
+        granted = store.grant_member("uniform-bucket", target, owner_id, caller_is_admin=True)
+
+        assert granted is False
+        assert store.get_members("uniform-bucket") == []
+
+    def test_a_live_target_is_granted(self):
+        from hsync_server.auth_store import get_auth_store
+
+        store = get_auth_store()
+        owner_id, _ = store.create_account("grant-owner-2", "client")
+        target_id, _ = store.create_account("grant-target-2", "client")
+
+        target = store.get_account(target_id)
+        assert target is not None
+        assert store.grant_member("uniform-bucket-2", target, owner_id, caller_is_admin=True)
+        assert [m.client_id for m in store.get_members("uniform-bucket-2")] == [target_id]

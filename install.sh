@@ -498,23 +498,35 @@ cosign_major_version() {
 
 verify_image() {
     local image_ref="$1"
-    local output major
+    local output major digest err_file
 
     if [[ "${VERIFY}" != true ]]; then
         printf 'WARNING: image signature verification is disabled (--no-verify); the image is trusted on the registry reference alone.\n' >&2
         return 0
     fi
-    printf 'Verifying the container image signature (Sigstore keyless)...\n'
-    # Capture cosign's diagnostics for the failure report, without its JSON payload.
+    printf 'Verifying the container image signature (Sigstore keyless)...\n' >&2
+    # cosign prints the verified payload on stdout and its diagnostics on stderr.
+    err_file="$(mktemp)"
     if output="$(cosign verify \
             --certificate-identity-regexp "${COSIGN_IDENTITY_REGEXP}" \
             --certificate-oidc-issuer "${COSIGN_OIDC_ISSUER}" \
-            "${image_ref}" 2>&1 >/dev/null)"; then
+            "${image_ref}" 2>"${err_file}")"; then
+        # The digest of the signed manifest is what the installer must pin: a tag
+        # can be repointed after this verification.
+        digest="$(printf '%s' "${output}" |
+            sed -n 's/.*"docker-manifest-digest"[[:space:]]*:[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' |
+            head -n 1)"
+        rm -f "${err_file}"
+        if [[ -z "${digest}" ]]; then
+            fail "cosign verified ${image_ref} but reported no manifest digest; refusing to install an unpinnable image"
+        fi
+        printf '%s' "${digest}"
         return 0
     fi
-    if [[ -n "${output}" ]]; then
-        printf '%s\n' "${output}" >&2
+    if [[ -s "${err_file}" ]]; then
+        cat "${err_file}" >&2
     fi
+    rm -f "${err_file}"
     major="$(cosign_major_version)"
     if [[ -n "${major}" ]] && ((major < 3)); then
         printf '\ncosign %s.x cannot verify the v3 bundle signature of current releases;\n' "${major}" >&2
@@ -764,7 +776,17 @@ or install Docker Engine from https://docs.docker.com/engine/install/ instead of
     fi
 
     # Read-only registry check: a refused image must leave no files behind.
-    verify_image "${IMAGE_REF}"
+    # Without an explicit --image-digest the verified reference is resolved to the
+    # digest cosign just signed and *that* is what gets persisted, so the tag
+    # cannot be repointed between the verification and the container start.
+    if [[ "${VERIFY}" == true && -z "${IMAGE_DIGEST}" ]]; then
+        IMAGE_DIGEST="$(verify_image "${IMAGE_REF}")"
+        validate_digest "${IMAGE_DIGEST}"
+        IMAGE_REF="${IMAGE_REPO}@${IMAGE_DIGEST}"
+        printf 'Pinned image digest: %s\n' "${IMAGE_DIGEST}"
+    else
+        verify_image "${IMAGE_REF}" >/dev/null
+    fi
 
     umask 077
     install_files

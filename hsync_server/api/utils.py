@@ -9,6 +9,7 @@ including path validation, SHA-256 computation, and file permission handling.
 """
 
 import os
+import stat
 from asyncio import to_thread
 from pathlib import Path
 from urllib.parse import quote
@@ -192,6 +193,72 @@ async def set_directory_permissions(dir_path: str, permissions: str) -> None:
     await to_thread(apply_remote_permissions, dir_path, permissions, directory=True)
 
 
+def _open_metadata_fd(bucket: str, rel: str) -> int | None:
+    """Open *rel* for metadata work, whether it is readable or only writable.
+
+    A metadata-only change must work on a file the service owns but may not read
+    (``0200``) and on one it may not write (``0400``), so both modes are tried.
+    The descriptor is confined to the bucket by ``open_within_bucket`` either
+    way, which is what keeps a swapped parent from retargeting the operation.
+    """
+    for flags in (os.O_RDONLY, os.O_WRONLY):
+        fd = open_within_bucket(bucket, rel, flags)
+        if fd is not None:
+            return fd
+    return None
+
+
+def read_stat_within(bucket: str, rel: str) -> os.stat_result | None:
+    """``fstat`` of *rel* taken from a confined descriptor (``None`` on error)."""
+    fd = _open_metadata_fd(bucket, rel)
+    if fd is None:
+        return None
+    try:
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def read_mode_within(bucket: str, rel: str) -> int | None:
+    """Permission bits of *rel* read from a confined descriptor (``None`` on error).
+
+    The metadata path must not stat-then-chmod a pathname: a parent swapped for
+    a symlink between the two calls would apply the mode to another tree. Every
+    step here walks the path with ``O_NOFOLLOW`` from the bucket root and acts on
+    the descriptor.
+    """
+    st = read_stat_within(bucket, rel)
+    return None if st is None else stat.S_IMODE(st.st_mode)
+
+
+def chmod_within(bucket: str, rel: str, mode: int) -> bool:
+    """Apply *mode* to *rel* through the same confined descriptor.
+
+    Returns ``False`` when the path is unsafe or gone, so the caller reports it
+    instead of silently skipping the change.
+    """
+    fd = _open_metadata_fd(bucket, rel)
+    if fd is None:
+        return False
+    try:
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+    return True
+
+
+def set_mtime_within(bucket: str, rel: str, mtime_ns: int) -> bool:
+    """Set *rel*'s modification time through the confined descriptor."""
+    fd = _open_metadata_fd(bucket, rel)
+    if fd is None:
+        return False
+    try:
+        os.utime(fd, ns=(mtime_ns, mtime_ns))
+    finally:
+        os.close(fd)
+    return True
+
+
 def enforce_size_cap(total_bytes: int, max_size: int, *, label: str = "File") -> None:
     """Raise :class:`FileTooLargeError` when *total_bytes* exceeds a cap.
 
@@ -202,6 +269,24 @@ def enforce_size_cap(total_bytes: int, max_size: int, *, label: str = "File") ->
         raise FileTooLargeError(
             message=f"{label} exceeds maximum allowed size of {max_size} bytes",
             details={"max_size": max_size, "size": total_bytes},
+        )
+
+
+def enforce_declared_size_cap(total_bytes: int, declared_size: int) -> None:
+    """Reject a body that grows past the size the client declared.
+
+    The free-space reservation and the size cap in ``_validate_upload_metadata``
+    are taken from the declared ``size``; a body that keeps streaming after that
+    point would consume capacity the operator never reserved (and, once the
+    checksum matches, could be published larger than declared). Shared by the
+    new-upload and resumable paths so the bound cannot drift.
+
+    A non-positive *declared_size* disables the bound (size unknown).
+    """
+    if declared_size > 0 and total_bytes > declared_size:
+        raise ValidationError(
+            message="Upload body exceeds the declared size",
+            details={"declared_size": declared_size, "received_size": total_bytes},
         )
 
 

@@ -177,12 +177,19 @@ EOF
 # -----------------------------------------------------------------------------
 ensure_data_dirs() {
     local dir
+    # The storage roots hold bucket data, the causal-state DB and the TLS key.
+    # Create them owner-only instead of leaving the ambient umask (commonly
+    # 022 → world-traversable) to decide who may read them.
+    local previous_umask
+    previous_umask="$(umask)"
+    umask 077
     for dir in "${BUCKETS_HOST_DIR}" "${STATE_HOST_DIR}" "${CERTS_HOST_DIR}"; do
         if [[ ! -d "${dir}" ]]; then
             mkdir -p "${dir}"
             log_info "Created data directory: ${dir}"
         fi
     done
+    umask "${previous_umask}"
 }
 
 ssl_enabled() {

@@ -9,8 +9,18 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from hsync_server.api.connection_manager import BucketConnectionManager, ConnectionEntry
+from hsync_server.auth import AuthContext
 from hsync_server.auth_store import get_auth_store
 from tests.conftest import TEST_TOKEN
+
+
+def _entry(account_id: str, bucket: str = "bucket1") -> ConnectionEntry:
+    """Registerable connection entry owned by *account_id*."""
+    return ConnectionEntry(
+        websocket=MagicMock(),
+        ctx=AuthContext(id=account_id, name=account_id, role="client", key_generation=1),
+        bucket=bucket,
+    )
 
 
 class TestPresenceCounts:
@@ -21,14 +31,10 @@ class TestPresenceCounts:
         bcm = BucketConnectionManager()
         manager = bcm.get_manager("bucket1")
         manager.active_connections = {
-            "cid-member": ConnectionEntry(
-                websocket=MagicMock(), account_id="member1", key_generation=1, bucket="bucket1"
-            ),
+            "cid-member": _entry("member1"),
             # A live socket for an account that is NOT a share member
             # (e.g. admin) must not be counted as connected.
-            "cid-other": ConnectionEntry(
-                websocket=MagicMock(), account_id="admin1", key_generation=1, bucket="bucket1"
-            ),
+            "cid-other": _entry("admin1"),
         }
         mock_store = MagicMock()
         mock_store.get_share_member_ids.return_value = {"member1", "member2"}

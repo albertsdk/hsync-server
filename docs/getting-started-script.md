@@ -88,9 +88,13 @@ Before starting the server, the installer verifies the released image's
 **Sigstore (cosign) signature** — keyless, signed by the release workflow — and
 refuses to start an image whose signature does not match. The check runs before
 any file is written, so a missing `cosign` leaves no partial installation
-behind. To pin an exact image instead of a mutable tag, pass the digest the
-release was signed at, quoted — the validator expects exactly 64 lowercase hex
-characters:
+behind. The verified reference is then resolved to the **manifest digest** that
+was signed and *that* is what the installer persists in `.env`: a tag repointed
+on the registry after the check can no longer reach the running container. The
+resolved digest is printed as `Pinned image digest: sha256:…`.
+
+To pin a specific digest instead of the one the current tag resolves to, pass
+it — the validator expects exactly 64 lowercase hex characters:
 
 ```bash
 ./install.sh --image-digest "sha256:DIGEST_HEX64"

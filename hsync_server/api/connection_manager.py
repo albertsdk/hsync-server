@@ -31,7 +31,7 @@ from fastapi import WebSocket
 from hsync_common.models.event import Event
 from loguru import logger as log
 
-from hsync_server.auth import account_is_live
+from hsync_server.auth import AuthContext, session_is_live
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import get_ws_max_connections, get_ws_max_connections_per_ip
 from hsync_server.constants import ActionLabel
@@ -66,9 +66,18 @@ class ConnectionEntry:
     """A registered WebSocket connection with auth metadata."""
 
     websocket: WebSocket
-    account_id: str
-    key_generation: int
+    ctx: AuthContext
     bucket: str
+
+    @property
+    def account_id(self) -> str:
+        """Account that owns the session."""
+        return self.ctx.id
+
+    @property
+    def key_generation(self) -> int:
+        """Key generation the session was accepted with."""
+        return self.ctx.key_generation
 
 
 class ConnectionManager:
@@ -118,11 +127,12 @@ class ConnectionManager:
         for cid, entry in tuple(self.active_connections.items()):
             if skip_cid is not None and cid == skip_cid:
                 continue
-            # Re-check recipient access before delivering: status, key expiry
-            # and generation (a rotated/revoked token must stop receiving even
-            # before the socket is explicitly closed).
+            # Re-check recipient access before delivering: status, key expiry,
+            # generation and (for a prior-key session) the grace deadline — a
+            # rotated, revoked or grace-expired token must stop receiving even
+            # before the socket is explicitly closed.
             account = store.get_account(entry.account_id)
-            if account is None or not account_is_live(account, entry.key_generation):
+            if account is None or not session_is_live(account, entry.ctx):
                 self._drop_if_current(cid, entry.websocket)
                 continue
             if not store.has_access(

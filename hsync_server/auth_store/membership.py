@@ -110,6 +110,10 @@ class MembershipMixin(AuthStoreBase):
         """Raise ConflictError if *target* is disabled or is the caller itself."""
         if target.status != "active":
             raise ConflictError("Target account is disabled.")
+        self._assert_not_self(target, caller_id, action)
+
+    def _assert_not_self(self, target: AccountRow, caller_id: str, action: str) -> None:
+        """Raise ConflictError when the caller names itself as the target."""
         if target.id == caller_id:
             raise ConflictError(f"Cannot {action} to self.")
 
@@ -125,12 +129,18 @@ class MembershipMixin(AuthStoreBase):
 
     def grant_member(
         self, bucket: str, target: AccountRow, caller_id: str, caller_is_admin: bool
-    ) -> None:
+    ) -> bool:
         """Grant ``role=member`` to *target* on *bucket*.
 
         Caller must be admin or owner of *bucket*.
+
+        Returns ``False`` when the target is disabled. The route answers the same
+        uniform ``201`` it returns for an unknown account, so the endpoint cannot
+        be used to learn whether a guessed account exists but is disabled.
         """
-        self._assert_target_grantable(target, caller_id, "grant membership")
+        if target.status != "active":
+            return False
+        self._assert_not_self(target, caller_id, "grant membership")
 
         with self._lock:
             self._require_owner_or_admin(bucket, caller_id, caller_is_admin, "grant membership")
@@ -151,6 +161,7 @@ class MembershipMixin(AuthStoreBase):
             except sqlite3.IntegrityError:
                 self._rollback()
                 raise ConflictError("Target is already a member.") from None
+        return True
 
     def revoke_member(
         self, bucket: str, target_id: str, caller_id: str, caller_is_admin: bool

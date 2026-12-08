@@ -34,6 +34,7 @@ from hsync_common.hashing import compute_sha256
 from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, tick_vclock
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import invalidate_sha256_cache
+from hsync_common.path_validation import resolve_within
 from hsync_common.transfer_paths import needs_compact_name, transfer_sidecar
 from loguru import logger as log
 
@@ -146,7 +147,25 @@ def restore_entry(
     if item is None:
         return RestoreOutcome(status=RestoreStatus.MISSING, relpath="", abs_path="")
     relpath = item.entry["relpath"]
-    destination = Path(bucket_dir) / relpath
+    # Confine the recorded path to this bucket *before* touching anything: the
+    # entry outlives the tree it names, so a parent may have been replaced by a
+    # symlink pointing at another bucket or outside the storage root since it was
+    # captured. ``resolve_final=False`` resolves (and confines) the parents while
+    # leaving the final component as-is, so a symlink endpoint is still refused
+    # below instead of being written through.
+    confined = resolve_within(bucket_dir, relpath, resolve_final=False)
+    if confined is None:
+        log.warning(
+            f"{ActionLabel.SECURITY} history: refused restore of {relpath!r}: "
+            "the path resolves outside the bucket"
+        )
+        return RestoreOutcome(
+            status=RestoreStatus.FAILED,
+            relpath=relpath,
+            abs_path="",
+            size=item.entry["size"],
+        )
+    destination = Path(confined)
     if destination.is_symlink():
         # Never replace a link with a regular file: what the operator would lose
         # is the link itself, which the store cannot give back.

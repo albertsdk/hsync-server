@@ -287,8 +287,10 @@ class AccountsMixin(AuthStoreBase):
         """Rotate the active key. Returns the new full token.
 
         ``grace_seconds``: if given (≥1), the current active key becomes the
-        prior key accepted until ``now + grace_seconds``.  The previous prior
-        key is always discarded (at most two secrets live).
+        prior key accepted until ``now + grace_seconds`` — but only when that
+        key is still valid: extending an already-expired credential would
+        resurrect it for the length of the window. The previous prior key is
+        always discarded (at most two secrets live).
 
         ``expires_at``: if given, sets the new key's expiry; otherwise no
         expiry (the new key does not inherit the old one).
@@ -307,9 +309,11 @@ class AccountsMixin(AuthStoreBase):
 
             old_hash = row["key_hash"]
             old_gen = row["key_generation"]
+            old_expires = row["key_expires_at"]
             new_gen = old_gen + 1
 
-            if grace_seconds and grace_seconds >= 1:
+            key_still_valid = old_expires is None or now < old_expires
+            if grace_seconds and grace_seconds >= 1 and key_still_valid:
                 prior_hash = old_hash
                 prior_expires = now + grace_seconds
             else:

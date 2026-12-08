@@ -11,6 +11,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SCRIPT = PROJECT_ROOT / "install.sh"
 COMPOSE_FILE = PROJECT_ROOT / "compose.yaml"
 
+# Digest the fake cosign reports for the manifest it "verified": every install
+# that verifies a signature must pin exactly this reference.
+VERIFIED_DIGEST = "sha256:" + "a1" * 32
+PINNED_IMAGE = f"ghcr.io/albertsdk/hsync-server@{VERIFIED_DIGEST}"
+
 
 def _restricted_bin(tmp_path: Path) -> Path:
     """A minimal PATH dir without docker, so a real docker on the runner cannot
@@ -33,6 +38,8 @@ def _restricted_bin(tmp_path: Path) -> Path:
         "grep",
         "cat",
         "sed",
+        "head",
+        "mktemp",
         "openssl",
     ):
         real = shutil.which(name)
@@ -104,12 +111,19 @@ def _write_fake_commands(
 
     if with_cosign:
         cosign = tmp_path / "cosign"
+        payload = (
+            '[{"critical":{"image":{"docker-manifest-digest":"' + VERIFIED_DIGEST + '"},'
+            '"type":"cosign container image signature"}}]'
+        )
         cosign.write_text(
             "#!/usr/bin/env bash\n"
             f'printf \'%s\\n\' "$@" >> "{tmp_path / "cosign.args"}"\n'
             'if [[ "$1" == "version" ]]; then\n'
             f'  printf "GitVersion:    {cosign_version}\\n"\n'
             "  exit 0\n"
+            "fi\n"
+            'if [[ "$1" == "verify" ]]; then\n'
+            f"  printf '%s\\n' '{payload}'\n"
             "fi\n"
             f"exit {cosign_exit}\n"
         )
@@ -229,7 +243,7 @@ def test_no_start_generates_canonical_compose_and_private_secrets(tmp_path: Path
     assert (install_dir / "compose.yaml").read_text() == COMPOSE_FILE.read_text()
     env_file = install_dir / ".env"
     env_contents = env_file.read_text()
-    assert "HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server:v1.2.3" in env_contents
+    assert f"HSYNC_IMAGE={PINNED_IMAGE}" in env_contents
     assert "HSYNC_BIND_ADDRESS=192.168.1.10" in env_contents
     assert "HSYNC_CERT_HOSTNAME=192.168.1.10" in env_contents
     assert "HSYNC_PUBLIC_PORT=9443" in env_contents
@@ -261,7 +275,7 @@ def test_rerun_preserves_secrets_and_updates_selected_version(tmp_path: Path):
     updated = env_file.read_text()
     api_key = next(line for line in original.splitlines() if line.startswith("HSYNC_ADMIN_KEY="))
     assert api_key in updated
-    assert "HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server:v2.0.0" in updated
+    assert f"HSYNC_IMAGE={PINNED_IMAGE}" in updated
     assert "HSYNC_BIND_ADDRESS=192.168.1.20" in updated
     assert "HSYNC_CERT_HOSTNAME=192.168.1.20" in updated
     assert "HSYNC_PUBLIC_PORT=9443" in updated
@@ -324,7 +338,7 @@ def test_latest_resolves_to_the_stable_release_tag(tmp_path: Path):
     assert result.returncode == 0, result.stderr
     assert "Image: ghcr.io/albertsdk/hsync-server:v9.9.9" in result.stdout
     env_contents = (install_dir / ".env").read_text()
-    assert "HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server:v9.9.9" in env_contents
+    assert f"HSYNC_IMAGE={PINNED_IMAGE}" in env_contents
 
 
 def test_latest_rerun_updates_existing_installation_to_the_resolved_tag(tmp_path: Path):
@@ -340,7 +354,7 @@ def test_latest_rerun_updates_existing_installation_to_the_resolved_tag(tmp_path
 
     assert second.returncode == 0, second.stderr
     env_contents = (install_dir / ".env").read_text()
-    assert "HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server:v9.9.9" in env_contents
+    assert f"HSYNC_IMAGE={PINNED_IMAGE}" in env_contents
 
 
 def test_latest_resolution_failure_writes_nothing(tmp_path: Path):
@@ -513,7 +527,11 @@ def test_default_run_verifies_the_image(tmp_path: Path):
     result, install_dir, _ = _run_installer(tmp_path, "--no-start")
 
     assert result.returncode == 0, result.stderr
-    assert "Verifying the container image signature" in result.stdout
+    assert "Verifying the container image signature" in result.stderr
+    # The verified tag is resolved to the signed manifest digest and *that* is
+    # what the installation persists, so the tag cannot be repointed later.
+    assert f"Pinned image digest: {VERIFIED_DIGEST}" in result.stdout
+    assert f"HSYNC_IMAGE={PINNED_IMAGE}" in (install_dir / ".env").read_text()
     logged = (tmp_path / "cosign.args").read_text()
     assert "verify" in logged
     assert "ghcr.io/albertsdk/hsync-server:v1.0.0" in logged

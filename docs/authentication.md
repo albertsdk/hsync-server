@@ -87,11 +87,22 @@ no existence leak.
 4. **Bucket access check**: after auth, the server checks that the account has
    access to the requested bucket. Failure closes with 4009 (indistinguishable
    from "bucket not found").
-5. **Revocation**: rotate-key (immediate) and disable close WS connections on
+5. **Connection slot after auth**: the per-IP/global WebSocket slot is reserved
+   only once the token is accepted, so unauthenticated sockets cannot exhaust the
+   allowance of the addresses behind a proxy.
+6. **CID ownership**: a CID already owned by another account is refused with
+   4000, so a member cannot evict another account's session by reusing its CID.
+   The same account may always reclaim its own CID.
+7. **Grace window**: a session opened with the *previous* key (rotation grace)
+   is closed as soon as that window lapses, not only at the next rotation.
+8. **Revocation**: rotate-key (immediate) and disable close WS connections on
    the local worker; other workers re-check on every frame, ping, and broadcast.
-6. **CLI recovery**: `sudo hsync-server admin client rotate-key --name admin` on
+9. **CLI recovery**: `sudo hsync-server admin client rotate-key --name admin` on
    the server host (the packaged CLI runs as root, so it reads the root-only
    conffile and the service's database) recovers access without a token.
+
+Rotating a key that has already expired grants no grace window: the expired
+credential stays revoked.
 
 ## Source code
 

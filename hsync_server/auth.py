@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -34,6 +36,7 @@ from hsync_server.auth_store import (
     get_auth_store,
     parse_token,
 )
+from hsync_server.config import get_max_concurrent_kdf
 from hsync_server.exceptions import (
     ForbiddenError,
     InvalidApiKeyError,
@@ -42,7 +45,9 @@ from hsync_server.exceptions import (
 
 __all__ = [
     "AuthContext",
+    "account_is_live",
     "require_admin",
+    "session_is_live",
     "verify_api_key",
     "verify_token",
 ]
@@ -54,12 +59,37 @@ __all__ = [
 
 @dataclass(frozen=True)
 class AuthContext:
-    """The authenticated identity attached to ``request.state.auth``."""
+    """The authenticated identity attached to ``request.state.auth``.
+
+    ``key_kind`` records which secret was presented: ``"active"`` or
+    ``"prior"`` (the previous key inside a rotation grace window). A long-lived
+    session must re-check the grace deadline itself, because the account row no
+    longer changes when the window lapses.
+    """
 
     id: str
     name: str
     role: str
     key_generation: int
+    key_kind: str = "active"
+    prior_expires_at: int | None = None
+
+
+# =============================================================================
+# KDF concurrency gate
+# =============================================================================
+
+# One scrypt verification allocates ~128 MB at the production parameters, so a
+# burst of invalid tokens would pin gigabytes before any per-IP rate limit
+# applied. Every verification (valid, prior and dummy alike) takes this gate.
+_KDF_GATE = threading.BoundedSemaphore(get_max_concurrent_kdf())
+
+
+@contextmanager
+def _kdf_slot() -> Iterator[None]:
+    """Serialise scrypt work within the configured concurrency budget."""
+    with _KDF_GATE:
+        yield
 
 
 # =============================================================================
@@ -152,7 +182,9 @@ def verify_token(token: str, store: AuthStore) -> AuthContext:
         _dummy_verify()
         raise InvalidApiKeyError
 
-    verified_kind: str | None = store.verify_secret_with_kind(secret, account)
+    verified_kind: str | None = None
+    with _kdf_slot():
+        verified_kind = store.verify_secret_with_kind(secret, account)
     if verified_kind is None:
         log.warning(
             f"[SECURITY] Invalid API key for account {account.id} "
@@ -188,6 +220,22 @@ def account_is_live(account: AccountRow, generation: int | None = None) -> bool:
     return account.key_expires_at is None or now < account.key_expires_at
 
 
+def session_is_live(account: AccountRow, ctx: AuthContext) -> bool:
+    """Liveness of a **long-lived session** opened with *ctx*.
+
+    Extends :func:`account_is_live` with the grace window of a prior key: a
+    session authenticated with the previous secret must stop as soon as that
+    window lapses, even though the account row itself is unchanged until the
+    next rotation. Consumers: the WebSocket per-frame/per-broadcast re-checks.
+    """
+    generation = None if ctx.key_kind == "prior" else ctx.key_generation
+    if not account_is_live(account, generation):
+        return False
+    if ctx.key_kind != "prior":
+        return True
+    return ctx.prior_expires_at is not None and int(time.time()) < ctx.prior_expires_at
+
+
 def _check_account(account: AccountRow, gen_at_verify: int, key_kind: str) -> AuthContext | None:
     """Check status/generation/expiry after hash verification.
 
@@ -218,6 +266,8 @@ def _check_account(account: AccountRow, gen_at_verify: int, key_kind: str) -> Au
         name=account.name,
         role=account.role,
         key_generation=account.key_generation,
+        key_kind=key_kind,
+        prior_expires_at=account.prior_expires_at if key_kind == "prior" else None,
     )
 
 
@@ -225,9 +275,11 @@ def _dummy_verify() -> None:
     """Burn CPU to match a real scrypt verify (anti-enumeration).
 
     Uses the precomputed dummy PHC hash from auth_store for a single
-    scrypt verify — exactly the same cost as a real verify.
+    scrypt verify — exactly the same cost as a real verify — inside the same
+    concurrency gate, so malformed tokens cannot bypass the KDF budget.
     """
-    _verify_secret("hsync-dummy", _DUMMY_PHC)
+    with _kdf_slot():
+        _verify_secret("hsync-dummy", _DUMMY_PHC)
 
 
 # =============================================================================

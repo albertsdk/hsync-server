@@ -3,6 +3,7 @@
 #
 # Tests for middleware components.
 
+import asyncio
 import uuid
 
 import pytest
@@ -546,3 +547,219 @@ class TestMaxRequestSizeMiddleware:
         assert sent[0]["status"] == 413
         # Only the first chunk reached the app: the body was not drained.
         assert consumed == 8
+
+
+class TestRequestBodyTiering:
+    """Metadata bodies are held to the small cap; transfer bodies to the large one."""
+
+    @staticmethod
+    def _app() -> FastAPI:
+        app = FastAPI()
+
+        @app.post("/metadata")
+        async def _metadata() -> dict[str, bool]:
+            return {"ok": True}
+
+        @app.post("/upload")
+        async def _upload() -> dict[str, bool]:
+            return {"ok": True}
+
+        return app
+
+    def test_json_body_over_the_metadata_cap_is_413(self):
+        app = self._app()
+        app.add_middleware(MaxRequestSizeMiddleware, max_size=10_000, metadata_max_size=64)
+
+        response = TestClient(app).post(
+            "/metadata",
+            content=b"x" * 512,
+            headers={"Content-Type": "application/json"},
+        )
+
+        assert response.status_code == 413
+
+    def test_json_body_under_the_metadata_cap_is_accepted(self):
+        app = self._app()
+        app.add_middleware(MaxRequestSizeMiddleware, max_size=10_000, metadata_max_size=1024)
+
+        response = TestClient(app).post(
+            "/metadata",
+            content=b"x" * 512,
+            headers={"Content-Type": "application/json"},
+        )
+
+        assert response.status_code == 200
+
+    def test_multipart_body_uses_the_large_cap(self):
+        app = self._app()
+        app.add_middleware(MaxRequestSizeMiddleware, max_size=10_000, metadata_max_size=64)
+
+        response = TestClient(app).post(
+            "/upload",
+            content=b"x" * 512,
+            headers={"Content-Type": "multipart/form-data; boundary=b"},
+        )
+
+        assert response.status_code == 200
+
+    def test_multipart_body_over_the_large_cap_is_413(self):
+        app = self._app()
+        app.add_middleware(MaxRequestSizeMiddleware, max_size=128, metadata_max_size=64)
+
+        response = TestClient(app).post(
+            "/upload",
+            content=b"x" * 512,
+            headers={"Content-Type": "multipart/form-data; boundary=b"},
+        )
+
+        assert response.status_code == 413
+
+    def test_a_large_json_route_keeps_the_large_cap(self):
+        """The delta signature batch is JSON and legitimately far above 1 MiB."""
+        app = FastAPI()
+
+        @app.post("/api/v1/buckets/b/files/delta/signatures")
+        async def _signatures() -> dict[str, bool]:
+            return {"ok": True}
+
+        app.add_middleware(
+            MaxRequestSizeMiddleware,
+            max_size=10_000,
+            metadata_max_size=64,
+            large_json_suffixes=("/files/delta/signatures",),
+        )
+
+        response = TestClient(app).post(
+            "/api/v1/buckets/b/files/delta/signatures",
+            content=b"x" * 4096,
+            headers={"Content-Type": "application/json"},
+        )
+
+        assert response.status_code == 200
+
+
+class TestInFlightBodyBudget:
+    """Concurrent transfer bodies are budgeted process-wide and per client IP."""
+
+    @staticmethod
+    def _scope(peer: str = "10.0.0.1") -> dict:
+        return {
+            "type": "http",
+            "method": "POST",
+            "path": "/upload",
+            "headers": [(b"content-type", b"multipart/form-data; boundary=b")],
+            "client": (peer, 1234),
+        }
+
+    @staticmethod
+    async def _receive_once() -> dict:
+        return {"type": "http.request", "body": b"payload", "more_body": False}
+
+    @staticmethod
+    def _blocking_app(entered, release):
+        """App that signals entry, waits for release, then answers 200."""
+
+        async def inner(scope, receive, send):
+            entered.set()
+            await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        return inner
+
+    @pytest.mark.anyio
+    async def test_exhausted_global_budget_is_503(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        first_response: list[dict] = []
+
+        middleware = MaxRequestSizeMiddleware(
+            self._blocking_app(entered, release),
+            max_size=1024,
+            max_in_flight=1,
+            max_in_flight_per_ip=0,
+        )
+
+        async def first_send(message):
+            first_response.append(message)
+
+        first = asyncio.create_task(middleware(self._scope(), self._receive_once, first_send))
+        await entered.wait()
+
+        second: list[dict] = []
+
+        async def second_send(message):
+            second.append(message)
+
+        await middleware(self._scope(peer="10.0.0.2"), self._receive_once, second_send)
+
+        release.set()
+        await first
+
+        assert second[0]["status"] == 503
+        assert first_response[0]["status"] == 200
+
+    @pytest.mark.anyio
+    async def test_budget_is_released_after_the_request(self):
+        async def inner(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        middleware = MaxRequestSizeMiddleware(
+            inner, max_size=1024, max_in_flight=1, max_in_flight_per_ip=1
+        )
+
+        for _ in range(3):
+            sent: list[dict] = []
+
+            async def send(message, bucket=sent):
+                bucket.append(message)
+
+            await middleware(self._scope(), self._receive_once, send)
+            assert sent[0]["status"] == 200
+        assert middleware._in_flight == 0
+        assert middleware._in_flight_per_ip == {}
+
+    @pytest.mark.anyio
+    async def test_per_ip_budget_does_not_block_another_client(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        middleware = MaxRequestSizeMiddleware(
+            self._blocking_app(entered, release),
+            max_size=1024,
+            max_in_flight=0,
+            max_in_flight_per_ip=1,
+        )
+
+        async def first_send(message):
+            pass
+
+        first = asyncio.create_task(
+            middleware(self._scope(peer="10.0.0.1"), self._receive_once, first_send)
+        )
+        await entered.wait()
+
+        same_ip: list[dict] = []
+        other_ip: list[dict] = []
+
+        async def same_send(message):
+            same_ip.append(message)
+
+        async def other_send(message):
+            other_ip.append(message)
+
+        await middleware(self._scope(peer="10.0.0.1"), self._receive_once, same_send)
+        # Another client gets its own budget: the request runs (and blocks on the
+        # app), so it is scheduled rather than awaited before the release.
+        other = asyncio.create_task(
+            middleware(self._scope(peer="10.0.0.2"), self._receive_once, other_send)
+        )
+        await asyncio.sleep(0)
+
+        release.set()
+        await first
+        await other
+
+        assert same_ip[0]["status"] == 503
+        assert other_ip[0]["status"] == 200

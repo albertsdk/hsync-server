@@ -576,7 +576,8 @@ use the intersection for transfer gating.
 | 403 | Forbidden - Insufficient permissions (non-admin on `/admin`, member on an administrative operation) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
-| 413 | Payload Too Large - Request body exceeds `HSYNC_MAX_REQUEST_BODY_SIZE` (rejected before buffering and before auth) |
+| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body); rejected before buffering and before auth |
+| 503 | Service Unavailable - The transfer or download budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`) is exhausted; retry after the `Retry-After` delay |
 | 422 | Unprocessable Entity - Request body validation failed |
 | 429 | Too Many Requests - Rate limit exceeded |
 | 500 | Internal Server Error |

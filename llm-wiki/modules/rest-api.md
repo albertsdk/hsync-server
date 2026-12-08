@@ -215,6 +215,11 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
   and capture the published model for the WebSocket broadcast. The helper keeps
   the cache order canonical (invalidate before set) for both endpoints.
 - Size guard `get_max_upload_size()` (`hsync_server/config.py::get_max_upload_size`) → `FileTooLargeError`.
+- **Declared-size guard** (`hsync_server/api/utils.py::enforce_declared_size_cap`):
+  the reservation and the size cap use the declared `size`, so a body that keeps
+  streaming past it is rejected with `400` before the excess is written (the
+  compressed path instead caps the *expansion* at `size`). The resumable append
+  applies the same bound.
 - **Filename policy** (`hsync_server/api/files/upload.py::_validate_upload_request`): the wire
   `filename` is validated with `is_valid_filename` — the portable policy shared
   with the client — and refused with `400`/`HSYNC-1007` when it is outside it
@@ -308,6 +313,24 @@ digest is used only when it matches that descriptor's identity
 (`hsync_server/hashes.py::get_sha256_hash_for_stat`), and a miss is stored under
 the same identity (`::set_sha256_hash_for_stat`). A file that cannot be
 opened/read maps to the same `FileNotFoundError` (404).
+
+The open is **descriptor-relative**: `_open_serving_file` walks the parent
+components with `open_within` (`hsync-common/hsync_common/path_validation.py::open_within`,
+`O_NOFOLLOW|O_DIRECTORY`) from the bucket root, so a parent directory swapped for
+a symlink after the path validation cannot redirect the read; a link at the
+endpoint itself is still followed (its target is validated when the link is
+created). The `_backup` fallback is the one path-based open
+(`hsync_server/api/files/download.py::_open_serving_path`), because its name is
+service-derived.
+
+Streams are **budgeted**: `get_max_concurrent_downloads`
+(`hsync_server/config.py::get_max_concurrent_downloads`) caps how many bodies are
+served at once, one slot is taken just before the response starts
+(`hsync_server/api/files/download.py::_acquire_download_slot`) and returned when
+the body ends or aborts (`::_stream_with_slot`, which wraps every iterator), and
+an exhausted budget answers `503` with `Retry-After`
+(`::_too_many_downloads`). Without it an unbounded set of slow readers pins file
+descriptors even though the request rate is limited.
 
 Ranges come from the shared parser
 (`hsync_common/http_range.py::parse_range_header`): a byte range answers `206`
@@ -519,7 +542,10 @@ version, broadcast model capture).
   `ensure_disk_space`, `hsync_server/api/utils.py::enforce_size_cap`). An over-cap `new_size` is a 400
   (`FileTooLargeError`), and a reserve breach is a 507 (`InsufficientStorageError`);
   otherwise N copy ops (each within `base_size`) could declare an arbitrarily
-  large `new_size` and amplify a small request into a disk-filling write.
+  large `new_size` and amplify a small request into a disk-filling write. The
+  reserve is re-checked **after** the literal payload is staged, so the staging
+  files that are co-resident with the rebuild are counted in the free-space
+  reading (`hsync_server/api/files/delta/apply.py::delta_apply`).
 - Global request body: `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) rejects any
   HTTP body over `get_max_request_body_size()` with 413 at the ASGI boundary
   (before parsing and before auth); see `infrastructure.md`.

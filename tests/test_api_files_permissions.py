@@ -239,6 +239,25 @@ class TestPatchFilePermissions:
         assert mode == 0o755
 
     @pytest.mark.asyncio
+    async def test_patch_works_on_a_write_only_file(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ):
+        """A ``0200`` file cannot be opened for reading: the metadata path must still work."""
+        bucket_path = os.path.join(temp_buckets_dir, "permbucket-wo")
+        os.makedirs(bucket_path)
+        await _upload(client, "permbucket-wo", "secret.bin", b"x")
+        target = Path(bucket_path, "secret.bin")
+        os.chmod(target, 0o200)
+
+        response = await client.patch(
+            "/api/v1/buckets/permbucket-wo/files/permissions",
+            params={"filename": "secret.bin", "permissions": "600"},
+        )
+
+        assert response.status_code == 200
+        assert target.stat().st_mode & 0o777 == 0o600
+
+    @pytest.mark.asyncio
     async def test_patch_missing_file_returns_404(self, client: AsyncClient, temp_buckets_dir: str):
         os.makedirs(os.path.join(temp_buckets_dir, "permbucket4"))
 

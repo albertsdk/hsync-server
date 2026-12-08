@@ -17,7 +17,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from hsync_common.protocol.rest import REST_HEALTH_PATH, REST_METRICS_PATH
+from hsync_common.protocol.rest import (
+    REST_DELTA_SIGNATURES_SUFFIX,
+    REST_HEALTH_PATH,
+    REST_METRICS_PATH,
+)
 from loguru import logger as log
 from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
@@ -37,6 +41,9 @@ from .config import (
     get_buckets_path,
     get_cors_enabled,
     get_cors_origins,
+    get_max_in_flight_bodies,
+    get_max_in_flight_bodies_per_ip,
+    get_max_metadata_request_body_size,
     get_max_request_body_size,
     get_settings,
 )
@@ -199,14 +206,22 @@ app.add_middleware(TransferAwareGZipMiddleware, minimum_size=1000)
 # Reject oversized request bodies at the ASGI receive boundary. FastAPI parses
 # and spools multipart bodies before the auth dependency runs, so this is the
 # only layer that bounds what an unauthenticated client can make the server
-# buffer on disk/in memory.
+# buffer on disk/in memory: metadata bodies get the small cap, transfer bodies
+# the large one, and the number of concurrent transfers is budgeted.
 _max_body_size = get_max_request_body_size()
 if _max_body_size <= 0:
     log.warning(
         "Request-body cap disabled (HSYNC_MAX_REQUEST_BODY_SIZE=0 with "
         "HSYNC_MAX_UPLOAD_SIZE=0); request bodies are unbounded"
     )
-app.add_middleware(MaxRequestSizeMiddleware, max_size=_max_body_size)
+app.add_middleware(
+    MaxRequestSizeMiddleware,
+    max_size=_max_body_size,
+    metadata_max_size=get_max_metadata_request_body_size(),
+    large_json_suffixes=(REST_DELTA_SIGNATURES_SUFFIX,),
+    max_in_flight=get_max_in_flight_bodies(),
+    max_in_flight_per_ip=get_max_in_flight_bodies_per_ip(),
+)
 
 # Add CORS middleware only for an explicit origin allow-list (see helper).
 configure_cors(app, enabled=get_cors_enabled(), origins=get_cors_origins())

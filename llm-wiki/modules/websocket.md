@@ -105,11 +105,27 @@ rename never reads as "Renamed" in the log.
   the connection `cid` is validated with `is_valid_cid` at accept time, and
   the `{bucket}` URL segment with `is_valid_bucket` (a `..` segment via
   `%2e%2e` would otherwise escape the storage root).
-- Connection registry (`connection_manager.py`): a reconnecting cid explicitly
-  evicts the stale registration (no silent hijack); `disconnect(cid, websocket)`
-  only drops the entry if it still belongs to the closing socket; broadcast
-  (`send_message`) iterates a snapshot and evicts dead sockets per-connection
-  instead of aborting mid-broadcast.
+- Connection registry (`connection_manager.py`): a reconnecting cid evicts the
+  stale registration **only when it belongs to the same account**
+  (`_register_client`, `hsync_server/api/events.py::_register_client`); a cid
+  already owned by another account is refused and the new socket closes with
+  4000, so a member cannot evict someone else's session by reusing its CID.
+  `disconnect(cid, websocket)` only drops the entry if it still belongs to the
+  closing socket; broadcast (`send_message`) iterates a snapshot and evicts dead
+  sockets per-connection instead of aborting mid-broadcast.
+- Handshake order: the token is verified **before** the per-IP slot is reserved
+  (`BucketConnectionManager.try_acquire_slot`,
+  `hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_slot`),
+  so unauthenticated sockets cannot exhaust the allowance of the addresses
+  behind a proxy.
+- Message budget before parsing: `_process_one_message`
+  (`hsync_server/api/events.py::_process_one_message`) consumes the
+  `TokenBucket` **before** `json.loads`, and never logs the frame body — a
+  malformed frame therefore costs no unbounded parse or log volume.
+- Session liveness: every frame, ping and broadcast re-checks
+  `session_is_live` (`hsync_server/auth.py::session_is_live`), which adds the
+  rotation-grace deadline to `account_is_live`; a session accepted with the
+  prior key ends when its window lapses.
 
 ## Deleted-event semantics
 
@@ -118,10 +134,13 @@ propagates and survives peer reconciliation; uploads of the same path later clea
 it (`clear_deletion`, `hsync_server/tombstones.py::clear_deletion`). For a recursive directory `deleted`,
 the descendant walk + hashing (`record_deletion_tree`,
 `hsync_server/tombstones.py::record_deletion_tree`, shared with the
-rename endpoint) and the `rmtree`
-run **synchronously on the loop on purpose**: offloading them would let an
-upload publish a new descendant mid-walk that the `rmtree` then removes without
-a tombstone (a resurrection risk).
+rename endpoint) and the `rmtree` run together on a worker thread
+(`_remove_tree_with_tombstones`,
+`hsync_server/api/events_handlers/handlers.py::_remove_tree_with_tombstones`) so a
+single frame cannot spend unbounded work on the event loop. The in-flight
+window is opened **before** the offloaded call, which is what keeps the walk safe:
+writers consult the same registry and are refused, so no descendant can be
+published between the walk and the `rmtree`.
 
 A `deleted` event for a **symlink path** unlinks the entry itself, a dangling
 link included — in the `filepath` shape and in the **directory** (`path`) shape:
