@@ -19,6 +19,7 @@ from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from hsync_common.constants import HEADER_CHECKSUM_SHA256, HEADER_UNCOMPRESSED_SIZE
 from hsync_common.format import format_bytes, format_duration
 from hsync_common.hashing import compute_sha256_async
 from hsync_common.protocol.rest import REST_FILES_DOWNLOAD_SUFFIX, rest_bucket_template
@@ -126,7 +127,7 @@ async def download_file(
         except OSError:
             raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
 
-    checksum_header = {"X-Checksum-SHA256": sha256sum} if sha256sum else {}
+    checksum_header = {HEADER_CHECKSUM_SHA256: sha256sum} if sha256sum else {}
 
     # - Compression is enabled on server
     # - File is compressible (not too small, not pre-compressed)
@@ -168,7 +169,7 @@ async def download_file(
                 # The compressed body is chunked (no Content-Length); this lets a
                 # client that does not read the listing still know the final size
                 # for progress/pre-allocation. A resumed transfer uses identity.
-                "X-Uncompressed-Size": str(file_size),
+                HEADER_UNCOMPRESSED_SIZE: str(file_size),
                 **checksum_header,
             },
         )
