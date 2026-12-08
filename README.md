@@ -15,6 +15,13 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 
 > New to HSYNC? Start with the [HSYNC Ecosystem](https://github.com/albertsdk/hsync/blob/main/README.md) for an overview of the platform before running a server.
 
+> [!TIP]
+> **Do you need a server?** If all your devices share one local network, start
+> with the client's [p2p mode](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-mode.md)
+> instead. Run HSYNC Server when you want a central copy, devices that are not
+> online together, or many accounts. The server is the hub; the client performs
+> the sync.
+
 > 👉 **Operational Advisory:** As with any automated filesystem mutation utility, administrators are strongly advised to maintain validated, independent backups prior to initial deployment in production environments.
 
 ---
@@ -36,11 +43,16 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 * **Publish read-only data** — deliver updates to branch or kiosk devices that only download.
 * **Operate it your way** — Docker Compose for a private LAN, the deployment guide for Internet-facing setups, Prometheus metrics and structured logs for monitoring.
 
-## Do you need the server?
-
-A server is not always necessary. **You need it when** your devices are on different networks, you want a central copy on hardware you own, or you manage many devices and accounts. **You don't when** all your devices share one network: the client's [p2p Mode](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-mode.md) syncs them directly, with no server at all. Either way the client is what performs the sync — the server is the meeting point and the storage hub.
-
 ## Getting started
+
+| I want to… | Guide |
+| --- | --- |
+| Install with Docker on a host that has Docker | [Installer script](docs/getting-started-script.md) or [Docker / Compose](docs/getting-started-docker.md) |
+| Install on Debian / Ubuntu | [Debian package](docs/getting-started-deb.md) |
+| Install on Fedora / RHEL / Rocky / Alma | [RPM package](docs/getting-started-rpm.md) |
+| Run from a clone for development | [From source](docs/getting-started-source.md) |
+| Connect the first client | [Getting Started](docs/getting-started.md) |
+| Expose the server to the Internet | [Production deployment](docs/deployment.md) |
 
 HSYNC Server installs on a host with Docker, as a Debian/Ubuntu package, or
 directly from a clone. Pick one method and follow it end to end:
@@ -110,30 +122,19 @@ flowchart TB
 
 ## Why HSYNC Server?
 
-HSYNC is designed to synchronize files **in real-time** using **only the HTTP/HTTPS protocol**.
-This makes it the ideal choice in environments where HTTP is the only protocol
-allowed through firewalls, proxies, or network policies — a common constraint in
-corporate networks, cloud environments, and restricted infrastructures.<br><br>
-The table below compares HSYNC with common alternatives on five dimensions.<br>
-**Native Storage** means the tool stores your files in their original format,
-directly browsable on disk — no proprietary containers, block stores, or
-opaque internal formats.
+HSYNC Server stores buckets as plain directories and uses only HTTP/HTTPS for its
+sync protocol, including the WebSocket event channel. That keeps it usable on
+networks where those are the allowed transports and leaves the storage
+inspectable with ordinary tools.
 
-| Tool | Protocol | HTTP-Native | Real-Time Sync | Native Storage | Architecture |
-|------|----------|:---:|:---:|:---:|------|
-| **HSYNC Server** | HTTP / HTTPS | ✅ | ✅ | ✅ | Client-Server + P2P |
-| rsync | SSH or rsync daemon | ❌ | ❌ | ✅ | Client-Server |
-| Syncthing | BEP (custom) | ❌ | ✅ | ✅ | P2P |
-| Nextcloud | HTTP / HTTPS (WebDAV) | ✅ | ⚠️ ¹ | ✅ | Client-Server |
-| Seafile | HTTP / HTTPS | ✅ | ⚠️ ¹ | ❌ ² | Client-Server |
-| scp / sftp | SSH | ❌ | ❌ | ✅ | Client-Server |
-| Unison | SSH or direct socket | ❌ | ❌ | ✅ | P2P |
-| Rclone | S3, SFTP, etc. | ⚠️ ⁴ | ❌ | ⚠️ ³ | Client-Server |
-
-> ¹ Local filesystem monitoring via desktop client; no native push notifications (WebSocket) like HSYNC.<br>
-> ² Seafile uses a proprietary block-based internal storage format; files are not directly accessible from the filesystem without the Seafile server.<br>
-> ³ Rclone with the `crypt` backend stores files in an opaque encrypted format; with other backends (e.g., SFTP, local) files remain in their original format.<br>
-> ⁴ Rclone's HTTP backend is read-only (download-only) and does not perform synchronization; Rclone's core operation relies on other protocols (S3, SFTP, etc.).
+- **HTTP/HTTPS-native.** REST uploads/downloads plus WSS push events; no custom
+  transport or VPN is required.
+- **Real-time by default.** Connected clients receive an event as soon as a
+  bucket changes, instead of waiting for a polling interval.
+- **Plain storage.** A bucket is a directory; files keep their original format
+  and can be backed up or inspected directly.
+- **Hub or direct.** Use Server Mode for a central copy and devices that are not
+  online together; use the client's p2p mode when no hub is needed.
 
 ## Privacy, security & openness
 
