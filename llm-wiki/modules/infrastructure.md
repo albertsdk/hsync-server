@@ -174,7 +174,13 @@ the current identity with the digest; `get_sha256_hash` (`hsync_server/hashes.py
 digest **only while the file's current identity matches the captured one** —
 a changed or vanished file drops the stale entry and returns `None`, so
 callers (download checksum header, upload dup-skip, delta race check) always
-recompute instead of trusting an outdated checksum. The startup preload
+recompute instead of trusting an outdated checksum. The download path uses the
+identity-explicit pair instead — `get_sha256_hash_for_stat`
+(`hsync_server/hashes.py::get_sha256_hash_for_stat`) /
+`set_sha256_hash_for_stat` (`hsync_server/hashes.py::set_sha256_hash_for_stat`) —
+because it holds the descriptor it serves: a digest is used (and stored) only
+for the identity of *that* descriptor, and a miss for an older descriptor never
+evicts the path's current entry. The startup preload
 `set_sha256_hashes` (`hsync_server/hashes.py::set_sha256_hashes`) stats each file
 **before** hashing, so a change during a long hash leaves an entry the next
 freshness check rejects instead of a fresh identity paired with a stale digest.

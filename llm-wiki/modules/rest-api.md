@@ -294,8 +294,28 @@ previous version while an upload is in flight). The transient `<path>.backup`
 snapshot is used only when the primary is absent, never preferred: picking it
 first would be a TOCTOU, because the uploader can remove it between the
 existence check and the stat / checksum / response and turn a benign concurrent
-overwrite into a 500. A file removed between the stat and the checksum read
-maps to the same `FileNotFoundError` (404).
+overwrite into a 500.
+
+The response is **described and served from one descriptor**
+(`hsync_server/api/files/download.py::_open_serving_file`): the handler opens the
+file once, `fstat`s it, hashes exactly that length
+(`::_digest_of_descriptor`, so an append during the hash cannot stretch the
+digest past the advertised size) and streams the same range from the same
+descriptor (`::_iter_descriptor`). The checksum header and the body therefore
+always describe the same version — a replace that lands after the open cannot
+make the client receive a body the header did not name (ADR-0063). The cached
+digest is used only when it matches that descriptor's identity
+(`hsync_server/hashes.py::get_sha256_hash_for_stat`), and a miss is stored under
+the same identity (`::set_sha256_hash_for_stat`). A file that cannot be
+opened/read maps to the same `FileNotFoundError` (404).
+
+Ranges come from the shared parser
+(`hsync_common/http_range.py::parse_range_header`): a byte range answers `206`
+with `Content-Range`/`Accept-Ranges` and the whole-file checksum, and a present
+but unsatisfiable range answers `416` with `Content-Range: */<size>` — the client
+restarts. Compression is chosen only when no range was requested
+(`async_compress_stream(..., stream=…, size=…)` compresses the *served*
+descriptor).
 
 > **Coding contract**: the response body carries no HTTP content coding other
 > than `identity` or `Content-Encoding: zstd` (ADR 0010). The route is excluded

@@ -91,6 +91,30 @@ def set_sha256_hash(filepath: str, sha256sum: str) -> None:
     _store_sha256(filepath, sha256sum, st)
 
 
+def _lookup_hash(filepath: str, identity: tuple[int, ...], *, drop_on_miss: bool) -> str | None:
+    """Serve the digest cached for *identity* (LRU-touched), else ``None``.
+
+    ``drop_on_miss`` removes an entry whose identity no longer matches, which is
+    right when *identity* came from the path (the cached digest is stale); a
+    caller holding an older descriptor must keep it — the entry may still be
+    valid for the path's current content.
+    """
+    hashed_key: str = _hashed_path_key(filepath)
+    with _hashes_lock:
+        entry = FILE_HASHES.get(hashed_key)
+        if entry is None:
+            return None
+        if entry[1:] != identity:
+            if drop_on_miss:
+                del FILE_HASHES[hashed_key]
+            return None
+        # Fresh hit: mark as most-recently-used so it survives LRU eviction.
+        FILE_HASHES.pop(hashed_key, None)
+        FILE_HASHES[hashed_key] = entry
+        cached = entry[0]
+        return cached if isinstance(cached, str) else None
+
+
 def get_sha256_hash(filepath: str) -> str | None:
     """
     Retrieve the stored SHA-256 hash for a file path if it is still fresh.
@@ -107,24 +131,35 @@ def get_sha256_hash(filepath: str) -> str | None:
     Returns:
         The SHA-256 checksum if found and fresh, None otherwise.
     """
-    hashed_key: str = _hashed_path_key(filepath)
-    with _hashes_lock:
-        entry = FILE_HASHES.get(hashed_key)
-        if entry is None:
-            return None
-        try:
-            st = os_stat(filepath)
-        except OSError:
-            del FILE_HASHES[hashed_key]
-            return None
-        if entry[1:] != content_identity(st, filepath):
-            del FILE_HASHES[hashed_key]
-            return None
-        # Fresh hit: mark as most-recently-used so it survives LRU eviction.
-        FILE_HASHES.pop(hashed_key, None)
-        FILE_HASHES[hashed_key] = entry
-        cached = entry[0]
-        return cached if isinstance(cached, str) else None
+    try:
+        st = os_stat(filepath)
+    except OSError:
+        with _hashes_lock:
+            FILE_HASHES.pop(_hashed_path_key(filepath), None)
+        return None
+    return _lookup_hash(filepath, content_identity(st, filepath), drop_on_miss=True)
+
+
+def get_sha256_hash_for_stat(filepath: str, st: os.stat_result) -> str | None:
+    """Digest cached for the content *st* describes (a descriptor's ``fstat``).
+
+    Consumer: ``hsync_server/api/files/download.py`` serves the bytes of an open
+    descriptor, so it may only use a digest that describes *that* version; a
+    path-based lookup could hand back the digest of a version the descriptor
+    does not hold. A non-matching entry is left in place (it may still be valid
+    for the path).
+    """
+    return _lookup_hash(filepath, content_identity(st, filepath), drop_on_miss=False)
+
+
+def set_sha256_hash_for_stat(filepath: str, sha256sum: str, st: os.stat_result) -> None:
+    """Cache *sha256sum* under the identity of *st*, the content it describes.
+
+    Consumer: ``hsync_server/api/files/download.py`` after hashing the
+    descriptor it is about to serve — the entry must not be attributed to
+    whatever the path holds later.
+    """
+    _cache_sha256_hash(_hashed_path_key(filepath), (sha256sum, *content_identity(st, filepath)))
 
 
 def del_sha256_hash(filepath: str) -> bool:

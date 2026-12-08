@@ -170,6 +170,42 @@ class TestDeleteNegative:
         assert r.status_code == 404
 
 
+class TestDownloadServesOneVersion:
+    """The advertised checksum describes exactly the bytes in the body."""
+
+    def test_checksum_header_matches_the_identity_body(
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str, bb_sample
+    ):
+        sample = bb_sample(suffix=".bin", size=3072)
+        assert bb_upload(bb_http, bb_bucket, sample.name, sample.payload).status_code == 201
+
+        r = bb_http.get(
+            f"/api/v1/buckets/{bb_bucket}/files/download",
+            params={"filename": sample.name},
+        )
+
+        assert r.status_code == 200, sample.ctx
+        assert r.content == sample.payload, sample.ctx
+        assert r.headers.get("X-Checksum-SHA256") == hashlib.sha256(sample.payload).hexdigest()
+
+    def test_a_range_still_carries_the_whole_file_checksum(
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str, bb_sample
+    ):
+        sample = bb_sample(suffix=".bin", size=4096)
+        assert bb_upload(bb_http, bb_bucket, sample.name, sample.payload).status_code == 201
+
+        r = bb_http.get(
+            f"/api/v1/buckets/{bb_bucket}/files/download",
+            params={"filename": sample.name},
+            headers={"Range": "bytes=1024-"},
+        )
+
+        assert r.status_code == 206, sample.ctx
+        assert r.content == sample.payload[1024:], sample.ctx
+        # The digest names the stored version, never the slice that was sent.
+        assert r.headers.get("X-Checksum-SHA256") == hashlib.sha256(sample.payload).hexdigest()
+
+
 class TestDownloadRange:
     """HTTP Range resumable-download contract (the wire the client's resume uses)."""
 

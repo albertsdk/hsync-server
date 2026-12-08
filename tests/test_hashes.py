@@ -2,6 +2,7 @@
 Tests for hash management module.
 """
 
+import hashlib
 import os
 import tempfile
 
@@ -364,6 +365,45 @@ class TestListingHashCacheBridge:
         assert file_obj is not None
         assert file_obj.sha256sum == hashlib.sha256(b"ccc").hexdigest()
         assert hashes.get_sha256_hash(str(target)) == file_obj.sha256sum
+
+
+class TestStatIdentityCache:
+    """The download path caches and reads a digest for the descriptor it serves."""
+
+    def setup_method(self):
+        hashes.FILE_HASHES = {}
+
+    def test_a_stat_hit_returns_the_digest_of_that_identity(self, tmp_path):
+        target = tmp_path / "f.bin"
+        target.write_bytes(b"payload")
+        st = target.stat()
+        digest = hashlib.sha256(b"payload").hexdigest()
+
+        hashes.set_sha256_hash_for_stat(str(target), digest, st)
+
+        assert hashes.get_sha256_hash_for_stat(str(target), st) == digest
+
+    def test_a_stat_miss_never_serves_another_version(self, tmp_path):
+        target = tmp_path / "f.bin"
+        target.write_bytes(b"payload")
+        hashes.set_sha256_hash_for_stat(str(target), "a" * 64, target.stat())
+
+        target.write_bytes(b"PAYLOAD, rewritten larger")
+
+        assert hashes.get_sha256_hash_for_stat(str(target), target.stat()) is None
+
+    def test_a_miss_for_an_older_descriptor_keeps_the_path_entry(self, tmp_path):
+        """A descriptor pinned before a rewrite must not evict the newer digest."""
+        target = tmp_path / "f.bin"
+        target.write_bytes(b"version one")
+        st_old = target.stat()
+
+        target.write_bytes(b"version two is longer")
+        st_new = target.stat()
+        hashes.set_sha256_hash_for_stat(str(target), "c" * 64, st_new)
+
+        assert hashes.get_sha256_hash_for_stat(str(target), st_old) is None
+        assert hashes.get_sha256_hash_for_stat(str(target), st_new) == "c" * 64
 
 
 class TestHashCacheFreshnessAndConcurrency:

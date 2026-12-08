@@ -11,17 +11,20 @@ This module provides the REST API endpoint for file download with:
 """
 
 import asyncio
+import hashlib
+import os
 import stat as stat_module
-from os import stat as os_stat
+from collections.abc import AsyncIterator
 from pathlib import Path
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, BinaryIO
 
 from fastapi import BackgroundTasks, Depends, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from hsync_common.constants import HEADER_CHECKSUM_SHA256, HEADER_UNCOMPRESSED_SIZE
 from hsync_common.format import format_bytes, format_duration
-from hsync_common.hashing import compute_sha256_async
+from hsync_common.hashing import adaptive_chunk_size
+from hsync_common.http_range import parse_range_header
 from hsync_common.protocol.rest import REST_FILES_DOWNLOAD_SUFFIX, rest_bucket_template
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
@@ -38,9 +41,13 @@ from hsync_server.config import get_compression_enabled
 from hsync_server.constants import BACKUP_SUFFIX, CONTENT_TYPE_OCTET_STREAM, ActionLabel
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
 from hsync_server.exceptions import InvalidPathError
-from hsync_server.hashes import get_sha256_hash
+from hsync_server.hashes import get_sha256_hash_for_stat, set_sha256_hash_for_stat
 from hsync_server.rate_limiter import RATE_LIMIT_DOWNLOAD, limiter
 from hsync_server.routers import auth_router
+
+# Body read size for identity serves: large enough to keep syscall overhead out
+# of a multi-GB transfer, small enough to bound the memory a slow reader pins.
+_BODY_CHUNK_BYTES = 256 * 1024
 
 
 @auth_router.get(rest_bucket_template(REST_FILES_DOWNLOAD_SUFFIX))
@@ -65,7 +72,7 @@ async def download_file(
         filename: Path to the file within the bucket.
 
     Returns:
-        FileResponse or Response with the file content for download.
+        StreamingResponse with the file content for download.
 
     Raises:
         InvalidBucketNameError: If bucket name is invalid.
@@ -98,43 +105,55 @@ async def download_file(
     # overwrite into a 500.
     backup_file = transfer_sidecar(file, BACKUP_SUFFIX)
 
-    # Single stat in a worker thread replaces isfile() + stat() (two
-    # filesystem lookups). os.path.isfile semantics are preserved exactly:
-    # any OSError and any non-regular file map to the same 404.
+    # One descriptor serves the whole request: the digest is computed from it and
+    # the body is bounded to the length taken with it, so the checksum header and
+    # the streamed bytes always describe the same version (ADR-0063). A file
+    # removed or replaced between the path resolution and the open maps to the
+    # same 404 a stat would have produced rather than an unhandled 500.
     try:
-        st = await asyncio.to_thread(os_stat, file)
+        stream, st = await asyncio.to_thread(_open_serving_file, file)
     except OSError:
         if not Path(backup_file).exists():
             raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
         file = backup_file
         try:
-            st = await asyncio.to_thread(os_stat, file)
+            stream, st = await asyncio.to_thread(_open_serving_file, file)
         except OSError:
             raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
     if not stat_module.S_ISREG(st.st_mode):
+        stream.close()
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
     file_size = st.st_size
 
-    # Retrieve or compute the SHA-256 checksum of the file being served,
-    # so the client can verify integrity against the current server-side state.
-    # A file removed between the stat above and this read is a benign race (a
-    # concurrent delete or overwrite publish), so it maps to the same 404 the
-    # stat would have produced rather than an unhandled 500.
-    sha256sum = get_sha256_hash(file)
-    if sha256sum is None:
-        try:
-            sha256sum = await compute_sha256_async(file)
-        except OSError:
-            raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
+    # The cached digest is only usable when it describes *this* descriptor (the
+    # path may already hold another version); a miss hashes the descriptor and
+    # caches the result under the same identity.
+    try:
+        sha256sum = get_sha256_hash_for_stat(file, st)
+        if sha256sum is None:
+            sha256sum = await asyncio.to_thread(_digest_of_descriptor, stream, file_size)
+            set_sha256_hash_for_stat(file, sha256sum, st)
+    except OSError:
+        stream.close()
+        raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
 
     checksum_header = {HEADER_CHECKSUM_SHA256: sha256sum} if sha256sum else {}
 
+    range_header = request.headers.get("range")
+    byte_range = parse_range_header(range_header, file_size)
+    if range_header is not None and byte_range is None:
+        # Unsatisfiable (or a range we do not speak): the client restarts.
+        stream.close()
+        return Response(
+            status_code=416,
+            headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+        )
+
     # - Compression is enabled on server
     # - File is compressible (not too small, not pre-compressed)
-    # - No Range header (resume requests skip compression)
-    has_range_header = "range" in request.headers
+    # - No Range request (a resume needs exact byte offsets)
     use_compression = (
-        get_compression_enabled() and should_compress(filename, file_size) and not has_range_header
+        byte_range is None and get_compression_enabled() and should_compress(filename, file_size)
     )
 
     # The download log is deferred to a background task so it can include the
@@ -154,12 +173,12 @@ async def download_file(
     background_tasks.add_task(_log_download_duration)
 
     if use_compression:
-        # Streaming compression: reads and compresses the file in chunks and
-        # streams the single zstd frame to the client, so neither the file nor
-        # its compressed form is ever fully buffered in memory (memory-bomb DoS).
+        # Streaming compression over the *served descriptor*, so the frame
+        # carries the version whose digest is advertised. Nothing is buffered:
+        # the file and its compressed form stay on the wire chunk by chunk.
         log.debug(f"Compressed streaming download: {file} ({file_size} bytes)")
         return StreamingResponse(
-            async_compress_stream(file),
+            async_compress_stream(file, stream=stream, size=file_size),
             media_type=CONTENT_TYPE_OCTET_STREAM,
             headers={
                 "Content-Encoding": CONTENT_ENCODING_ZSTD,
@@ -174,5 +193,80 @@ async def download_file(
             },
         )
 
-    # Standard download (streaming, supports Range requests)
-    return FileResponse(file, filename=filename, headers=checksum_header)
+    if byte_range is not None:
+        start, end = byte_range
+        return StreamingResponse(
+            _iter_descriptor(stream, start, end),
+            status_code=206,
+            media_type=CONTENT_TYPE_OCTET_STREAM,
+            headers={
+                "Content-Range": f"bytes {start}-{end - 1}/{file_size}",
+                "Content-Length": str(end - start),
+                "Accept-Ranges": "bytes",
+                **checksum_header,
+            },
+        )
+
+    return StreamingResponse(
+        _iter_descriptor(stream, 0, file_size),
+        media_type=CONTENT_TYPE_OCTET_STREAM,
+        headers={
+            "Content-Length": str(file_size),
+            "Accept-Ranges": "bytes",
+            **checksum_header,
+        },
+    )
+
+
+def _open_serving_file(path: str) -> tuple[BinaryIO, os.stat_result]:
+    """Open *path* and describe it from the same descriptor.
+
+    The descriptor — not the path — is the source of truth for the response: its
+    ``fstat`` gives the length the body is bounded to, and the digest is computed
+    from it, so a concurrent replace cannot make the two disagree.
+    """
+    stream = open(path, "rb")
+    try:
+        return stream, os.fstat(stream.fileno())
+    except OSError:
+        stream.close()
+        raise
+
+
+def _digest_of_descriptor(stream: BinaryIO, length: int) -> str:
+    """SHA-256 of the first *length* bytes of *stream*, leaving it rewound.
+
+    Reading exactly the ``fstat`` length keeps the digest and the served body in
+    agreement even if a writer appends to the file in place while it is hashed.
+    """
+    digest = hashlib.sha256()
+    chunk_size = adaptive_chunk_size(length)
+    remaining = length
+    while remaining > 0:
+        chunk = stream.read(min(remaining, chunk_size))
+        if not chunk:
+            break
+        digest.update(chunk)
+        remaining -= len(chunk)
+    stream.seek(0)
+    return digest.hexdigest()
+
+
+async def _iter_descriptor(stream: BinaryIO, start: int, end: int) -> AsyncIterator[bytes]:
+    """Stream ``[start, end)`` from *stream*, which is closed at the end.
+
+    A file truncated under the response ends the body early; the client sees a
+    short wire body and retries, the same contract the previous implementation
+    had.
+    """
+    try:
+        await asyncio.to_thread(stream.seek, start)
+        remaining = end - start
+        while remaining > 0:
+            chunk = await asyncio.to_thread(stream.read, min(remaining, _BODY_CHUNK_BYTES))
+            if not chunk:
+                return
+            remaining -= len(chunk)
+            yield chunk
+    finally:
+        stream.close()

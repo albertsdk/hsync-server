@@ -15,6 +15,7 @@ import os
 import threading
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
+from typing import BinaryIO
 
 import aiofiles
 import zstandard as zstd
@@ -117,7 +118,39 @@ def _close_writer(writer) -> None:
     writer.close()
 
 
-async def async_compress_stream(filepath: str, chunk_size: int = 64 * 1024) -> AsyncIterator[bytes]:
+async def _iter_source(
+    filepath: str, stream: BinaryIO | None, chunk_size: int
+) -> AsyncIterator[bytes]:
+    """Yield the bytes to compress: *stream* when given, else read *filepath*.
+
+    A supplied descriptor is closed here (also when the consumer disconnects),
+    because the caller hands over its ownership.
+    """
+    if stream is not None:
+        try:
+            while True:
+                chunk = await asyncio.to_thread(stream.read, chunk_size)
+                if not chunk:
+                    return
+                yield chunk
+        finally:
+            stream.close()
+        return
+    async with aiofiles.open(filepath, "rb") as src:
+        while True:
+            chunk = await src.read(chunk_size)
+            if not chunk:
+                return
+            yield chunk
+
+
+async def async_compress_stream(
+    filepath: str,
+    chunk_size: int = 64 * 1024,
+    *,
+    stream: BinaryIO | None = None,
+    size: int | None = None,
+) -> AsyncIterator[bytes]:
     """
     Stream-compress a file, yielding zstd output chunks.
 
@@ -132,31 +165,38 @@ async def async_compress_stream(filepath: str, chunk_size: int = 64 * 1024) -> A
     Args:
         filepath: Path to file to compress.
         chunk_size: Size of read chunks in bytes (default: 64KB).
+        stream: An already-open descriptor to read instead of *filepath*. The
+            generator owns it and closes it when the frame ends (or the consumer
+            disconnects). The download endpoint passes the descriptor whose
+            digest it advertises, so the compressed body describes the same
+            version it claims.
+        size: Content length of *stream* (required with it).
 
     Yields:
         Compressed chunks of a single zstd frame.
+
+    Raises:
+        ValueError: *stream* was supplied without *size*.
     """
+    if stream is not None and size is None:
+        raise ValueError("size is required when compressing an open stream")
     loop = asyncio.get_running_loop()
     executor = _get_compress_executor()
-    file_size = os.stat(filepath).st_size
+    file_size = size if size is not None else os.stat(filepath).st_size
     sink = _StreamSink()
     compressor = zstd.ZstdCompressor(level=COMPRESSION_LEVEL)
     # Construction touches zstd: keep it off the loop like the writes.
     writer = await loop.run_in_executor(executor, _open_writer, compressor, sink, file_size)
     batch = bytearray()
     try:
-        async with aiofiles.open(filepath, "rb") as src:
-            while True:
-                chunk = await src.read(chunk_size)
-                if not chunk:
-                    break
-                batch.extend(chunk)
-                if len(batch) >= _COMPRESS_BATCH_BYTES:
-                    await loop.run_in_executor(executor, _write_batch, writer, bytes(batch))
-                    batch.clear()
-                    out = sink.drain()
-                    if out:
-                        yield out
+        async for chunk in _iter_source(filepath, stream, chunk_size):
+            batch.extend(chunk)
+            if len(batch) >= _COMPRESS_BATCH_BYTES:
+                await loop.run_in_executor(executor, _write_batch, writer, bytes(batch))
+                batch.clear()
+                out = sink.drain()
+                if out:
+                    yield out
         if batch:
             await loop.run_in_executor(executor, _write_batch, writer, bytes(batch))
             batch.clear()
