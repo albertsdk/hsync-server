@@ -187,7 +187,17 @@ mutates it, and the LRU touch/eviction are compound operations.
 `hsync_server/main.py::lifespan` before the preload) installs this cache as
 hsync-common's `File.get` provider, so the file listing reads the preloaded
 digests (fresh on `mtime_ns`/`size`) instead of hashing into hsync-common's
-separate 10k LRU. `set_sha256_hashes`
+separate 10k LRU. The listing's `(size, sha256sum)` pairs are coherent by
+construction: `File.get` (`hsync-common/hsync_common/models/file.py::File.get`)
+hashes the descriptor it `fstat`s before and after the read
+(`hsync-common/docs/internal/adr/0063-coherent-file-metadata-snapshot.md`), and a
+stored entry is keyed by the identity captured with the digest (fresh
+`mtime_ns`/`size` hit ⇒ same content version). An entry written by a server path
+that attributes a digest to bytes it did not just read (e.g.
+`hsync_server/api/files/rename.py` priming
+the destination from the source's metadata) is only as trustworthy as that
+attribution; every write path here publishes atomically and owns the bytes it
+stores. `set_sha256_hashes`
 (`hsync_server/hashes.py::set_sha256_hashes`) walks the buckets tree at startup (called from `hsync_server/main.py::lifespan`) for fast
 duplicate detection without recompute. `del_sha256_hash` (`hsync_server/hashes.py::del_sha256_hash`) removes an
 entry.

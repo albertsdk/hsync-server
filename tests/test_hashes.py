@@ -339,10 +339,10 @@ class TestListingHashCacheBridge:
 
         assert hashes.set_sha256_hashes(str(root)) == 2
 
-        def _boom(_path):
+        def _boom(_stream):
             raise AssertionError("the listing must use the preloaded hash")
 
-        monkeypatch.setattr("hsync_common.models.file.compute_sha256", _boom)
+        monkeypatch.setattr("hsync_common.models.file.compute_sha256_stream", _boom)
         entries = list(_iter_file_entries(str(root), str(root), "bucket"))
 
         assert {entry["filepath"]: entry["sha256sum"] for entry in entries} == expected
