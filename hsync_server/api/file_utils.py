@@ -12,18 +12,14 @@ This module provides utility functions for file operations:
 from os import utime
 from pathlib import Path
 
-# Receiver-side far-future mtime clamp (conflict engineering); the SSOT value
-# and rationale live in ``hsync_common.constants``.
-from hsync_common.constants import (
-    CORRECTED_MTIME_MAX_FUTURE_SKEW as MTIME_MAX_FUTURE_SKEW_SECONDS,
-)
+from hsync_common.clock import clamp_incoming_raw_mtime
 from hsync_common.constants import HSYNCKEEP_FILENAME
 from hsync_common.models.sentinel import (
     ensure_sentinel,
     is_sentinel_file,  # noqa: F401  (re-exported for server call sites)
     remove_empty_dir,
 )
-from hsync_common.time_utils import to_epoch, utc_now_epoch
+from hsync_common.time_utils import to_epoch
 from loguru import logger as log
 
 
@@ -94,12 +90,14 @@ def update_file_timestamp(file_location: str, mtime: str | None = None) -> None:
     if _mtime is None:
         return
 
-    # Clamp far-future peer-supplied timestamps (conflict engineering would
-    # favour the newest mtime on every peer).
-    max_ts = utc_now_epoch() + MTIME_MAX_FUTURE_SKEW_SECONDS
-    if _mtime > max_ts:
-        log.warning(f"Clamping far-future mtime ({_mtime} -> {max_ts}): {file_location}")
-        _mtime = max_ts
+    # Clamp far-future peer-supplied timestamps through the shared rule
+    # (``hsync_common.clock.clamp_incoming_raw_mtime``): the fd-based metadata
+    # path applies the same bound, so a value rejected there cannot slip in here
+    # (or vice versa) through a divergence in the formula.
+    clamped = clamp_incoming_raw_mtime(float(_mtime))
+    if clamped != _mtime:
+        log.warning(f"Clamping far-future mtime ({_mtime} -> {clamped}): {file_location}")
+        _mtime = clamped
 
     log.debug(f"Update timestamp: {file_location} (mtime={mtime})")
     # Set both access and modification time to mtime; ctime is not preservable.

@@ -143,6 +143,15 @@ class TestResolveClientIp:
         monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset({"192.168.1.1"}))
         assert resolve_client_ip(None, "10.0.0.9") == "unknown"
 
+    def test_ipv4_mapped_peer_keys_the_plain_form(self, monkeypatch):
+        """A dual-stack listener reports IPv4 peers mapped; one host, one budget."""
+        monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset())
+        assert resolve_client_ip("::ffff:192.168.1.5", None) == "192.168.1.5"
+
+    def test_ipv4_mapped_forwarded_hop_is_normalized(self, monkeypatch):
+        monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset({"192.168.1.1"}))
+        assert resolve_client_ip("192.168.1.1", "::ffff:10.0.0.9") == "10.0.0.9"
+
 
 class TestRateLimitExceededHandler:
     """Tests for rate_limit_exceeded_handler function."""

@@ -29,6 +29,7 @@ import ipaddress
 import re
 
 from fastapi import Request
+from hsync_common.net import normalize_peer_ip
 from hsync_common.ratelimit import TokenBucket as _SharedTokenBucket
 from loguru import logger as log
 from slowapi import Limiter
@@ -96,13 +97,15 @@ def resolve_client_ip(peer: str | None, forwarded_for: str | None) -> str:
 
     Applies the same trusted-proxy rule as :func:`get_client_ip`: the header is
     only consulted when the direct peer is a configured proxy, and the
-    rightmost untrusted hop is used.
+    rightmost untrusted hop is used. The result is normalized so a dual-stack
+    listener's IPv4-mapped peer (``::ffff:a.b.c.d``) keys the same budget as the
+    plain form.
     """
     if peer and peer in TRUSTED_PROXIES and forwarded_for:
         hop = _rightmost_untrusted_hop(forwarded_for, TRUSTED_PROXIES)
         if hop is not None:
-            return hop
-    return peer or "unknown"
+            return normalize_peer_ip(hop)
+    return normalize_peer_ip(peer or "unknown")
 
 
 def get_client_ip(request: Request) -> str:
@@ -127,10 +130,10 @@ def get_client_ip(request: Request) -> str:
         if forwarded_for:
             hop = _rightmost_untrusted_hop(forwarded_for, TRUSTED_PROXIES)
             if hop is not None:
-                return hop
+                return normalize_peer_ip(hop)
 
     # Fall back to direct client address
-    return client_host or get_remote_address(request)
+    return normalize_peer_ip(client_host or get_remote_address(request))
 
 
 limiter = Limiter(

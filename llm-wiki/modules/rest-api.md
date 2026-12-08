@@ -259,12 +259,22 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
   `/files`); skips hidden dirs and dir-symlinks. Directories carry no content
   hash and never appear in `/files`, so this listing feeds the clients'
   download-only directory-permission converge.
-- Permissions applied via `set_permissions` (`hsync_server/api/utils.py::set_permissions`), a
-  `to_thread` wrapper over `hsync_common.permissions.apply_remote_permissions` —
-  special bits (setuid/setgid/sticky) stripped, owner rwx floor for directories.
-- Wire-supplied mtimes clamped to `now + 300 s` (SSOT
-  `hsync-common/hsync_common/constants.py::CORRECTED_MTIME_MAX_FUTURE_SKEW`, imported in
-  `api/file_utils.py` as `MTIME_MAX_FUTURE_SKEW_SECONDS`).
+- Permissions applied through the **confined-descriptor** helper
+  `chmod_within` (`hsync_server/api/utils.py::chmod_within`): the destination was
+  named by the client, so the mode is applied on a descriptor walked with
+  `O_NOFOLLOW` from the bucket root (a swapped parent cannot retarget the chmod);
+  special bits are stripped by `sanitize_remote_permissions`
+  (`hsync-common/hsync_common/permissions.py::sanitize_remote_permissions`).
+  The path-based `set_permissions`/`set_directory_permissions`
+  (`hsync_server/api/utils.py::set_permissions`) remain for **server-owned**
+  destinations only (a rename target, a moved tree); the contract is stated at
+  the top of `hsync_server/api/utils.py`.
+- Wire-supplied mtimes are clamped by the **shared rule**
+  `clamp_incoming_raw_mtime` (`hsync-common/hsync_common/clock.py::clamp_incoming_raw_mtime`,
+  `now + CORRECTED_MTIME_MAX_FUTURE_SKEW`) on both apply paths — the path-based
+  `update_file_timestamp` (`hsync_server/api/file_utils.py::update_file_timestamp`)
+  and the fd-based `_apply_mtime` (`hsync_server/api/files/permissions.py::_apply_mtime`) —
+  so the two cannot diverge.
 - Broadcasts an `added` event to bucket subscribers, skipping hidden files
   (see [websocket.md](websocket.md)).
 - **No path leak on errors**: error responses never expose absolute

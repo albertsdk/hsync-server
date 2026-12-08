@@ -37,7 +37,10 @@ from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import is_partial_file
 from hsync_common.models.version import decode_wire_vclock, relpath_in_bucket
 from hsync_common.path_validation import is_internal_name, is_valid_filename
-from hsync_common.permissions import is_valid_octal_permissions
+from hsync_common.permissions import (
+    is_valid_octal_permissions,
+    sanitize_remote_permissions,
+)
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from hsync_common.time_utils import conflict_timestamp
 from hsync_common.transfer_paths import transfer_sidecar
@@ -50,11 +53,11 @@ from hsync_server.api.file_utils import (
 )
 from hsync_server.api.files._conflicts import plan_conflict_rejection
 from hsync_server.api.utils import (
+    chmod_within,
     enforce_declared_size_cap,
     enforce_size_cap,
     ensure_disk_space,
     resolve_within_bucket,
-    set_permissions,
 )
 from hsync_server.arbitration import (
     ArbitrationOutcome,
@@ -534,10 +537,25 @@ async def _arbitrate_publish_upload(
             )
         # Atomically move file to final destination (same-filesystem rename).
         replace(file_location_tmp, file_location)
-        # Metadata only on content that passed integrity verification.
+        # Metadata only on content that passed integrity verification. The mode
+        # is applied through the confined descriptor: the destination was named
+        # by the client, so a parent swapped after the rename must not retarget
+        # the chmod.
         update_file_timestamp(file_location, mtime)
         if permissions:
-            await set_permissions(file_location, permissions)
+            applied = await asyncio.to_thread(
+                chmod_within,
+                bucket,
+                _bucket_relpath(path, file.filename),
+                int(sanitize_remote_permissions(permissions), 8),
+            )
+            if not applied:
+                # The bytes are published, so the upload is not refused; but a
+                # mode the peer asked for and did not get must be visible.
+                log.warning(
+                    f'Could not apply permissions to "{_wire_relpath(bucket, path, file.filename)}": '
+                    "the path is no longer reachable inside the bucket"
+                )
         # Captured while STILL holding the lock: the model must describe exactly
         # the generation this upload published, or a later same-path upload could
         # broadcast its content under this CID.

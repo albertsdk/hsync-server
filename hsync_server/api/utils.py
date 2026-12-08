@@ -150,9 +150,27 @@ def open_within_bucket(
         return None
 
 
+# -----------------------------------------------------------------------------
+# Permission and metadata helpers
+# -----------------------------------------------------------------------------
+# Two families exist on purpose, and a caller must pick the one that matches how
+# the path was obtained:
+#   * ``set_permissions`` / ``set_directory_permissions`` / ``get_permissions``
+#     take an **absolute path the server resolved itself** (a publish
+#     destination, a moved tree, a delta temp). There is no wire-supplied name
+#     left for an attacker to swap.
+#   * ``read_stat_within`` / ``read_mode_within`` / ``chmod_within`` /
+#     ``set_mtime_within`` take ``(bucket, rel)`` and walk the path with
+#     ``O_NOFOLLOW`` from the bucket root, for a path that arrived from the wire:
+#     a parent swapped for a symlink cannot retarget the operation.
+# Anything the client named goes through the ``*_within`` family.
+
+
 async def get_permissions(obj_path: str) -> str:
     """
     Get the file permissions as a canonical octal string.
+
+    Use when: the path is server-owned (see the contract above).
 
     Args:
         obj_path: Path to the file or directory.
@@ -172,6 +190,9 @@ async def set_permissions(file_path: str, permissions: str) -> None:
     peer, so special bits (setuid/setgid/sticky) are always stripped: a
     synced file must never become a setuid executable on this host.
 
+    Use when: the path is server-owned. For a client-supplied path use
+    :func:`chmod_within`, which cannot be retargeted by a swapped parent.
+
     Args:
         file_path: Path to the file.
         permissions: Octal permission string (e.g., '644').
@@ -188,6 +209,9 @@ async def set_directory_permissions(dir_path: str, permissions: str) -> None:
     directories so that it can traverse, update and back up its own storage
     tree. Special bits (setuid/setgid/sticky) are stripped first, as the
     value is supplied by a remote peer.
+
+    Use when: the directory is server-owned (a move destination, a restored
+    tree). A client-named file uses the ``*_within`` family.
     """
     log.debug(f'Set directory permissions: "{dir_path}" ({permissions})')
     await to_thread(apply_remote_permissions, dir_path, permissions, directory=True)
