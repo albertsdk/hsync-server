@@ -291,13 +291,17 @@ sync server here, the elected p2p master in a LAN group:
 }
 ```
 
-`reference` names what anchors the *answering node's* clock (`server`, `ntp`,
-`rendezvous`, or `null` when it cannot vouch for it); `uncertainty_s` and
-`age_s` are the answering node's own measurement error and its age, present
-exactly for `ntp`/`rendezvous`. The server is the reference by definition, so it
-answers `server` with both fields `null`. Clients derive the offset from their
-own round trip (`t1` before the request, `t3` after it) and never from this
-value alone.
+`timestamp` is the answering node's clock basis (its wall clock adjusted by the
+anchor it reports; identity for `server`/`local`). `reference` names what anchors
+the *answering node's* clock (`server`, `local`, `ntp`, `rendezvous`, or `null`
+when it has none); `uncertainty_s` and `age_s` are the answering node's own
+measurement error and its age, present exactly for
+`ntp`/`rendezvous`. The server is the reference by definition, so it answers
+`server` with both fields `null`. A p2p master with no external anchor answers
+`local`: clients derive the offset from their own round trip (`t1` before the
+request, `t3` after it) and adopt that basis only when the measured offset is
+within the chronological tie-break resolution. They never trust this value
+alone.
 
 The response schema is published in the committed OpenAPI snapshot
 (`hsync-common/hsync_common/protocol/rest/openapi.json`) and generated from the
@@ -474,10 +478,12 @@ GET /api/v1/time HTTP/1.1
 ```
 
 Unix epoch seconds plus the anchor that produced them. `reference` is what
-anchors the answering node's clock (`server` here, `ntp`/`rendezvous` for a p2p
-master, `null` when it cannot vouch for it); `uncertainty_s` and `age_s` are that
-measurement's error and age, present exactly for the measured anchors. Clients
-use the reply for NTP-like clock-offset estimation against their own round trip.
+anchors the answering node's clock (`server` here, `local` for a p2p master with
+no external anchor, `ntp`/`rendezvous` for a measured anchor, `null` when it has
+none); `uncertainty_s` and `age_s` are that measurement's error and age, present
+exactly for the measured anchors. Clients use the reply for NTP-like clock-offset
+estimation against their own round trip and adopt a `local` basis only within the
+tie-break resolution.
 
 ## WebSocket API
 

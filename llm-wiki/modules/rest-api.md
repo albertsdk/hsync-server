@@ -64,8 +64,10 @@ the client's autotune can measure throughput (`measure_bandwidth_active`).
 `GET /api/v1/time` answers the shared time-authority contract
 (`hsync_common/models/time.py::TimeSyncReply`): `timestamp`, `reference`
 (`"server"` here — the server *is* the reference), `uncertainty_s: null` and
-`age_s: null`. The p2p master answers the same body naming the anchor it
-measured itself (`hsync-common/docs/p2p-protocol.md`, *Time authority*). The
+`age_s: null`. The p2p master answers the same body: `"local"` when its own clock
+is the group basis, or the measured anchor it holds (`ntp`/`rendezvous`), or
+`null` when it has none (`hsync-common/docs/p2p-protocol.md`, *Time authority*).
+The
 route publishes the model's own JSON Schema
 (`hsync_common/models/time.py::time_sync_reply_schema` via
 `hsync_server/api/health.py::_TIME_SYNC_REPLY_RESPONSE`) in the committed
