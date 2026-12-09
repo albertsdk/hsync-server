@@ -479,7 +479,8 @@ automatically. Configure rotation with:
 | **Max request body** | Configurable via `HSYNC_MAX_REQUEST_BODY_SIZE` (default = max upload + 64 MiB); rejected with `413` before the body is buffered. A body that is not a multipart transfer is held to `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` (default 1 MiB). |
 | **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies received at once; excess requests get `503`. |
 | **Concurrent downloads** | `HSYNC_MAX_CONCURRENT_DOWNLOADS` (default 64) bounds the streams served at once; excess requests get `503` with `Retry-After`. |
-| **Concurrent key verifications** | `HSYNC_MAX_CONCURRENT_KDF` (default 1) bounds the scrypt work, so a burst of invalid tokens cannot pin gigabytes of memory. |
+| **Concurrent key verifications** | `HSYNC_MAX_CONCURRENT_KDF` (default 1) bounds the scrypt work, so a burst of invalid tokens cannot pin gigabytes of memory. A transfer body is authenticated before it is read; `HSYNC_PREAUTH_KDF_WAIT_SECONDS` (default 2) bounds how long that gate waits for a slot before refusing with `503`. |
+| **Body stall** | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (default 120) abandons a request body that stops making progress, releasing its in-flight slot (`408`). |
 | **Concurrent uploads** | Limited by uvicorn worker threads and `HSYNC_WORKERS` (must be 1 for WebSocket support). |
 
 ### Large file behavior

@@ -130,6 +130,8 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` | `32` | Per-client-IP share of the transfer budget (`0` = unlimited) |
 | `HSYNC_MAX_CONCURRENT_KDF` | `1` | Concurrent scrypt verifications. Each allocates ~128 MB at the production parameters, so `1` bounds the memory a burst of authentication attempts can pin |
 | `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
+| `HSYNC_BODY_STALL_TIMEOUT_SECONDS` | `120` | Seconds without a body byte before a receive is abandoned with `408` (`0` disables the deadline) |
+| `HSYNC_PREAUTH_KDF_WAIT_SECONDS` | `2` | Longest the pre-body gate waits for a free scrypt slot before answering `503` (`0` refuses immediately) |
 | `HSYNC_MAX_BUCKETS_PER_ACCOUNT` | `100` | Maximum buckets a single account may own (`0` = unlimited); exceeded → `403` on `POST /buckets` and on an upload that would create a new bucket |
 | `HSYNC_MIN_FREE_DISK_SPACE` | `500MB` | Minimum free disk before rejecting uploads, as a size with an explicit unit (`500MB`, `2GB`; a bare number is rejected; `0` = disabled) |
 | `HSYNC_CORS_ENABLED` | `false` | Enable CORS headers (requires a non-empty `HSYNC_CORS_ORIGINS`; credentials are never combined with a wildcard) |

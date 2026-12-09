@@ -13,7 +13,7 @@ import asyncio
 import math
 import os
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import BinaryIO
 
@@ -27,6 +27,8 @@ from hsync_common.compression import (  # noqa: F401  # CONTENT_ENCODING_ZSTD, s
 )
 from hsync_common.runtime import get_cpu_quota_cores
 from loguru import logger as log
+
+from hsync_server.constants import STAGING_SPACE_CHECK_BYTES
 
 # A zstd compressor instance is never shared: concurrent or interleaved
 # operations on one instance (``stream_writer`` included) corrupt frames and
@@ -214,7 +216,12 @@ async def async_compress_stream(
         batch.clear()
 
 
-def decompress_file_to_file(src_path: str, dst_path: str, max_output_size: int) -> int:
+def decompress_file_to_file(
+    src_path: str,
+    dst_path: str,
+    max_output_size: int,
+    space_guard: Callable[[int], None] | None = None,
+) -> int:
     """Expand a zstd-compressed file into another file, streaming.
 
     Blocking by design (sync file I/O + CPU-bound decompression): call it via
@@ -226,6 +233,10 @@ def decompress_file_to_file(src_path: str, dst_path: str, max_output_size: int) 
         max_output_size: Hard cap on the expanded bytes (anti
             decompression-bomb); a :class:`zstandard.ZstdError` is raised
             before the cap is exceeded.
+        space_guard: Called with the bytes written since the last check, about
+            once per ``STAGING_SPACE_CHECK_BYTES``. Delta apply passes
+            ``ensure_disk_space`` so the expanded temp is reserved as it grows
+            (the compressed source is still on disk during expansion).
 
     Returns:
         The number of decompressed bytes written (fsync'd before returning).
@@ -233,10 +244,15 @@ def decompress_file_to_file(src_path: str, dst_path: str, max_output_size: int) 
     from os import fsync
 
     total = 0
+    since_guard = 0
     with open(src_path, "rb") as src, open(dst_path, "wb") as dst:
         for chunk in decompress_stream(src, max_output_size=max_output_size):
             dst.write(chunk)
             total += len(chunk)
+            since_guard += len(chunk)
+            if space_guard is not None and since_guard >= STAGING_SPACE_CHECK_BYTES:
+                space_guard(since_guard)
+                since_guard = 0
         dst.flush()
         fsync(dst.fileno())
     return total

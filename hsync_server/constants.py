@@ -104,3 +104,14 @@ def mint_alnum_id(length: int = ACCOUNT_ID_LEN) -> str:
 
 # Authentication message types
 WS_MSG_TYPE_AUTH = "auth"
+
+
+# =============================================================================
+# Delta staging
+# =============================================================================
+
+# Slab between free-space re-checks while a delta literal (or its decompressed
+# copy) is written. statvfs already reflects the bytes on disk, so reserving the
+# next slab keeps the operator reserve intact; the overshoot is bounded by one
+# slab. Shared by the literal writer and the server decompressor.
+STAGING_SPACE_CHECK_BYTES = 8 * 1024 * 1024

@@ -384,3 +384,39 @@ class TestAsyncCompressStreamOffload:
             await asyncio.sleep(0)
 
         asyncio.run(run())
+
+
+class TestDecompressSpaceGuard:
+    """The decompressed temp must be reserved as it grows."""
+
+    def test_the_guard_runs_per_slab_while_expanding(self, tmp_path, monkeypatch):
+        import zstandard as zstd
+
+        payload = b"x" * 5000
+        src = tmp_path / "in.zst"
+        src.write_bytes(zstd.compress(payload))
+        dst = tmp_path / "out.bin"
+
+        monkeypatch.setattr(compression, "STAGING_SPACE_CHECK_BYTES", 1024)
+        calls: list[int] = []
+
+        written = compression.decompress_file_to_file(str(src), str(dst), 1_000_000, calls.append)
+
+        assert written == len(payload)
+        assert dst.read_bytes() == payload
+        assert calls
+        assert all(size >= 1024 for size in calls)
+
+    def test_a_refusing_guard_propagates(self, tmp_path, monkeypatch):
+        import zstandard as zstd
+
+        monkeypatch.setattr(compression, "STAGING_SPACE_CHECK_BYTES", 1024)
+        src = tmp_path / "in.zst"
+        src.write_bytes(zstd.compress(b"x" * 5000))
+        dst = tmp_path / "out.bin"
+
+        def refuse(_size: int) -> None:
+            raise RuntimeError("no space")
+
+        with pytest.raises(RuntimeError):
+            compression.decompress_file_to_file(str(src), str(dst), 1_000_000, refuse)

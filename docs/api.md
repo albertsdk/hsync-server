@@ -88,6 +88,12 @@ without the cap.
 Membership endpoints are scoped to a bucket and enforce the owner/admin
 permissions described in [Roles and Permissions](roles-and-permissions.md).
 
+A non-admin caller may only grant or transfer to an immutable `client_id`;
+resolving a `name` is an administrator (mediated selection), so an owner cannot
+probe guessable account names. A disabled account is reported exactly like an
+unknown one: `POST /members` keeps its uniform accepted response and does not
+create a membership, and `POST /owner` answers the same `404` as an unknown id.
+
 | Method | Endpoint | Description | Rate Limit |
 |--------|----------|-------------|------------|
 | `GET` | `/api/v1/buckets/{bucket}/members` | List members (owner/admin) | 500/min |
@@ -578,12 +584,13 @@ use the intersection for transfer gating.
 | Status | Description |
 |--------|-------------|
 | 400 | Bad Request - Invalid parameters or validation error |
-| 401 | Unauthorized - Invalid token |
+| 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated **before** the body is read, so an unauthenticated upload is refused without being spooled |
 | 403 | Forbidden - Insufficient permissions (non-admin on `/admin`, member on an administrative operation) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
-| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body); rejected before buffering and before auth |
-| 503 | Service Unavailable - The transfer or download budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`) is exhausted; retry after the `Retry-After` delay |
+| 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
+| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body); rejected before buffering, after the pre-body authentication of transfer bodies |
+| 503 | Service Unavailable - The transfer, download or authentication budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`, `HSYNC_MAX_CONCURRENT_KDF`) is exhausted; retry after the `Retry-After` delay |
 | 422 | Unprocessable Entity - Request body validation failed |
 | 429 | Too Many Requests - Rate limit exceeded |
 | 500 | Internal Server Error |
@@ -637,6 +644,18 @@ Errors are categorized by prefix:
 | `HSYNC-1006` | FileTooLargeError | File exceeds maximum allowed size |
 | `HSYNC-1007` | InvalidFilenameError | Filename is invalid or reserved |
 
+#### Transport-level responses
+
+Written by the ASGI middleware before routing (not exception classes):
+
+| Code | Status | Description |
+|------|--------|-------------|
+| `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
+| `HSYNC-1010` | 503 | The scrypt admission budget stayed busy for `HSYNC_PREAUTH_KDF_WAIT_SECONDS`; retry after `Retry-After` |
+
+The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
+`HSYNC-1007` respectively.
+
 #### Resource Not Found Errors (2XXX)
 
 | Code | Name | Description |
@@ -654,7 +673,7 @@ Errors are categorized by prefix:
 | `HSYNC-3001` | InvalidApiKeyError | Token is invalid |
 | `HSYNC-3002` | MissingApiKeyError | Token was not provided |
 | `HSYNC-3003` | ForbiddenError | Authenticated but not permitted |
-| `HSYNC-3004` | ConflictError | Auth conflict (name taken, last admin, self-target, target already owner/member/disabled) |
+| `HSYNC-3004` | ConflictError | Auth conflict (name taken, last admin, self-target, target already owner/member) |
 | `HSYNC-3005` | BucketQuotaExceededError | The account already owns its maximum number of buckets |
 
 #### File Operation Errors (4XXX)

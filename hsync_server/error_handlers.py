@@ -27,6 +27,7 @@ from .exceptions import (
     HSyncError,
     InsufficientStorageError,
     InvalidApiKeyError,
+    KdfBudgetExceeded,
     MissingApiKeyError,
     ResourceNotFoundError,
     SupersededError,
@@ -46,6 +47,7 @@ EXCEPTION_STATUS_CODES: dict[type, int] = {
     SupersededError: status.HTTP_409_CONFLICT,
     ConflictLostError: status.HTTP_409_CONFLICT,
     InsufficientStorageError: status.HTTP_507_INSUFFICIENT_STORAGE,
+    KdfBudgetExceeded: status.HTTP_503_SERVICE_UNAVAILABLE,
     FileOperationError: status.HTTP_500_INTERNAL_SERVER_ERROR,
     HSyncError: status.HTTP_500_INTERNAL_SERVER_ERROR,
 }

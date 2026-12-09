@@ -80,6 +80,7 @@ from hsync_server.arbitration import (
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import decompress_file_to_file
 from hsync_server.config import get_buckets_path, get_max_upload_size
+from hsync_server.constants import STAGING_SPACE_CHECK_BYTES
 from hsync_server.exceptions import (
     ConflictError,
     ConflictLostError,
@@ -222,6 +223,7 @@ async def _park_literal_payload(
         ) as tmp:
             literal_tmp = str(tmp.name)
             total = 0
+            since_check = 0
             while chunk := await file.read(8192):
                 total += len(chunk)
                 if total > DELTA_MAX_LITERAL_SIZE:
@@ -229,7 +231,16 @@ async def _park_literal_payload(
                         message="Literal payload exceeds maximum size",
                         details={"max": DELTA_MAX_LITERAL_SIZE},
                     )
+                # The literal is itself staging that the preflight (sized for the
+                # rebuild output) does not cover; reserve it as it grows. statvfs
+                # already sees the bytes written so far, so reserving the next
+                # slab keeps the operator reserve intact.
+                pending = since_check + len(chunk)
+                if pending >= STAGING_SPACE_CHECK_BYTES:
+                    ensure_disk_space(pending)
+                    pending = 0
                 await tmp.write(chunk)
+                since_check = pending
             await _flush_to_disk(tmp)
         literal_size = total
         if compressed:
@@ -241,6 +252,7 @@ async def _park_literal_payload(
                     literal_tmp,
                     decompressed_tmp,
                     DELTA_MAX_LITERAL_SIZE,
+                    ensure_disk_space,
                 )
             except zstd.ZstdError as exc:
                 raise ValidationError(message=f"Invalid compressed payload: {exc}") from exc

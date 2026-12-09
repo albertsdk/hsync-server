@@ -200,6 +200,20 @@ class Settings(BaseSettings):
             "descriptor and a reader, so the cap bounds both (0 = unlimited)"
         ),
     )
+    body_stall_timeout_seconds: float = Field(
+        default=120,
+        description=(
+            "Seconds without a body byte before a request body receive is "
+            "abandoned with 408 (0 disables the deadline)"
+        ),
+    )
+    preauth_kdf_wait_seconds: float = Field(
+        default=2,
+        description=(
+            "Longest the pre-body gate waits for a free scrypt slot before "
+            "answering 503, in seconds (0 refuses immediately)"
+        ),
+    )
     max_buckets_per_account: int = Field(
         default=100,
         ge=0,
@@ -637,6 +651,16 @@ def get_max_concurrent_kdf() -> int:
 def get_max_concurrent_downloads() -> int:
     """Concurrent download streams allowed process-wide (0 = unlimited)."""
     return get_settings().max_concurrent_downloads
+
+
+def get_body_stall_timeout_seconds() -> float:
+    """Seconds without progress before a body receive is abandoned (0 = off)."""
+    return max(0.0, get_settings().body_stall_timeout_seconds)
+
+
+def get_preauth_kdf_wait_seconds() -> float:
+    """Longest the pre-body gate waits for a scrypt slot (0 = refuse at once)."""
+    return max(0.0, get_settings().preauth_kdf_wait_seconds)
 
 
 def get_cors_enabled() -> bool:

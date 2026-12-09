@@ -244,3 +244,20 @@ class ConflictLostError(_TokenResolutionMixin, FileOperationError):
     default_message = "Upload lost a conflict tie-break; content preserved as conflicted copy"
     # Machine-readable outcome token (ADR-0022 §4.6), matching the LAN master.
     token = "conflict_lost"
+
+
+# =============================================================================
+# Admission Errors (1XXX transport)
+# =============================================================================
+
+
+class KdfBudgetExceeded(HSyncError):
+    """The scrypt budget stayed busy for the pre-body gate's whole wait window.
+
+    Consumers: ``hsync_server.auth._kdf_slot`` raises it when a bounded wait
+    expires, and ``hsync_server.middleware.PreAuthBodyMiddleware`` answers 503
+    with ``Retry-After`` so a saturated budget refuses instead of queueing.
+    """
+
+    error_code = "HSYNC-1010"
+    default_message = "Too many authentication attempts in flight"

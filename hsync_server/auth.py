@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security.utils import get_authorization_scheme_param
 from hsync_common.hashing import sha256_hex
 from loguru import logger as log
 
@@ -40,12 +41,14 @@ from hsync_server.config import get_max_concurrent_kdf
 from hsync_server.exceptions import (
     ForbiddenError,
     InvalidApiKeyError,
+    KdfBudgetExceeded,
     MissingApiKeyError,
 )
 
 __all__ = [
     "AuthContext",
     "account_is_live",
+    "bearer_credentials",
     "require_admin",
     "session_is_live",
     "verify_api_key",
@@ -86,10 +89,25 @@ _KDF_GATE = threading.BoundedSemaphore(get_max_concurrent_kdf())
 
 
 @contextmanager
-def _kdf_slot() -> Iterator[None]:
-    """Serialise scrypt work within the configured concurrency budget."""
-    with _KDF_GATE:
+def _kdf_slot(wait_s: float | None = None) -> Iterator[None]:
+    """Serialise scrypt work within the configured concurrency budget.
+
+    ``None`` blocks until a slot is free (REST dependency and WS handshake keep
+    this behaviour). ``0`` fails immediately; a positive value waits at most that
+    long and then fails. The bounded form lets the pre-body gate refuse (503)
+    instead of queueing scrypt work behind an unauthenticated flood.
+    """
+    if wait_s is None:
+        with _KDF_GATE:
+            yield
+        return
+    acquired = _KDF_GATE.acquire(timeout=wait_s) if wait_s > 0 else _KDF_GATE.acquire(False)
+    if not acquired:
+        raise KdfBudgetExceeded
+    try:
         yield
+    finally:
+        _KDF_GATE.release()
 
 
 # =============================================================================
@@ -143,7 +161,7 @@ def reset_auth_cache() -> None:
 # =============================================================================
 
 
-def verify_token(token: str, store: AuthStore) -> AuthContext:
+def verify_token(token: str, store: AuthStore, *, kdf_wait_s: float | None = None) -> AuthContext:
     """Verify a bearer/ws token and return the :class:`AuthContext`.
 
     Raises ``InvalidApiKeyError`` on any failure.  The KDF cache stores
@@ -151,10 +169,18 @@ def verify_token(token: str, store: AuthStore) -> AuthContext:
     entries are bound to the tested prior hash so a rotation invalidates them.
     On every call the account row is re-read from the DB to check status,
     generation, and expiry.
+
+    ``kdf_wait_s`` bounds the scrypt admission (``None`` = block); the pre-body
+    gate passes a finite wait so a saturated budget answers 503 instead of
+    queueing.
+
+    Consumers: ``hsync_server.auth.verify_api_key`` (REST),
+    ``hsync_server.api.events`` (WS handshake), and
+    ``hsync_server.middleware.PreAuthBodyMiddleware`` (pre-body gate).
     """
     parsed = parse_token(token)
     if parsed is None:
-        _dummy_verify()
+        _dummy_verify(kdf_wait_s)
         raise InvalidApiKeyError
 
     account_id, secret = parsed
@@ -179,11 +205,11 @@ def verify_token(token: str, store: AuthStore) -> AuthContext:
     # Full verify (scrypt).
     account = store.get_account(account_id)
     if account is None:
-        _dummy_verify()
+        _dummy_verify(kdf_wait_s)
         raise InvalidApiKeyError
 
     verified_kind: str | None = None
-    with _kdf_slot():
+    with _kdf_slot(kdf_wait_s):
         verified_kind = store.verify_secret_with_kind(secret, account)
     if verified_kind is None:
         log.warning(
@@ -271,14 +297,15 @@ def _check_account(account: AccountRow, gen_at_verify: int, key_kind: str) -> Au
     )
 
 
-def _dummy_verify() -> None:
+def _dummy_verify(wait_s: float | None = None) -> None:
     """Burn CPU to match a real scrypt verify (anti-enumeration).
 
     Uses the precomputed dummy PHC hash from auth_store for a single
     scrypt verify — exactly the same cost as a real verify — inside the same
     concurrency gate, so malformed tokens cannot bypass the KDF budget.
+    ``wait_s`` is forwarded to the gate (see ``_kdf_slot``).
     """
-    with _kdf_slot():
+    with _kdf_slot(wait_s):
         _verify_secret("hsync-dummy", _DUMMY_PHC)
 
 
@@ -289,15 +316,36 @@ def _dummy_verify() -> None:
 _bearer = HTTPBearer(auto_error=False)
 
 
+def bearer_credentials(headers: Iterable[tuple[bytes, bytes]]) -> str | None:
+    """Raw Bearer credential from an ASGI header list, or ``None``.
+
+    Mirrors ``HTTPBearer(auto_error=False)``: a missing header, another scheme
+    and an empty credential all yield ``None``. The pre-body gate uses this so
+    its refusal matches exactly what the dependency would have answered.
+
+    Consumers: ``hsync_server.middleware.PreAuthBodyMiddleware``.
+    """
+    authorization: str | None = None
+    for name, value in headers:
+        if name.lower() == b"authorization":
+            authorization = value.decode("latin-1")
+            break
+    scheme, credentials = get_authorization_scheme_param(authorization)
+    if not (authorization and scheme and credentials) or scheme.lower() != "bearer":
+        return None
+    return credentials
+
+
 def verify_api_key(
     request: Request,
     token: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> AuthContext:
     """FastAPI dependency: Bearer token → ``AuthContext``.
 
-    Missing header → 401 (FastAPI/Starlette default when auto_error=False
-    and we raise HTTPException).  Empty credentials → ``MissingApiKeyError``
-    (403).  Invalid token → ``InvalidApiKeyError`` (401).
+    ``HTTPBearer(auto_error=False)`` returns ``None`` for a missing header,
+    another scheme or an empty credential, so all three answer 401 with
+    ``WWW-Authenticate``; the empty-credentials branch below is retained as a
+    defence if the dependency is ever overridden. An invalid token answers 401.
     """
     if token is None:
         raise HTTPException(

@@ -73,8 +73,15 @@ def _check_owner_or_admin(bucket: str, ctx: AuthContext) -> None:
     raise BucketNotFoundError(details={"bucket": bucket})
 
 
-def _resolve_member_target(req: GrantMemberRequest | TransferOwnerRequest) -> AccountRow | None:
+def _resolve_member_target(
+    req: GrantMemberRequest | TransferOwnerRequest, *, caller_is_admin: bool
+) -> AccountRow | None:
     """Resolve the request's single target account, or ``None`` when it is missing.
+
+    Names are guessable, so a non-admin may only resolve an immutable
+    ``client_id``; resolving a name is an administrator's mediated selection
+    (the alternative is an account-enumeration oracle on an owner-accessible
+    endpoint). The refusal happens before any lookup.
 
     The "exactly one of client_id/name" rule is owned by
     :meth:`AuthStore.resolve_target`; an invalid selector surfaces as a
@@ -82,6 +89,10 @@ def _resolve_member_target(req: GrantMemberRequest | TransferOwnerRequest) -> Ac
     the uniform not-found response). Single point for the target-resolution
     prologue shared by ``grant_member`` and ``transfer_or_reclaim_owner``.
     """
+    if req.name is not None and req.client_id is None and not caller_is_admin:
+        raise ValidationError(
+            "Grant members by client_id; only an administrator can resolve an account name."
+        )
     try:
         return get_auth_store().resolve_target(req.client_id, req.name)
     except TargetNotFoundError:
@@ -127,11 +138,12 @@ async def grant_member(
     The response is uniform whether or not the target account exists or is
     enabled; a missing or disabled account does not create a membership but
     returns the same 201 body, so the endpoint is not an account-state oracle.
-    The owner can confirm the result via the member listing.
+    The owner can confirm the result via the member listing. A non-admin target
+    must be an immutable ``client_id`` (see ``_resolve_member_target``).
     """
     _check_owner_or_admin(bucket, ctx)
 
-    target = _resolve_member_target(req)
+    target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
     if target is not None:
         store = get_auth_store()
         try:
@@ -191,8 +203,10 @@ async def transfer_or_reclaim_owner(
     """
     _check_owner_or_admin(bucket, ctx)
 
-    target = _resolve_member_target(req)
-    if target is None:
+    target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
+    # A disabled account is ineligible for ownership; report it exactly like an
+    # unknown one so the endpoint is not an account-state oracle.
+    if target is None or target.status != "active":
         return account_not_found_response()
 
     store = get_auth_store()

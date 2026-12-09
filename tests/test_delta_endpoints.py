@@ -774,3 +774,65 @@ class TestConcurrency:
         assert final_content in (bytes(new1), bytes(new2)), (
             "File content should be one of the two modifications"
         )
+
+
+class TestDeltaStagingGuards:
+    """The literal/decompression staging is reserved as it grows (audit finding)."""
+
+    async def test_the_literal_is_reserved_while_written(
+        self, client, bucket_dir, tmp_path, monkeypatch
+    ):
+        import hsync_server.api.files.delta.apply as apply_mod
+
+        base = _base_bytes()
+        new = random.randbytes(BLOCK * 2)  # unrelated: the payload is literal bytes
+        _write_base(bucket_dir, base)
+        payload = _apply_multipart(base, new, tmp_path)
+
+        monkeypatch.setattr(apply_mod, "STAGING_SPACE_CHECK_BYTES", 2048)
+        calls: list[int] = []
+        monkeypatch.setattr(apply_mod, "ensure_disk_space", calls.append)
+
+        resp = await client.post("/api/v1/buckets/bucket1/files/delta/apply", **payload)
+
+        assert resp.status_code == 200
+        # Preflight and post-park reserve the rebuild output; the calls in
+        # between reserve the literal as it grows.
+        assert calls[0] == len(new)
+        assert calls[-1] == len(new)
+        assert sum(calls[1:-1]) >= len(new)
+
+    async def test_a_refused_literal_gap_leaves_no_staging_files(
+        self, client, bucket_dir, tmp_path, monkeypatch
+    ):
+        import hsync_server.api.files.delta.apply as apply_mod
+        from hsync_server.exceptions import InsufficientStorageError
+
+        base = _base_bytes()
+        new = random.randbytes(BLOCK * 2)
+        _write_base(bucket_dir, base)
+        payload = _apply_multipart(base, new, tmp_path)
+
+        monkeypatch.setattr(apply_mod, "STAGING_SPACE_CHECK_BYTES", 2048)
+        original = apply_mod.ensure_disk_space
+        calls = {"n": 0}
+
+        def refuse(incoming: int) -> None:
+            calls["n"] += 1
+            if calls["n"] == 2:  # the first literal slab (call 1 is the preflight)
+                raise InsufficientStorageError(message="Insufficient storage: test")
+            original(incoming)
+
+        monkeypatch.setattr(apply_mod, "ensure_disk_space", refuse)
+
+        resp = await client.post("/api/v1/buckets/bucket1/files/delta/apply", **payload)
+
+        assert resp.status_code == 507
+        leftovers = [
+            path.name
+            for path in bucket_dir.rglob("*")
+            if ".hsync-delta-lit-" in path.name
+            or path.name.endswith(".decompressed")
+            or path.name.endswith(".delta.part")
+        ]
+        assert leftovers == []

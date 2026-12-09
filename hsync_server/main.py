@@ -38,6 +38,7 @@ from .api import (  # noqa: F401
 )
 from .auth_store import get_auth_store
 from .config import (
+    get_body_stall_timeout_seconds,
     get_buckets_path,
     get_cors_enabled,
     get_cors_origins,
@@ -45,6 +46,7 @@ from .config import (
     get_max_in_flight_bodies_per_ip,
     get_max_metadata_request_body_size,
     get_max_request_body_size,
+    get_preauth_kdf_wait_seconds,
     get_settings,
 )
 from .constants import (
@@ -58,6 +60,7 @@ from .hashes import register_sha256_cache_provider, set_sha256_hashes
 from .history_maintenance import run_periodic_prune
 from .middleware import (
     MaxRequestSizeMiddleware,
+    PreAuthBodyMiddleware,
     RequestIdMiddleware,
     TransferAwareGZipMiddleware,
     VersionMiddleware,
@@ -221,6 +224,17 @@ app.add_middleware(
     large_json_suffixes=(REST_DELTA_SIGNATURES_SUFFIX,),
     max_in_flight=get_max_in_flight_bodies(),
     max_in_flight_per_ip=get_max_in_flight_bodies_per_ip(),
+    stall_timeout_s=get_body_stall_timeout_seconds(),
+)
+
+# Authenticate a transfer body before FastAPI reads it. Added after the size
+# middleware so it wraps it: an unauthenticated 10 GiB multipart upload is
+# refused (401) without consuming a byte and before an in-flight slot is taken.
+# The endpoint still verifies the token afterwards (cache hit, no second scrypt).
+app.add_middleware(
+    PreAuthBodyMiddleware,
+    large_json_suffixes=(REST_DELTA_SIGNATURES_SUFFIX,),
+    kdf_wait_s=get_preauth_kdf_wait_seconds(),
 )
 
 # Add CORS middleware only for an explicit origin allow-list (see helper).

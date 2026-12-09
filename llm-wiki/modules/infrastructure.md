@@ -58,6 +58,8 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   (`hsync_server/config.py::get_max_in_flight_bodies`),
   `get_max_concurrent_kdf` (`hsync_server/config.py::get_max_concurrent_kdf`) and
   `get_max_concurrent_downloads` (`hsync_server/config.py::get_max_concurrent_downloads`),
+  `get_body_stall_timeout_seconds` (`hsync_server/config.py::get_body_stall_timeout_seconds`)
+  and `get_preauth_kdf_wait_seconds` (`hsync_server/config.py::get_preauth_kdf_wait_seconds`),
   `get_compression_enabled` (`hsync_server/config.py::get_compression_enabled`), SSL getters
   (`hsync_server/config.py::get_ssl_enabled` / `::get_ssl_certfile` / `::get_ssl_keyfile` / `::get_ssl_cert_dir`),
   WS getters (`hsync_server/config.py::get_ws_auth_timeout` / `::get_ws_heartbeat_interval` /
@@ -314,12 +316,24 @@ Request correlation via `get_request_id`/`set_request_id` (`hsync_server/logger.
 `hsync_server/logger.py::set_request_id`), set by
 `RequestIdMiddleware` (`hsync_server/middleware.py::RequestIdMiddleware`).
 
+`PreAuthBodyMiddleware` (`hsync_server/middleware.py::PreAuthBodyMiddleware`)
+authenticates a transfer body *before* FastAPI reads it, because the framework
+parses/spools `request.form()`/`request.body()` before it resolves
+`verify_api_key` (`hsync_server/auth.py::verify_api_key`). It is fail-closed on
+every request whose body can reach the large cap (`carries_transfer_payload`
+(`hsync_server/middleware.py::carries_transfer_payload`): `multipart/form-data` or
+a `large_json_suffixes` path) and answers exactly what the dependency would —
+401 for a missing/other/empty Bearer, 401 for an invalid token — without reading a
+byte; the endpoint still verifies afterwards (a cache hit, so no second scrypt).
+A saturated scrypt budget waits at most `get_preauth_kdf_wait_seconds`
+(`hsync_server/config.py::get_preauth_kdf_wait_seconds`) in a worker thread, then
+answers `503` `HSYNC-1010` with `Retry-After` instead of queueing.
+
 `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) caps every HTTP request body *before*
-FastAPI parses/spools it and *before* the auth dependency runs. Two caps are
-applied by content type: a `multipart/form-data` body (the only shape that
-carries a transfer payload) is held to `get_max_request_body_size`
-(`hsync_server/config.py::get_max_request_body_size`), everything else to the much
-smaller `get_max_metadata_request_body_size`
+FastAPI parses/spools it. Two caps are applied by content type: a
+`multipart/form-data` body (the only shape that carries a transfer payload) is
+held to `get_max_request_body_size` (`hsync_server/config.py::get_max_request_body_size`),
+everything else to the much smaller `get_max_metadata_request_body_size`
 (`hsync_server/config.py::get_max_metadata_request_body_size`) — except the paths
 listed in `large_json_suffixes` (the delta signature batch, whose JSON payload has
 its own 50 MB bound and therefore keeps the large cap). A declared
@@ -330,9 +344,11 @@ FastAPI's body-parse `except Exception` cannot swallow it into a 400). Multipart
 bodies also consume an in-flight budget
 (`get_max_in_flight_bodies`/`get_max_in_flight_bodies_per_ip`,
 `hsync_server/config.py::get_max_in_flight_bodies`), and an exhausted budget is
-answered `503` with `Retry-After` instead of queueing unbounded spools. This is
-what bounds what an unauthenticated client can make the server buffer on disk/in
-memory, the per-endpoint checks being too late. `0` disables a cap or budget.
+answered `503` with `Retry-After` instead of queueing unbounded spools. A receive
+that makes no progress for `get_body_stall_timeout_seconds`
+(`hsync_server/config.py::get_body_stall_timeout_seconds`) raises
+`_RequestBodyTimeout` (`hsync_server/middleware.py::_RequestBodyTimeout`) → `408`
+`HSYNC-1009`, releasing the slot. `0` disables a cap, a budget or the deadline.
 
 **Action-label colorization**: the server has no project-local label table.
 `ActionLabel` is re-exported from `hsync_common.labels`

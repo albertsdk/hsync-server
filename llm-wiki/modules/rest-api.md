@@ -36,6 +36,13 @@ client mirrors cannot drift.
 | `POST /buckets/{bucket}/members` | `members.grant_member` (`hsync_server/api/members.py::grant_member`) | key (owner/admin) | default |
 | `DELETE /buckets/{bucket}/members/{client_id}` | `members.revoke_member` (`hsync_server/api/members.py::revoke_member`) | key (owner/admin) | default |
 | `POST /buckets/{bucket}/owner` | `members.transfer_or_reclaim_owner` (`hsync_server/api/members.py::transfer_or_reclaim_owner`) | key (owner/admin) | default |
+
+A non-admin may only target an immutable `client_id`
+(`hsync_server/api/members.py::_resolve_member_target` refuses a name before any
+lookup); resolving a name is an administrator's mediated selection, so an owner
+cannot enumerate guessable account names. `POST /members` keeps its uniform
+accepted response for a missing or disabled target, and `POST /owner` answers a
+disabled target with the same `404` as an unknown one — no account-state oracle.
 | `GET /buckets/{bucket}/presence` | `presence.get_presence` (`hsync_server/api/presence.py::get_presence`) | key | default |
 | `GET /buckets/{bucket}/files/delta/signatures` | `files/delta.signatures.get_delta_signatures` (`hsync_server/api/files/delta/signatures.py::get_delta_signatures`) | key | delta |
 | `POST /buckets/{bucket}/files/delta/signatures` | `files/delta.signatures.post_delta_signatures` (`hsync_server/api/files/delta/signatures.py::post_delta_signatures`) | key | delta |
@@ -555,12 +562,17 @@ version, broadcast model capture).
   (`FileTooLargeError`), and a reserve breach is a 507 (`InsufficientStorageError`);
   otherwise N copy ops (each within `base_size`) could declare an arbitrarily
   large `new_size` and amplify a small request into a disk-filling write. The
-  reserve is re-checked **after** the literal payload is staged, so the staging
-  files that are co-resident with the rebuild are counted in the free-space
-  reading (`hsync_server/api/files/delta/apply.py::delta_apply`).
-- Global request body: `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) rejects any
-  HTTP body over `get_max_request_body_size()` with 413 at the ASGI boundary
-  (before parsing and before auth); see `infrastructure.md`.
+  literal and decompressed staging are reserved **as they grow** (an
+  `ensure_disk_space` call about every `STAGING_SPACE_CHECK_BYTES`
+  (`hsync_server/constants.py::STAGING_SPACE_CHECK_BYTES`), and the compressed
+  source coexists with the expanded temp), and the output is reserved again
+  **after** the literal is staged, so every co-resident file is counted
+  (`hsync_server/api/files/delta/apply.py::_park_literal_payload`).
+- Global request body: `PreAuthBodyMiddleware` (`hsync_server/middleware.py::PreAuthBodyMiddleware`)
+  authenticates a transfer body before it is read (401/503, no spooling), and
+  `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`)
+  rejects any HTTP body over `get_max_request_body_size()` with 413 at the ASGI
+  boundary; a stalled receive answers 408 (`HSYNC-1009`). See `infrastructure.md`.
 - Total temp file storage: max 10 GB (`DELTA_MAX_TEMP_STORAGE_BYTES`,
   `hsync_server/api/files/delta/tokens.py::DELTA_MAX_TEMP_STORAGE_BYTES`)
 - Active tokens: max 1000 (`DELTA_MAX_ACTIVE_TOKENS`,

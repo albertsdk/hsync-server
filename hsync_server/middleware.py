@@ -7,9 +7,13 @@ Middleware components for HSYNC Server.
 This module provides middleware for request processing, including:
 - Request ID generation and propagation for distributed tracing
 - Strict wire-protocol version enforcement between client and server
+- Pre-body authentication of transfer requests (before FastAPI spools them)
+- Bounded request-body size, in-flight budgets and receive-stall deadlines
 - Gzip compression of API responses that never touches transfer payloads
 """
 
+import asyncio
+import json
 import re
 import uuid
 
@@ -20,6 +24,8 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .auth import bearer_credentials, verify_token
+from .auth_store import get_auth_store
 from .config import get_expose_version_headers
 from .constants import (
     HEADER_CLIENT_NAME,
@@ -29,6 +35,8 @@ from .constants import (
     PROTOCOL_VERSION_REST,
     is_valid_client_name,
 )
+from .error_handlers import get_status_code_for_exception
+from .exceptions import HSyncError, KdfBudgetExceeded
 from .logger import set_request_id
 from .rate_limiter import resolve_client_ip
 
@@ -168,6 +176,95 @@ class VersionMiddleware(BaseHTTPMiddleware):
         return response
 
 
+_BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+
+
+def _is_multipart(scope: Scope) -> bool:
+    """True when the request announces a multipart transfer body."""
+    for name, value in scope.get("headers", []):
+        if name == b"content-type":
+            return value.lower().startswith(b"multipart/form-data")
+    return False
+
+
+def carries_transfer_payload(scope: Scope, large_json_suffixes: tuple[str, ...]) -> bool:
+    """True when the body may legitimately reach the large cap.
+
+    Shared by the size middleware and the pre-body gate so the two cannot drift
+    on which requests are treated as transfers.
+    """
+    if _is_multipart(scope):
+        return True
+    path = scope.get("path", "")
+    return any(path.endswith(suffix) for suffix in large_json_suffixes)
+
+
+class PreAuthBodyMiddleware:
+    """Authenticate a transfer body before FastAPI reads or spools it.
+
+    FastAPI reads ``request.form()``/``request.body()`` before resolving the
+    authentication dependency, so an unauthenticated multipart upload would be
+    fully received before the endpoint could reject it. This gate looks at the
+    ``Authorization`` header first and answers the same status and body the
+    dependency would (401 for a missing/other/empty Bearer, 401 for an invalid
+    token, 503 when the scrypt admission budget stays saturated) without
+    consuming a single body byte. The endpoint still verifies afterwards.
+
+    It is fail-closed for every transfer-carrying body; only authenticated
+    requests reach the size middleware and its in-flight budget.
+
+    Usage:
+        app.add_middleware(
+            PreAuthBodyMiddleware,
+            large_json_suffixes=(...),
+            kdf_wait_s=...,
+        )
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        large_json_suffixes: tuple[str, ...],
+        kdf_wait_s: float,
+    ) -> None:
+        self._app = app
+        self._large_json_suffixes = large_json_suffixes
+        self._kdf_wait_s = kdf_wait_s
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        if scope.get("method", "") not in _BODY_METHODS:
+            await self._app(scope, receive, send)
+            return
+        if not carries_transfer_payload(scope, self._large_json_suffixes):
+            await self._app(scope, receive, send)
+            return
+
+        token = bearer_credentials(scope.get("headers", ()))
+        if token is None:
+            await _send_json(
+                send,
+                401,
+                {"detail": "Not authenticated"},
+                {"WWW-Authenticate": "Bearer"},
+            )
+            return
+        try:
+            await asyncio.to_thread(
+                verify_token, token, get_auth_store(), kdf_wait_s=self._kdf_wait_s
+            )
+        except KdfBudgetExceeded as exc:
+            await _send_json(send, 503, exc.to_dict(), {"Retry-After": "1"})
+            return
+        except HSyncError as exc:
+            await _send_json(send, get_status_code_for_exception(exc), exc.to_dict())
+            return
+        await self._app(scope, receive, send)
+
+
 class MaxRequestSizeMiddleware:
     """Reject HTTP request bodies larger than the applicable cap before they are buffered.
 
@@ -203,10 +300,6 @@ class MaxRequestSizeMiddleware:
         )
     """
 
-    # Body-carrying methods: only these can hold an in-flight slot. A GET with a
-    # body is not a transfer and stays bounded by the metadata cap.
-    _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
-
     def __init__(
         self,
         app: ASGIApp,
@@ -216,6 +309,7 @@ class MaxRequestSizeMiddleware:
         large_json_suffixes: tuple[str, ...] = (),
         max_in_flight: int = 0,
         max_in_flight_per_ip: int = 0,
+        stall_timeout_s: float = 0,
     ) -> None:
         self._app = app
         self._max_size = max_size
@@ -225,22 +319,11 @@ class MaxRequestSizeMiddleware:
         self._large_json_suffixes = large_json_suffixes
         self._max_in_flight = max_in_flight
         self._max_in_flight_per_ip = max_in_flight_per_ip
+        # Seconds without progress before a body receive is abandoned; 0 keeps
+        # the old unbounded wait.
+        self._stall_timeout_s = stall_timeout_s
         self._in_flight = 0
         self._in_flight_per_ip: dict[str, int] = {}
-
-    def _is_multipart(self, scope: Scope) -> bool:
-        """True when the request announces a multipart transfer body."""
-        for name, value in scope.get("headers", []):
-            if name == b"content-type":
-                return value.lower().startswith(b"multipart/form-data")
-        return False
-
-    def _carries_transfer_payload(self, scope: Scope, multipart: bool) -> bool:
-        """True when the body may legitimately reach the large cap."""
-        if multipart:
-            return True
-        path = scope.get("path", "")
-        return any(path.endswith(suffix) for suffix in self._large_json_suffixes)
 
     def _effective_limit(self, large: bool) -> int:
         """Size cap for this request, or ``0`` when it is unbounded."""
@@ -249,6 +332,28 @@ class MaxRequestSizeMiddleware:
         if self._metadata_max_size > 0:
             return self._metadata_max_size
         return self._max_size
+
+    def _declared_body_exceeds(self, scope: Scope, max_size: int) -> bool:
+        """True when a declared ``Content-Length`` is already over the cap."""
+        return any(
+            name == b"content-length" and _declared_length_exceeds(value, max_size)
+            for name, value in scope.get("headers", [])
+        )
+
+    def _acquire_transfer_slot(self, scope: Scope, multipart: bool) -> tuple[str, bool] | None:
+        """Reserve the in-flight slot for a transfer body.
+
+        Returns ``(client_ip, holds_slot)``, or ``None`` when the budget is
+        exhausted. A metadata body needs no slot and returns ``("", False)``.
+        """
+        if not (multipart and scope.get("method", "") in _BODY_METHODS):
+            return "", False
+        client = scope.get("client")
+        peer = client[0] if client else None
+        client_ip = _resolve_scope_client_ip(peer, scope.get("headers", []))
+        if not self._try_acquire_slot(client_ip):
+            return None
+        return client_ip, True
 
     def _try_acquire_slot(self, client_ip: str) -> bool:
         """Reserve an in-flight transfer slot for *client_ip*."""
@@ -277,33 +382,43 @@ class MaxRequestSizeMiddleware:
             await self._app(scope, receive, send)
             return
 
-        multipart = self._is_multipart(scope)
-        max_size = self._effective_limit(self._carries_transfer_payload(scope, multipart))
+        max_size = self._effective_limit(carries_transfer_payload(scope, self._large_json_suffixes))
         if max_size <= 0:
             await self._app(scope, receive, send)
             return
 
-        for name, value in scope.get("headers", []):
-            if name == b"content-length" and _declared_length_exceeds(value, max_size):
-                await _send_request_too_large(send)
-                return
+        if self._declared_body_exceeds(scope, max_size):
+            await _send_request_too_large(send)
+            return
 
-        holds_slot = False
-        client_ip = ""
-        if multipart and scope.get("method", "") in self._BODY_METHODS:
-            client = scope.get("client")
-            peer = client[0] if client else None
-            client_ip = _resolve_scope_client_ip(peer, scope.get("headers", []))
-            if not self._try_acquire_slot(client_ip):
-                await _send_server_busy(send)
-                return
-            holds_slot = True
+        acquired = self._acquire_transfer_slot(scope, _is_multipart(scope))
+        if acquired is None:
+            await _send_server_busy(send)
+            return
+        client_ip, holds_slot = acquired
+        await self._serve(scope, receive, send, max_size, client_ip, holds_slot)
 
+    async def _serve(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        max_size: int,
+        client_ip: str,
+        holds_slot: bool,
+    ) -> None:
+        """Forward the request with the body cap, stall deadline and slot release."""
         received = 0
 
         async def limited_receive() -> Message:
             nonlocal received
-            message = await receive()
+            if self._stall_timeout_s > 0:
+                try:
+                    message = await asyncio.wait_for(receive(), self._stall_timeout_s)
+                except TimeoutError as exc:
+                    raise _RequestBodyTimeout from exc
+            else:
+                message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > max_size:
@@ -324,9 +439,21 @@ class MaxRequestSizeMiddleware:
             if response_started:
                 raise
             await _send_request_too_large(send)
+        except _RequestBodyTimeout:
+            if response_started:
+                raise
+            await _send_request_timeout(send)
         finally:
             if holds_slot:
                 self._release_slot(client_ip)
+
+
+class _RequestBodyTimeout(BaseException):
+    """Internal signal: a body receive made no progress within the deadline.
+
+    ``BaseException`` for the same reason as ``_RequestBodyTooLarge``: FastAPI
+    would otherwise turn it into a generic 400 before the middleware answers.
+    """
 
 
 class _RequestBodyTooLarge(BaseException):
@@ -371,6 +498,46 @@ async def _send_server_busy(send: Send) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+async def _send_request_timeout(send: Send) -> None:
+    """Emit 408 when a body receive stalls past the configured deadline."""
+    body = b'{"error": "HSYNC-1009", "message": "Request body receive timed out"}'
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 408,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+async def _send_json(
+    send: Send,
+    status_code: int,
+    body: dict[str, object],
+    headers: dict[str, str] | None = None,
+) -> None:
+    """Emit a JSON response on the raw ASGI channel.
+
+    Shared by the pre-body gate so every refusal it writes has the same shape as
+    the endpoint handlers' bodies.
+    """
+    payload = json.dumps(body).encode()
+    raw_headers = [
+        (b"content-type", b"application/json"),
+        (b"content-length", str(len(payload)).encode()),
+    ]
+    if headers:
+        raw_headers.extend(
+            (name.lower().encode(), value.encode()) for name, value in headers.items()
+        )
+    await send({"type": "http.response.start", "status": status_code, "headers": raw_headers})
+    await send({"type": "http.response.body", "body": payload})
 
 
 async def _send_request_too_large(send: Send) -> None:

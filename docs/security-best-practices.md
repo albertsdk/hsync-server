@@ -282,6 +282,8 @@ instead of queueing unbounded work:
 ```bash
 export HSYNC_MAX_IN_FLIGHT_BODIES=64
 export HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP=32
+export HSYNC_BODY_STALL_TIMEOUT_SECONDS=120
+export HSYNC_PREAUTH_KDF_WAIT_SECONDS=2
 ```
 
 A delta upload (`POST …/delta/apply`) rebuilds a file on disk, so it is bound by
