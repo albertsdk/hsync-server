@@ -68,6 +68,15 @@ the server-local choices not big enough for an ADR.
   `install.sh` generates local secrets and deploys that pinned image; the
   container image remains the primary distribution (a standalone executable is
   also available — see below).
+- **PyPI package** (`.github/workflows/publish-pypi.yml`): a workflow separate
+  from the image/asset pipeline runs `poetry build`, verifies in a clean
+  virtualenv that the wheel installs from PyPI and answers
+  `hsync-server --version` (the published metadata pins the released
+  `hsync-common==X`; the `[tool.poetry.dependencies]` path override never
+  reaches it), then publishes with Trusted Publishing (OIDC,
+  `environment: pypi`, no stored token). `workflow_dispatch` offers a
+  `testpypi` dry run, and a tag/version mismatch aborts before building. The
+  container stays the primary distribution; PyPI serves Python hosts.
 - **Fixed-name `latest` aliases**: the `release` job copies each versioned asset
   to a stable name (`hsync-server-linux-amd64.tar.gz`, `hsync-server-amd64.deb`,
   `hsync-server-x86_64.rpm`, …) so the docs link
