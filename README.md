@@ -26,11 +26,14 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 
 ---
 
-[![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-brightgreen.svg)](LICENSE)
-[![CI](https://github.com/albertsdk/hsync-server/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/albertsdk/hsync-server/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/albertsdk/hsync-server)](https://github.com/albertsdk/hsync-server/releases/latest)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
-[![Docker](https://img.shields.io/badge/Docker-🐳-2496ED.svg)](https://github.com/albertsdk/hsync-server/pkgs/container/hsync-server)
+<p align="center">
+  <a href="https://github.com/albertsdk/hsync-server/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/albertsdk/hsync-server/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI build status"></a>
+  <a href="https://codecov.io/gh/albertsdk/hsync-server"><img src="https://codecov.io/gh/albertsdk/hsync-server/graph/badge.svg?branch=main" alt="Test coverage"></a>
+  <a href="https://github.com/albertsdk/hsync-server/releases/latest"><img src="https://img.shields.io/github/v/release/albertsdk/hsync-server?sort=semver&amp;label=release" alt="Latest release"></a>
+  <a href="https://github.com/albertsdk/hsync-server/pkgs/container/hsync-server"><img src="https://img.shields.io/badge/ghcr.io-hsync--server-2496ED?logo=docker&amp;logoColor=white" alt="Container image on ghcr.io"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/albertsdk/hsync-server?label=license" alt="License: BSD-3-Clause"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/stack-Python_3-3776AB?logo=python&amp;logoColor=white" alt="Technology stack: Python 3"></a>
+</p>
 
 ---
 
