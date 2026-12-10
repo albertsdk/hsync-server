@@ -69,6 +69,9 @@ are ordered from the simplest to the most involved:
 - [Method 5 — From source](getting-started-source.md): clone and run with
   `run.sh` / Poetry, or a standalone binary. **Best for development or a host
   you control.**
+- [Method 6 — PyPI package](getting-started-pypi.md): `pipx install
+  hsync-server` on a host with Python 3.12–3.14. **Best when you already manage
+  Python environments.**
 
 Start from the [Getting Started](getting-started.md) chooser for a comparison
 table that helps you pick.
