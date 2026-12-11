@@ -382,7 +382,7 @@ pair for a bucket: `total` counts the non-admin bucket members
 live WebSocket on this worker (`BucketConnectionManager.presence_counts`). The
 same pair is broadcast as a `presence` WebSocket frame on every join/leave
 (see [websocket.md](websocket.md)) and, in p2p mode, advertised by the master
-through the `connected` TXT value. Access follows `check_bucket_access` (404
+through the P2P source metadata and the authenticated WSS capability negotiation. Access follows `check_bucket_access` (404
 when the bucket does not exist or the caller is not a member).
 
 ## List / upload-status / tombstones (`api/files/list.py`)
