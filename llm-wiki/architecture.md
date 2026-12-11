@@ -141,7 +141,9 @@ the `_hsync-server` user (there is no `purge` equivalent). `ENTRY_POINT` is
 `deb-all`, `rpm-all` and `rpi` need Docker with `qemu-user-static` binfmt
 handlers; `deb`/`rpm` need only `dpkg-deb`/`rpmbuild`, and `native` does not
 touch Docker. The server ships as the multi-arch container image **and** as
-`.deb`/`.rpm` assets, all built by `.github/workflows/release.yml`.
+`.deb`/`.rpm` assets, all built by `.github/workflows/release.yml`. The Python
+package is published separately by `.github/workflows/publish-pypi.yml` (sdist +
+wheel via Trusted Publishing).
 
 A frozen process resolves configuration and storage differently from a checkout:
 it loads the packaged conffile itself (`hsync_server/__main__.py::_load_system_env_file`,
