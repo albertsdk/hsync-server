@@ -31,7 +31,7 @@ from aiofiles.ospath import isfile
 from aiofiles.tempfile import NamedTemporaryFile
 from fastapi import Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
-from hsync_common.clock import clamp_incoming_corrected_mtime
+from hsync_common.clock import parse_incoming_corrected_mtime
 from hsync_common.constants import (
     DELTA_MAX_LITERAL_SIZE,
     HISTORY_REASON_OVERWRITE,
@@ -270,10 +270,7 @@ async def _park_literal_payload(
 
 def _incoming_corrected_mtime(meta: dict[str, Any]) -> int:
     """Decode the ADR-0023 corrected mtime; 0 when absent or unusable."""
-    raw_corrected = meta.get("corrected_mtime")
-    if isinstance(raw_corrected, int) and not isinstance(raw_corrected, bool) and raw_corrected > 0:
-        return int(clamp_incoming_corrected_mtime(float(raw_corrected)))
-    return 0
+    return parse_incoming_corrected_mtime(meta.get("corrected_mtime"))
 
 
 def _raise_on_delta_conflict(

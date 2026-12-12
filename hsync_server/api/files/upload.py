@@ -27,7 +27,7 @@ import zstandard as zstd
 from aiofiles.tempfile import NamedTemporaryFile
 from fastapi import Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
-from hsync_common.clock import clamp_incoming_corrected_mtime
+from hsync_common.clock import parse_incoming_corrected_mtime
 from hsync_common.constants import HISTORY_REASON_OVERWRITE, PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.format import format_bytes, format_duration
@@ -475,7 +475,7 @@ async def _arbitrate_publish_upload(
         disk_hash = get_sha256_hash(file_location) if Path(file_location).exists() else None
         # ADR-0023 receiver-side guard: a far-future peer value cannot win every
         # tie-break; it is clamped against the receiver's corrected clock.
-        incoming_corrected = int(clamp_incoming_corrected_mtime(float(corrected_mtime)))
+        incoming_corrected = parse_incoming_corrected_mtime(corrected_mtime)
         result = arbitrate_upload(
             bucket=bucket,
             relpath=relpath,

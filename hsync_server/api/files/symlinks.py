@@ -9,8 +9,6 @@ inside a bucket. The peer sends the symlink structurally (path + target)
 and the server creates the link, never dereferencing a file or directory.
 """
 
-from os import symlink as os_symlink
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -18,6 +16,7 @@ from fastapi.responses import JSONResponse
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.path_validation import is_safe_symlink_target
 from hsync_common.protocol.rest import REST_SYMLINKS_SUFFIX, rest_bucket_template
+from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
@@ -62,6 +61,7 @@ async def create_symlink(
     """
     check_bucket_access(bucket, ctx)
     cid_suffix = f" (CID: {cid})" if cid else ""
+    bucket_root = resolve_within_bucket(bucket, "") or ""
 
     if not path:
         raise InvalidPathError(details={"path": path})
@@ -85,35 +85,29 @@ async def create_symlink(
             details={"bucket": bucket, "filename": path},
         )
 
-    if not is_safe_symlink_target(absolute, target, resolve_within_bucket(bucket, "") or ""):
+    if not is_safe_symlink_target(absolute, target, bucket_root):
         log.warning(
             f"{ActionLabel.SECURITY} Symlink target escapes bucket, "
             f'not creating: "{absolute}" -> "{target}"'
         )
         raise InvalidPathError(details={"path": path, "reason": "target escapes bucket"})
 
-    # Existing-path cleanup: unlink a file/link, rmdir an empty directory,
-    # refuse a non-empty directory.
-    dest = Path(absolute)
-    if dest.is_dir() and not dest.is_symlink():
-        try:
-            dest.rmdir()
-        except OSError:
-            log.warning(
-                f"{ActionLabel.SECURITY} Refusing to replace non-empty directory "
-                f'with symlink: "{absolute}"{cid_suffix}'
-            )
-            raise InvalidPathError(
-                details={"path": path, "reason": "cannot replace non-empty directory"}
-            ) from None
-    elif dest.is_symlink() or dest.exists():
-        dest.unlink()
-
-    parent = dest.parent
-    if not parent.exists():
-        parent.mkdir(parents=True, exist_ok=True)
-
-    os_symlink(target, str(dest))
-    log.info(f'{ActionLabel.SYMLINK} "{absolute}" -> "{target}"{cid_suffix}')
-
-    return JSONResponse(status_code=201, content={"status": "created"})
+    result = materialize_symlink(absolute, target, bucket_root)
+    if result is SymlinkResult.CREATED:
+        log.info(f'{ActionLabel.SYMLINK} "{absolute}" -> "{target}"{cid_suffix}')
+        return JSONResponse(status_code=201, content={"status": "created"})
+    if result is SymlinkResult.UNCHANGED:
+        return JSONResponse(status_code=200, content={"status": "already exists"})
+    if result is SymlinkResult.SKIPPED_UNSUPPORTED:
+        return JSONResponse(status_code=200, content={"status": "skipped"})
+    if result is SymlinkResult.REFUSED_NON_EMPTY:
+        log.warning(
+            f"{ActionLabel.SECURITY} Refusing to replace non-empty directory "
+            f'with symlink: "{absolute}"{cid_suffix}'
+        )
+        raise InvalidPathError(
+            details={"path": path, "reason": "cannot replace non-empty directory"}
+        ) from None
+    if result is SymlinkResult.UNSAFE_TARGET:
+        raise InvalidPathError(details={"path": path, "reason": "target escapes bucket"})
+    raise InvalidPathError(details={"path": path, "reason": "target is required"})

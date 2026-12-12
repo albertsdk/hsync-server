@@ -10,17 +10,13 @@ This module provides the REST API endpoints for:
 - Getting upload status for resumable uploads
 """
 
-import hmac
 import json
 from collections.abc import Iterator
-from os import remove
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
-from hsync_common.hashing import is_sha256_hex
 from hsync_common.listing import (
     file_entry,
     iter_bucket_entries,
@@ -37,7 +33,7 @@ from hsync_common.protocol.rest import (
     REST_TOMBSTONES_SUFFIX,
     rest_bucket_template,
 )
-from hsync_common.transfer_paths import transfer_sidecar
+from hsync_common.upload_status import probe_resumable_upload
 
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.utils import read_request_body_capped, resolve_within_bucket
@@ -97,52 +93,14 @@ async def get_upload_status(
     if file_path is None:
         raise InvalidPathError(details={"path": filename})
 
-    partial_path = transfer_sidecar(file_path, PARTIAL_DOWNLOAD_SUFFIX)
-
-    if (
-        sha256sum
-        and is_sha256_hex(sha256sum)
-        and Path(file_path).exists()
-        and hmac.compare_digest(sha256sum, get_sha256_hash(file_path) or "")
-    ):
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "complete",
-                "offset": 0,
-                "message": "File already exists with same checksum",
-            },
-        )
-
-    if Path(partial_path).exists():
-        partial_size = Path(partial_path).stat().st_size
-        if size > 0 and partial_size >= size:
-            # Partial file is invalid, remove it
-            remove(partial_path)
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "status": "new",
-                    "offset": 0,
-                    "message": "Previous partial file was invalid, starting fresh",
-                },
-            )
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "resumable",
-                "offset": partial_size,
-                "message": f"Can resume from byte {partial_size}",
-            },
-        )
-
     return JSONResponse(
         status_code=200,
-        content={
-            "status": "new",
-            "offset": 0,
-            "message": "No partial file exists",
-        },
+        content=probe_resumable_upload(
+            file_path,
+            sha256sum=sha256sum,
+            size=size,
+            hash_fn=get_sha256_hash,
+        ),
     )
 
 
