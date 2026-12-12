@@ -15,9 +15,9 @@ import os
 import shutil
 
 import pytest
+from hsync_common.hashing import digest_of_descriptor
 
 from hsync_server.api.files.download import (
-    _digest_of_descriptor,
     _iter_descriptor,
     _open_serving_file,
 )
@@ -48,7 +48,7 @@ class TestServeAndDescribe:
         target.write_bytes(content)
 
         stream, st = _open_serving_file("b", "f.bin")
-        digest = _digest_of_descriptor(stream, st.st_size)
+        digest = digest_of_descriptor(stream, length=st.st_size)
         body = _collect(_iter_descriptor(stream, 0, st.st_size))
 
         assert body == content
@@ -59,7 +59,7 @@ class TestServeAndDescribe:
         replaced = b"the version that will be replaced"
         target.write_bytes(replaced)
         stream, st = _open_serving_file("b", "f.bin")
-        digest = _digest_of_descriptor(stream, st.st_size)
+        digest = digest_of_descriptor(stream, length=st.st_size)
 
         replacement = bucket / "replacement.bin"
         replacement.write_bytes(b"a completely different version of the file")
@@ -100,7 +100,7 @@ class TestServeAndDescribe:
         target = bucket / "growing.bin"
         target.write_bytes(b"prefix")
         stream, st = _open_serving_file("b", "growing.bin")
-        digest = _digest_of_descriptor(stream, st.st_size)
+        digest = digest_of_descriptor(stream, length=st.st_size)
 
         with target.open("ab") as handle:
             handle.write(b"-appended-after-the-hash")

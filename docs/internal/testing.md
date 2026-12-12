@@ -347,7 +347,7 @@ Shared state is hammered under real parallelism by:
 
 - `test_concurrency_hardening.py` — signature cache, delta token store and
   SHA-256 cache races (see the module docstring for the invariants);
-- `test_store_registry_concurrency.py` — `PerBucketStores` memoization and the
+- `test_store_registry_concurrency.py` — `PerKeyStores` memoization and the
   per-bucket lock under 12 threads, plus concurrent `record_version` /
   `record_deletion`: every row must survive in the state DB;
 - `test_bb_server_concurrency.py` — parallel clients over the public REST and
