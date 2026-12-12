@@ -323,7 +323,7 @@ overwrite into a 500.
 The response is **described and served from one descriptor**
 (`hsync_server/api/files/download.py::_open_serving_file`): the handler opens the
 file once, `fstat`s it, hashes exactly that length
-(`::_digest_of_descriptor`, so an append during the hash cannot stretch the
+(`hsync_common/hashing.py::digest_of_descriptor`, so an append during the hash cannot stretch the
 digest past the advertised size) and streams the same range from the same
 descriptor (`::_iter_descriptor`). The checksum header and the body therefore
 always describe the same version — a replace that lands after the open cannot
@@ -486,7 +486,7 @@ Removes the file (for a symlink path, the **link itself**, never its target —
 final component left unresolved by the confinement), drops its hash
 (`del_sha256_hash`, `hsync_server/hashes.py::del_sha256_hash`), records a tombstone (`record_deletion`,
 `hsync_server/tombstones.py::record_deletion`), removes the directories the deletion
-emptied (`prune_empty_dirs`, `hsync_server/api/file_utils.py::prune_empty_dirs`), and
+emptied (`prune_empty_ancestors`, `hsync_common/models/sentinel.py::prune_empty_ancestors`), and
 broadcasts a `deleted` event. Directories carry no tombstone, so a deleted folder
 converges through its **absence**: `GET …/dirs` lists every directory on disk, and
 keeping the emptied shell (an "intentional empty folder") advertises it back to the

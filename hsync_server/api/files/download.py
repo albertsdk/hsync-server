@@ -11,7 +11,6 @@ This module provides the REST API endpoint for file download with:
 """
 
 import asyncio
-import hashlib
 import os
 import stat as stat_module
 from collections.abc import AsyncIterator
@@ -22,7 +21,7 @@ from fastapi import BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from hsync_common.constants import HEADER_CHECKSUM_SHA256, HEADER_UNCOMPRESSED_SIZE
 from hsync_common.format import format_bytes, format_duration
-from hsync_common.hashing import adaptive_chunk_size
+from hsync_common.hashing import digest_of_descriptor
 from hsync_common.http_range import parse_range_header
 from hsync_common.path_validation import open_within
 from hsync_common.protocol.rest import REST_FILES_DOWNLOAD_SUFFIX, rest_bucket_template
@@ -178,8 +177,9 @@ async def download_file(
     try:
         sha256sum = get_sha256_hash_for_stat(file, st)
         if sha256sum is None:
-            sha256sum = await asyncio.to_thread(_digest_of_descriptor, stream, file_size)
-            set_sha256_hash_for_stat(file, sha256sum, st)
+            computed: str = await asyncio.to_thread(digest_of_descriptor, stream, length=file_size)
+            sha256sum = computed
+            set_sha256_hash_for_stat(file, computed, st)
     except OSError:
         stream.close()
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
@@ -311,25 +311,6 @@ def _open_serving_path(path: str) -> tuple[BinaryIO, os.stat_result]:
     except OSError:
         stream.close()
         raise
-
-
-def _digest_of_descriptor(stream: BinaryIO, length: int) -> str:
-    """SHA-256 of the first *length* bytes of *stream*, leaving it rewound.
-
-    Reading exactly the ``fstat`` length keeps the digest and the served body in
-    agreement even if a writer appends to the file in place while it is hashed.
-    """
-    digest = hashlib.sha256()
-    chunk_size = adaptive_chunk_size(length)
-    remaining = length
-    while remaining > 0:
-        chunk = stream.read(min(remaining, chunk_size))
-        if not chunk:
-            break
-        digest.update(chunk)
-        remaining -= len(chunk)
-    stream.seek(0)
-    return digest.hexdigest()
 
 
 async def _iter_descriptor(stream: BinaryIO, start: int, end: int) -> AsyncIterator[bytes]:

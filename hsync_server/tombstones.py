@@ -18,6 +18,7 @@ from pathlib import Path
 
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.file import File
+from hsync_common.models.store_registry import PerKeyStores
 from hsync_common.models.tombstone import (
     MarkerSnapshot,
     TombstoneStore,
@@ -31,7 +32,7 @@ from loguru import logger as log
 
 from hsync_server.api.file_utils import is_sentinel_file
 from hsync_server.config import get_tombstone_ttl_days
-from hsync_server.store_registry import PerBucketStores, bucket_state_identity
+from hsync_server.store_registry import bucket_state_identity
 from hsync_server.versions import clear_version, get_version_store
 
 __all__ = [
@@ -49,8 +50,8 @@ __all__ = [
 ]
 
 # Fork-safe, thread-safe per-bucket registry (shared scaffolding with
-# ``versions.py``; see ``store_registry.PerBucketStores``).
-_registry: PerBucketStores[TombstoneStore] = PerBucketStores()
+# ``versions.py``; see :class:`hsync_common.models.store_registry.PerKeyStores`).
+_registry: PerKeyStores[TombstoneStore] = PerKeyStores()
 tombstone_lock = _registry.lock
 
 

@@ -34,14 +34,12 @@ from hsync_common.constants import (
     DELTA_BLOCK_SIZE_MEDIUM,
     DELTA_BLOCK_SIZE_SMALL,
     DELTA_BLOCK_SIZE_XLARGE,
-    DELTA_MAX_LITERAL_SIZE,
 )
 from hsync_common.delta import (
-    BoundedLiteralSink,
     changed_block_ratio,
     compute_signatures,
-    find_matches_file_to_sink,
     is_delta_worthwhile,
+    match_file_to_bounded_literal,
     optimal_block_size,
 )
 from hsync_common.models.delta import (
@@ -228,21 +226,6 @@ async def _resolve_signature_inputs(
     return sigs, file, new_size, new_sha256
 
 
-def _match_against_base(
-    file: str, sigs: list[BlockSignature], block_size: int, literal_path: Path
-) -> tuple[list, int, bool]:
-    """Match ``sigs`` against ``file``, streaming literals to ``literal_path``.
-
-    The literals stream straight to the temp file (never a RAM buffer) and the
-    data-op offsets come from the bounded sink, which reports the true payload
-    size and whether the cap was hit. Returns ``(ops, literal_size, capped)``.
-    """
-    with open(literal_path, "wb") as sink_file:
-        sink = BoundedLiteralSink(sink_file, DELTA_MAX_LITERAL_SIZE)
-        ops = find_matches_file_to_sink(file, sigs, block_size, sink)
-    return ops, sink.total, sink.over_limit
-
-
 @auth_router.post(rest_bucket_template(REST_DELTA_SIGNATURES_SUFFIX))
 @limiter.limit(RATE_LIMIT_DELTA)
 async def post_delta_signatures(
@@ -274,7 +257,7 @@ async def post_delta_signatures(
     match_start = time.time()
 
     ops, literal_size, capped = await asyncio.to_thread(
-        _match_against_base, file, sigs, body.block_size, literal_path
+        match_file_to_bounded_literal, file, sigs, body.block_size, literal_path
     )
     match_duration = time.time() - match_start
 

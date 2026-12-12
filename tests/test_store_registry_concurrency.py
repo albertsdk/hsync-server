@@ -23,8 +23,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from hsync_common.models.store_registry import PerKeyStores
+
 from hsync_server import tombstones, versions
-from hsync_server.store_registry import PerBucketStores
 from hsync_server.tombstones import record_deletion
 from hsync_server.versions import get_version_store, record_version
 
@@ -46,7 +47,7 @@ def _run_all(fn, count: int = _THREADS) -> list:
 
 class TestPerBucketStoresContention:
     def test_factory_runs_once_and_locks_are_shared(self):
-        registry: PerBucketStores[dict] = PerBucketStores()
+        registry: PerKeyStores[dict] = PerKeyStores()
         factory_calls: list[float] = []
 
         def factory() -> dict:

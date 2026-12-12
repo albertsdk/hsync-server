@@ -34,11 +34,11 @@ from hsync_common.hashing import compute_sha256
 from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, tick_vclock
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import invalidate_sha256_cache
+from hsync_common.models.sentinel import prune_empty_ancestors
 from hsync_common.path_validation import resolve_within
 from hsync_common.transfer_paths import needs_compact_name, transfer_sidecar
 from loguru import logger as log
 
-from hsync_server.api.file_utils import prune_empty_dirs
 from hsync_server.constants import BACKUP_SUFFIX, ActionLabel
 from hsync_server.hashes import set_sha256_hash
 from hsync_server.history import capture_file
@@ -262,7 +262,7 @@ def cleanup_deleted_path(abs_path: str, *, bucket_dir: str) -> None:
     if Path(backup_file).exists():
         os.remove(backup_file)
         log.info(f'{ActionLabel.DELETE} Backup file: "{backup_file}" deleted successfully')
-    prune_empty_dirs(str(Path(abs_path).parent), bucket_root=bucket_dir)
+    prune_empty_ancestors(str(Path(abs_path).parent), keep_root=bucket_dir)
 
 
 def _iter_bucket_files(buckets_root: Path, bucket: str | None) -> Iterator[tuple[str, Path]]:

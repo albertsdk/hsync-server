@@ -257,7 +257,7 @@ class TestLoopbackHostDetection:
         ],
     )
     def test_is_loopback_host(self, host, expected):
-        assert cli._is_loopback_host(host) is expected
+        assert cli.is_loopback_host(host) is expected
 
 
 class TestVersionAndEnvFile:

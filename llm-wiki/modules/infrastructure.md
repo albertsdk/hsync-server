@@ -22,7 +22,7 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   `hsync_server/__main__.py::_resolve_bind_host_port`). `allow_plaintext`
   (`hsync_server/config.py::Settings.allow_plaintext`) gates the cleartext case:
   `main()` refuses to start when TLS is off **and** the bind is not loopback
-  (`hsync_server/__main__.py::_is_loopback_host`) unless it is set — the only
+  (`hsync_common/net.py::is_loopback_host`) unless it is set — the only
   sanctioned use is a backend whose sole reachable path is a TLS terminator.
   The container image sets `HSYNC_HOST=0.0.0.0` for its own namespace; `docker.sh`
   publishes the plaintext port on loopback only and passes the opt-in.
@@ -86,7 +86,7 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   enforcement does not depend on it. The uvicorn banner is disabled
   (`server_header=False`, `hsync_server/__main__.py::main`), and enabling
   `enable_docs` on a non-loopback bind logs a warning
-  (`hsync_server/__main__.py::_is_loopback_host`).
+  (`hsync_common/net.py::is_loopback_host`).
 - Delta transfer config that **takes effect**: `delta_enabled` (default
   `true`), `delta_token_ttl` (300s), `rate_limit_delta` ("100/minute").
 
@@ -242,9 +242,9 @@ Metrics are recorded in the delta endpoints (`signatures.py`, `apply.py`, `data.
 Compressed downloads run **off the event loop**. `async_compress_stream`
 (`hsync_server/compression.py::async_compress_stream`) reads the file on the loop via `aiofiles`, coalesces reads into
 `_COMPRESS_BATCH_BYTES` (~1 MiB, `hsync_server/compression.py::_COMPRESS_BATCH_BYTES`) batches and compresses each batch on a
-dedicated worker pool (`_COMPRESS_MAX_WORKERS`, `hsync_server/compression.py::_COMPRESS_MAX_WORKERS`, resolved from the cgroup
-CPU quota clamped by `os.cpu_count()`; never the
-shared asyncio default executor that hashing/decompression use). The batch size
+dedicated worker pool (`_COMPRESS_MAX_WORKERS`, `hsync_server/compression.py::_COMPRESS_MAX_WORKERS`, resolved by
+`hsync_common/runtime.py::effective_cpu_count`, which applies the cgroup quota to the host CPU count; never
+the shared asyncio default executor that hashing/decompression use). The batch size
 is kept at 1 MiB on purpose: a larger batch removes a few offload hops but the
 consumer receives nothing until the whole batch is compressed, and a sweep
 measured first-byte latency growing steeply with the batch. A worker is
