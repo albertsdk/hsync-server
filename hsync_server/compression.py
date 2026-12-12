@@ -10,7 +10,6 @@ Extends hsync_common.compression with server-specific async helpers.
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -25,7 +24,7 @@ from hsync_common.compression import (  # noqa: F401  # CONTENT_ENCODING_ZSTD, s
     decompress_stream,
     should_compress,
 )
-from hsync_common.runtime import get_cpu_quota_cores
+from hsync_common.runtime import effective_cpu_count
 from loguru import logger as log
 
 from hsync_server.constants import STAGING_SPACE_CHECK_BYTES
@@ -53,18 +52,9 @@ _COMPRESS_BATCH_BYTES = 1024 * 1024
 
 # Compression is CPU-bound and a worker is only held for the duration of one
 # batch (never while parked), so the pool is sized to the CPU budget rather than
-# to the number of transfers. ``os.cpu_count()`` reports host cores and ignores
-# a container's CFS quota (``--cpus``/compose/Kubernetes), so an effective quota
-# is used when present to avoid over-provisioning CPU-bound workers.
-def _resolve_compress_workers() -> int:
-    cores = os.cpu_count() or 1
-    quota = get_cpu_quota_cores()
-    if quota is not None:
-        cores = max(1, min(cores, math.ceil(quota)))
-    return cores
-
-
-_COMPRESS_MAX_WORKERS = _resolve_compress_workers()
+# to the number of transfers. ``effective_cpu_count`` applies the cgroup quota
+# so a container's ``--cpus`` limit does not over-provision CPU-bound workers.
+_COMPRESS_MAX_WORKERS = effective_cpu_count()
 
 _compress_executor: ThreadPoolExecutor | None = None
 _compress_executor_lock = threading.Lock()

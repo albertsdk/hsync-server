@@ -30,11 +30,12 @@ from os.path import relpath
 from pathlib import Path
 
 from hsync_common.ids import is_valid_cid
+from hsync_common.models.store_registry import PerKeyStores
 from hsync_common.models.version import FileVersion, SyncStateStore, VersionInfo, relpath_in_bucket
 
 from hsync_server.config import get_state_dir
 from hsync_server.constants import mint_alnum_id
-from hsync_server.store_registry import PerBucketStores, bucket_state_identity
+from hsync_server.store_registry import bucket_state_identity
 
 __all__ = [
     "clear_version",
@@ -50,8 +51,8 @@ __all__ = [
 ]
 
 # Fork-safe, thread-safe per-bucket registry (shared scaffolding with
-# ``tombstones.py``; see ``store_registry.PerBucketStores``).
-_registry: PerBucketStores[SyncStateStore] = PerBucketStores()
+# ``tombstones.py``; see :class:`hsync_common.models.store_registry.PerKeyStores`).
+_registry: PerKeyStores[SyncStateStore] = PerKeyStores()
 version_lock = _registry.lock
 
 _SERVER_CID_FILENAME = ".hsyncnodeid"

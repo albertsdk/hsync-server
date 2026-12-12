@@ -8,7 +8,6 @@ This module allows the package to be run directly using Python's -m flag.
 """
 
 import atexit
-import ipaddress
 import json
 import os
 import ssl
@@ -22,7 +21,9 @@ import typer
 import uvicorn
 from cryptography import x509
 from hsync_common.endpoint import parse_host_port
+from hsync_common.net import is_loopback_host
 from hsync_common.runtime import ColorMode, runtime_summary
+from hsync_common.time_utils import format_local_minutes
 from pydantic import ValidationError
 
 from hsync_server.config import (
@@ -119,22 +120,6 @@ def _resolve_bucket_root(bucket: str | None) -> Path:
     if bucket is not None and not (root / bucket).is_dir():
         _fail(f"bucket does not exist: {bucket}")
     return root
-
-
-def _is_loopback_host(host: str) -> bool:
-    """True when *host* binds loopback only (``localhost``, ``127.0.0.0/8``, ``::1``).
-
-    A wildcard or routable address is not loopback: anything served there is
-    reachable from the network. A hostname is treated as non-loopback because it
-    can resolve anywhere.
-    """
-    candidate = host.strip().strip("[]")
-    if candidate.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(candidate).is_loopback
-    except ValueError:
-        return False
 
 
 def _resolve_bind_host_port(host: str | None, port: int | None) -> tuple[str, int | None]:
@@ -458,7 +443,7 @@ def main(
     # can reach.
     if (
         not effective_ssl_enabled
-        and not _is_loopback_host(effective_host)
+        and not is_loopback_host(effective_host)
         and not get_allow_plaintext()
     ):
         log.error(
@@ -489,7 +474,7 @@ def main(
     log.info(f"Serving at {scheme}://localhost:{effective_port}")
     if get_settings().enable_docs:
         log.info(f"API documentation: {scheme}://localhost:{effective_port}/docs")
-        if not _is_loopback_host(effective_host):
+        if not is_loopback_host(effective_host):
             log.warning(
                 f"API documentation is reachable on every interface ({effective_host}). "
                 "Swagger UI and the OpenAPI schema map the whole API for "
@@ -1139,7 +1124,6 @@ def history_list(
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
     """List the versions the server preserved, newest first."""
-    import time
 
     from hsync_server import history
 
@@ -1171,7 +1155,7 @@ def history_list(
         typer.echo("No preserved versions.")
         return
     for item in items:
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.entry["recorded_at"]))
+        when = format_local_minutes(item.entry["recorded_at"])
         typer.echo(
             f"{item.entry_id}  {when}  {item.entry['bucket']}  {item.entry['reason']:<9}  "
             f"{item.entry['size']:>10} B  {item.entry['relpath']}"
