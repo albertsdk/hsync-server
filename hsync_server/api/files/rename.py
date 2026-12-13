@@ -19,7 +19,6 @@ destination exactly like a creation (the stored version is carried over without
 a tick, stale deletion markers are dropped). A rename is not a content edit.
 """
 
-import hmac
 from copy import deepcopy
 from pathlib import Path
 from typing import Annotated
@@ -27,7 +26,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from hsync_common.deletions import covered_by_tree_delete
-from hsync_common.hashing import is_sha256_hex
+from hsync_common.hashing import is_sha256_hex, verify_sha256_digest
 from hsync_common.ids import is_valid_cid
 from hsync_common.listing import file_entry
 from hsync_common.models.dir import Dir
@@ -172,7 +171,7 @@ def _apply_rename_move(
                 raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": src})
             if expected_sha256 and (
                 not src_meta.sha256sum
-                or not hmac.compare_digest(expected_sha256, src_meta.sha256sum)
+                or not verify_sha256_digest(expected_sha256, src_meta.sha256sum)
             ):
                 raise ConflictError(
                     message="Source content no longer matches the expected checksum",

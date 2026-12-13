@@ -401,18 +401,20 @@ uploads for the same file are ordered (ADR-0022).
   `move_version_prefix` (`hsync_server/versions.py::move_version_prefix`) carry entries across a rename (single file, or every
   file under a renamed directory via a destination-tree walk — the store keys
   are `sha256(relpath)`, so a prefix remap cannot be derived from the store
-  itself); `handle_renamed_event` calls them after the on-disk rename.
+  itself); both delegate the field mapping to the shared
+  `hsync-common/hsync_common/models/version_store.py::SyncStateStore.move` / `move_many`
+  (no clock tick), and `handle_renamed_event` calls them after the on-disk rename.
   `server_version_info` (`hsync_server/versions.py::server_version_info`) produces the wire `VersionInfo` for listings.
   `get_server_cid` (`hsync_server/versions.py::get_server_cid`) mints and persists a reserved 21-char server node id next
   to the DB for out-of-band edits (ADR-0022 §3.4.7); minting is shared with
   `auth_store.mint_account_id` via `constants.mint_alnum_id` (`hsync_server/constants.py::mint_alnum_id`; unbiased
   `secrets.choice`, validated on read with `is_valid_cid`).
 - `arbitration.py` exposes `arbitrate_upload` (`hsync_server/arbitration.py::arbitrate_upload`) — the causal gate
-  used by both the REST upload and the delta apply endpoint (DRY). The decision
-  itself is the shared reference implementation in
-  `hsync-common/hsync_common/models/arbitration.py::decide_arbitration` (also used by the
-  client's P2P master); this module binds it to the per-bucket version store, the
-  server CID and the immediate `save()`. Returns an
+  used by both the REST upload and the delta apply endpoint (DRY). The whole
+  self-record + decision pipeline is the shared
+  `hsync-common/hsync_common/models/arbitration.py::arbitrate_upload_for_store`
+  (also used by the client's P2P master); this module binds it to the per-bucket
+  version store, the server CID and the immediate `save()`. Returns an
   `ArbitrationResult` (`hsync-common/hsync_common/models/arbitration.py::ArbitrationResult`; outcome + record clock + record corrected mtime + loser
   cid for conflict-copy naming). ADR-0023/ADR-0054: the tie-break compares the
   incoming `corrected_mtime` with the stored one (an unknown value is `0`) and

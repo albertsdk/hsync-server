@@ -30,8 +30,7 @@ from hsync_common.hashing import sha256_hex
 from hsync_common.models.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
-    apply_self_record,
-    decide_arbitration,
+    arbitrate_upload_for_store,
 )
 from hsync_common.models.arbitration import (
     conflicted_copy_name as canonical_copy_name,
@@ -89,13 +88,15 @@ def arbitrate_upload(
         response based on ``outcome`` and records ``record_vclock`` on accept.
     """
     store = get_version_store(bucket)
-    stored = apply_self_record(store, relpath, disk_hash, get_server_cid(), persist=True)
-
-    return decide_arbitration(
-        stored=stored,
+    return arbitrate_upload_for_store(
+        store,
+        relpath,
+        cid=get_server_cid(),
+        disk_hash=disk_hash,
         incoming_hash=incoming_hash,
         incoming_vclock_raw=incoming_vclock_raw,
         incoming_version_id=incoming_version_id,
         incoming_origin_cid=incoming_origin_cid,
         incoming_corrected_mtime=incoming_corrected_mtime,
+        persist=True,
     )

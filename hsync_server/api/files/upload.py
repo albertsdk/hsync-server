@@ -14,7 +14,6 @@ This module provides the REST API endpoint for file upload with:
 
 import asyncio
 import hashlib
-import hmac
 from os import fsync, link, remove, replace
 from os.path import samefile
 from pathlib import Path
@@ -31,7 +30,11 @@ from hsync_common.clock import parse_incoming_corrected_mtime
 from hsync_common.constants import HISTORY_REASON_OVERWRITE, PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.format import format_bytes, format_duration
-from hsync_common.hashing import compute_sha256_async, is_sha256_hex
+from hsync_common.hashing import (
+    compute_sha256_async,
+    is_sha256_hex,
+    verify_sha256_digest,
+)
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import is_partial_file
@@ -224,9 +227,9 @@ def _validate_upload_request(
             message="Invalid client ID format",
             details={"cid": cid},
         )
-    # The declared checksum must be a well-formed digest: it is compared
-    # with hmac.compare_digest, which raises TypeError on non-ASCII input
-    # — a malformed declaration must be a 400, not an unhandled 500.
+    # The declared checksum must be a well-formed digest: the shared verifier
+    # gates both operands before the constant-time comparison, so a malformed
+    # declaration must be a 400, not an unhandled 500.
     if not is_sha256_hex(sha256sum):
         raise ValidationError(
             message="Invalid SHA-256 checksum format",
@@ -294,7 +297,7 @@ async def _upload_duplicate_shortcut(
     if not (
         sha256sum
         and Path(file_location).exists()
-        and hmac.compare_digest(sha256sum, get_sha256_hash(file_location) or "")
+        and verify_sha256_digest(sha256sum, get_sha256_hash(file_location))
     ):
         return None
     log.warning(f"File already present: {file_location}")
@@ -642,7 +645,7 @@ async def _verify_upload_checksum(file_location_tmp: str, *, declared: str, fuse
         # Compressed uploads: the fused hasher would cover the raw compressed
         # bytes — hash the finalized decompressed file.
         actual = await compute_sha256_async(file_location_tmp)
-    if not hmac.compare_digest(declared, actual):
+    if not verify_sha256_digest(declared, actual):
         raise ChecksumMismatchError(
             message=f"Checksum mismatch: expected {declared}, got {actual}",
             details={"expected": declared, "actual": actual},

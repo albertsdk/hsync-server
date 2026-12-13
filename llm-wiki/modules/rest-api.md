@@ -166,7 +166,8 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
   `InvalidFilenameError`; `cid` format checked with `is_valid_cid`.
 - `sha256sum` is a **required** form field and must be a well-formed 64-hex
   digest (`is_sha256_hex`): the received bytes must hash to it
-  (`hmac.compare_digest`) or the upload fails with `ChecksumMismatchError`.
+  (`hsync-common/hsync_common/hashing.py::verify_sha256_digest`) or the upload
+  fails with `ChecksumMismatchError`.
 - **Causal arbitration** (`arbitration.py`): the incoming version is compared
   against the stored version for the path (inside the per-file
   `FileLockManager`). Outcomes: `accepted`/`accepted_conflict_won` (201 with

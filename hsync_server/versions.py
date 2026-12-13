@@ -33,7 +33,6 @@ from hsync_common.fs import atomic_write_text
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.store_registry import PerKeyStores
 from hsync_common.models.version import (
-    FileVersion,
     SyncStateStore,
     VersionInfo,
     relpath_in_bucket,
@@ -130,29 +129,12 @@ def clear_version(bucket: str, bucket_dir: str, abs_path: str) -> None:
             store.save()
 
 
-def _carry_entry(store: SyncStateStore, dst_rel: str, entry: FileVersion) -> None:
-    """Re-record a stored entry at a new relative path, carried over unchanged.
-
-    Single definition of the field mapping shared by :func:`move_version` and
-    :func:`move_version_prefix`: a rename is not a content edit, so the hash,
-    clock and identity are preserved (no tick).
-    """
-    store.record(
-        dst_rel,
-        base_hash=entry["base_hash"],
-        vclock=entry["vclock"],
-        version_id=entry["version_id"],
-        origin_cid=entry["origin_cid"],
-        timestamp=entry["ts"],
-        corrected_mtime=entry.get("corrected_mtime", 0),
-    )
-
-
 def move_version(bucket: str, bucket_dir: str, src_abs: str, dst_abs: str) -> None:
     """Move the version entry from src to dst (rename) and persist.
 
     A rename is not a content edit: the hash and clock are carried over
-    unchanged (no tick).
+    unchanged (no tick) by the shared
+    :meth:`hsync_common.models.version_store.SyncStateStore.move`.
     """
     src_rel = relpath_in_bucket(src_abs, bucket_dir)
     dst_rel = relpath_in_bucket(dst_abs, bucket_dir)
@@ -160,12 +142,8 @@ def move_version(bucket: str, bucket_dir: str, src_abs: str, dst_abs: str) -> No
         return
     with _registry.lock(bucket):
         store = get_version_store(bucket)
-        entry = store.get(src_rel)
-        if entry is None:
-            return
-        store.clear(src_rel)
-        _carry_entry(store, dst_rel, entry)
-        store.save()
+        if store.move(src_rel, dst_rel):
+            store.save()
 
 
 def move_version_prefix(bucket: str, bucket_dir: str, src_abs_dir: str, dst_abs_dir: str) -> None:
@@ -177,6 +155,11 @@ def move_version_prefix(bucket: str, bucket_dir: str, src_abs_dir: str, dst_abs_
     entry is carried over with the same semantics as :func:`move_version`.
     Entries whose destination file no longer exists are left at the old prefix
     (they are stale and pruned like any unrecorded path).
+
+    The batch is applied by the shared
+    :meth:`hsync_common.models.version_store.SyncStateStore.move_many`, which
+    clears every source before writing destinations so a destination that is
+    also a source cannot lose its entry.
     """
     moves: list[tuple[str, str]] = []
     for root, _dirs, files in walk(dst_abs_dir):
@@ -191,16 +174,7 @@ def move_version_prefix(bucket: str, bucket_dir: str, src_abs_dir: str, dst_abs_
         return
     with _registry.lock(bucket):
         store = get_version_store(bucket)
-        carried: list[tuple[str, FileVersion]] = []
-        for src_rel, dst_rel in moves:
-            entry = store.get(src_rel)
-            if entry is None:
-                continue
-            store.clear(src_rel)
-            carried.append((dst_rel, entry))
-        for dst_rel, entry in carried:
-            _carry_entry(store, dst_rel, entry)
-        if carried:
+        if store.move_many(moves):
             store.save()
 
 
