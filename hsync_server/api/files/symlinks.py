@@ -20,7 +20,7 @@ from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
-from hsync_server.api.utils import resolve_within_bucket
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.constants import ActionLabel
 from hsync_server.exceptions import ConflictError, InvalidPathError

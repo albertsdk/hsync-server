@@ -115,4 +115,4 @@ credential stays revoked.
 | Admin REST API | `hsync_server/api/admin.py` |
 | WebSocket auth + re-checks | `hsync_server/api/events.py` |
 | Connection manager (account binding) | `hsync_server/api/connection_manager.py` |
-| CLI admin commands | `hsync_server/__main__.py` |
+| CLI admin commands | `hsync_server/cli/` |

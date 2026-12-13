@@ -539,7 +539,7 @@ class TestDeltaApply:
 
         with (
             patch(
-                "hsync_server.api.utils.get_settings",
+                "hsync_server.api.limits.get_settings",
                 return_value=SimpleNamespace(min_free_disk_space=10**18),
             ),
             patch("hsync_common.disk.disk_usage", return_value=MagicMock(free=0)),

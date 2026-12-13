@@ -33,7 +33,7 @@ from loguru import logger as log
 
 from hsync_server.api.authz import bucket_path, check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
-from hsync_server.api.utils import (
+from hsync_server.api.paths import (
     chmod_within,
     read_mode_within,
     read_stat_within,

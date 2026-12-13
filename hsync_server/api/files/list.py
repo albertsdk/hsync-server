@@ -36,7 +36,8 @@ from hsync_common.protocol.rest import (
 from hsync_common.upload_status import probe_resumable_upload
 
 from hsync_server.api.authz import check_bucket_access
-from hsync_server.api.utils import read_request_body_capped, resolve_within_bucket
+from hsync_server.api.http_utils import read_request_body_capped
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.constants import BACKUP_SUFFIX

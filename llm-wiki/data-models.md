@@ -68,7 +68,7 @@ is persisted in `clients.id`, embedded in its token and referenced by
 `bucket_members.client_id`; it is never minted by
 `credentials.py::mint_account_id`. Renaming it orphans an existing store:
 `accounts.py::AccountsMixin.bootstrap_admin` then reports "accounts but no
-built-in admin" and `__main__.py::bucket_create` cannot resolve the owner.
+built-in admin" and `hsync_server/cli/buckets.py::bucket_create` cannot resolve the owner.
 
 ## Tombstones (`tombstones.py`)
 

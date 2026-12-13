@@ -46,19 +46,34 @@ _CLOSE_TASKS: set[asyncio.Task[None]] = set()
 _WS_SEND_TIMEOUT_S = 5.0
 
 
+def _release_close_task(task: asyncio.Task[None]) -> None:
+    """Retain-cycle drop plus exception consumption for best-effort closes.
+
+    ``task.exception()`` must be read: without it an unexpected failure in a
+    close coroutine is reported by the loop as "Task exception was never
+    retrieved". A broken peer is expected here, so the reason is debug-level.
+    """
+    _CLOSE_TASKS.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        log.debug(f"{ActionLabel.WS} Background socket close failed: {error!r}")
+
+
 def fire_and_forget(coro: Coroutine[Any, Any, None]) -> None:
     """Schedule *coro* on the loop and retain it until it completes."""
     task = asyncio.ensure_future(coro)
     _CLOSE_TASKS.add(task)
-    task.add_done_callback(_CLOSE_TASKS.discard)
+    task.add_done_callback(_release_close_task)
 
 
-async def _safe_close(websocket: WebSocket, code: int, reason: str) -> None:
-    """Close a socket, swallowing errors on an already-broken connection."""
+async def close_quietly(websocket: WebSocket, code: int, reason: str) -> None:
+    """Close a socket, tolerating an already-broken connection."""
     try:
         await websocket.close(code=code, reason=reason)
-    except Exception:
-        pass
+    except Exception as error:
+        log.debug(f"{ActionLabel.WS} Socket close failed: {error!r}")
 
 
 @dataclass
@@ -147,7 +162,7 @@ class ConnectionManager:
             except Exception as e:
                 log.warning(f"{ActionLabel.WS} Dropping dead/slow connection for {cid}: {e}")
                 self._drop_if_current(cid, entry.websocket)
-                fire_and_forget(_safe_close(entry.websocket, 1011, "Slow consumer"))
+                fire_and_forget(close_quietly(entry.websocket, 1011, "Slow consumer"))
 
     async def send_message(self, event: Event) -> None:
         """Broadcast an event to all connected clients except the sender.
@@ -245,10 +260,7 @@ class BucketConnectionManager:
         """Close every connection for *account_id* inside one bucket's manager."""
         for cid, entry in list(manager.active_connections.items()):
             if entry.account_id == account_id:
-                try:
-                    fire_and_forget(entry.websocket.close(code=code, reason=reason))
-                except Exception:
-                    pass
+                fire_and_forget(close_quietly(entry.websocket, code, reason))
                 manager.active_connections.pop(cid, None)
                 log.info(
                     f"{ActionLabel.WS} Closed connection {cid} (account {account_id}, bucket {bucket})"

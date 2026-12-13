@@ -66,12 +66,9 @@ from hsync_server.api.files._conflicts import plan_conflict_rejection
 from hsync_server.api.files.delta._util import delta_preflight
 from hsync_server.api.files.upload import _flush_to_disk
 from hsync_server.api.files.version_publish import record_published_version
-from hsync_server.api.utils import (
-    enforce_size_cap,
-    ensure_disk_space,
-    resolve_within_bucket,
-    set_permissions,
-)
+from hsync_server.api.fs_metadata import set_permissions
+from hsync_server.api.limits import enforce_size_cap, ensure_disk_space
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.arbitration import (
     ArbitrationOutcome,
     arbitrate_upload,

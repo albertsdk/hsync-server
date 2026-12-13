@@ -135,8 +135,9 @@ onedir payload and `packaging/rpm/` (`.spec`, Rocky Linux 9 builder);
 conffile are packaged from the deb payload, and an RPM erase keeps the data and
 the `_hsync-server` user (there is no `purge` equivalent). `ENTRY_POINT` is
 `hsync_server/__main__.py`; the console entry point is `run()`
-(`hsync_server/__main__.py::run`). The frozen app exposes the same CLI as
-`python -m hsync_server`.
+(`hsync_server/__main__.py::run`), and the command tree lives in
+`hsync_server/cli/` (`registry.py::app`, one module per command group). The
+frozen app exposes the same CLI as `python -m hsync_server`.
 
 `deb-all`, `rpm-all` and `rpi` need Docker with `qemu-user-static` binfmt
 handlers; `deb`/`rpm` need only `dpkg-deb`/`rpmbuild`, and `native` does not

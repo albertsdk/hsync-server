@@ -26,6 +26,7 @@ the server-local choices not big enough for an ADR.
 - **Per-bucket WS pools** (`hsync_server/api/connection_manager.py::BucketConnectionManager`) instead of one global hub:
   isolation + smaller broadcast fan-out; global slot accounting still caps total
   and per-IP connections (`hsync_server/config.py::get_ws_max_connections` / `hsync_server/config.py::get_ws_max_connections_per_ip`).
+- **WS rename keeps two branches on purpose.** `hsync_server/api/events_handlers/handlers.py::_handle_dir_rename` and `::_handle_file_rename` share a short skeleton (validate both sides, confine links, tolerate an already-applied descendant, best-effort bookkeeping), but differ in the model, the version operation (`move_version_prefix` vs `move_version`) and the deletion markers (tree vs single). A generic helper would need untyped accessors for a handful of lines, so the local symmetry is preferred (AGENTS.md: semantic reuse over superficial similarity).
 - **Single event loop; blocking work offloaded to threads.** The server is
   deployed as one uvicorn worker (`HSYNC_WORKERS=1`; the WS registry and
   presence counters are in-process, `hsync_server/api/connection_manager.py::BucketConnectionManager`). Blocking I/O

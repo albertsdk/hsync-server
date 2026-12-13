@@ -34,14 +34,15 @@ from pydantic import BaseModel, Field
 
 from hsync_server import history
 from hsync_server.api.authz import bucket_path
+from hsync_server.api.paths import is_valid_bucket
 from hsync_server.api.responses import (
     account_not_found_response,
     conflict_response,
     not_found_response,
 )
-from hsync_server.api.utils import is_valid_bucket
 from hsync_server.auth import AuthContext, require_admin
 from hsync_server.auth_store import (
+    AccountRow,
     AuthStore,
     ConflictError,
     TargetNotFoundError,
@@ -117,7 +118,7 @@ def _parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
         raise ValidationError(str(e)) from None
 
 
-def _account_to_dict(a) -> dict:
+def _account_to_dict(a: AccountRow) -> dict[str, object]:
     """Serialize an AccountRow for API responses (never includes hash/secret)."""
     return {
         "id": a.id,
@@ -303,7 +304,9 @@ async def delete_client(
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def list_all_buckets(request: Request, store: StoreDep) -> JSONResponse:
     """List all buckets (FS ∪ membership), including orphans and ghosts."""
-    buckets = store.list_all_buckets()
+    # The inventory walks the buckets directory and runs a SQLite query; keep
+    # that off the event loop like the other admin file-system work.
+    buckets = await to_thread(store.list_all_buckets)
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content={"buckets": buckets},

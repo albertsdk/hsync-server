@@ -29,7 +29,8 @@ from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
-from hsync_server.api.utils import build_content_disposition, resolve_within_bucket
+from hsync_server.api.http_utils import build_content_disposition
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import (
     CONTENT_ENCODING_ZSTD,

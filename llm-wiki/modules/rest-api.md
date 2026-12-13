@@ -120,7 +120,7 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
   window the endpoint always had.
 - Filesystem + ownership logic lives in `bucket_provisioning.py`, the single
   path shared by the REST endpoint AND the local admin CLI
-  (`admin bucket create` / `admin bucket delete`, `__main__.py`):
+  (`admin bucket create` / `admin bucket delete`, `hsync_server/cli/buckets.py`):
   - `create_bucket` (`hsync_server/bucket_provisioning.py::create_bucket`) mkdir under
     `get_buckets_path()` + `AuthStore.set_owner_on_create`; on ownership
     failure the orphan directory is withdrawn with `rmdir` before raising
@@ -189,7 +189,7 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
 - Compressed uploads are **not resumable**: `compressed=true` with
   `offset > 0` is rejected up-front (the resumable path never decompresses).
 - Subdir path and filename confined to the bucket via `resolve_within_bucket`
-  (`hsync_server/api/utils.py::resolve_within_bucket`) — rejects cross-bucket escapes (`../other-bucket/x`).
+  (`hsync_server/api/paths.py::resolve_within_bucket`) — rejects cross-bucket escapes (`../other-bucket/x`).
 - Resumable: `offset > 0` appends to a `.part` file; full write flushed via
   `_flush_to_disk` → `fsync` (`hsync_server/api/files/upload.py::_flush_to_disk`). In-flight temp files are
   dot-prefixed (`.hsync-upload-*`), so they never appear in `/files` listings.
@@ -225,7 +225,7 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
   and capture the published model for the WebSocket broadcast. The helper keeps
   the cache order canonical (invalidate before set) for both endpoints.
 - Size guard `get_max_upload_size()` (`hsync_server/config.py::get_max_upload_size`) → `FileTooLargeError`.
-- **Declared-size guard** (`hsync_server/api/utils.py::enforce_declared_size_cap`):
+- **Declared-size guard** (`hsync_server/api/limits.py::enforce_declared_size_cap`):
   the reservation and the size cap use the declared `size`, so a body that keeps
   streaming past it is rejected with `400` before the excess is written (the
   compressed path instead caps the *expansion* at `size`). The resumable append
@@ -270,15 +270,15 @@ modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
   hash and never appear in `/files`, so this listing feeds the clients'
   download-only directory-permission converge.
 - Permissions applied through the **confined-descriptor** helper
-  `chmod_within` (`hsync_server/api/utils.py::chmod_within`): the destination was
+  `chmod_within` (`hsync_server/api/paths.py::chmod_within`): the destination was
   named by the client, so the mode is applied on a descriptor walked with
   `O_NOFOLLOW` from the bucket root (a swapped parent cannot retarget the chmod);
   special bits are stripped by `sanitize_remote_permissions`
   (`hsync-common/hsync_common/permissions.py::sanitize_remote_permissions`).
   The path-based `set_permissions`/`set_directory_permissions`
-  (`hsync_server/api/utils.py::set_permissions`) remain for **server-owned**
+  (`hsync_server/api/fs_metadata.py::set_permissions`) remain for **server-owned**
   destinations only (a rename target, a moved tree); the contract is stated at
-  the top of `hsync_server/api/utils.py`.
+  the module docstring of `hsync_server/api/paths.py` / `hsync_server/api/fs_metadata.py`.
 - Wire-supplied mtimes are clamped by the **shared rule**
   `clamp_incoming_raw_mtime` (`hsync-common/hsync_common/clock.py::clamp_incoming_raw_mtime`,
   `now + CORRECTED_MTIME_MAX_FUTURE_SKEW`) on both apply paths — the path-based
@@ -437,7 +437,7 @@ completed, so a client retries on its next reconcile rather than treating the
 - `get_tombstones` (`hsync_server/api/files/list.py::get_tombstones`) returns the bucket's tombstone entries from
   `get_tombstone_store` (`hsync_server/tombstones.py::get_tombstone_store`); the `POST` counterpart records
   client-side deletions into the same store. Its body is streamed with a 50 MB
-  cap (`read_request_body_capped`, `hsync_server/api/utils.py::read_request_body_capped`) so a hostile member cannot
+  cap (`read_request_body_capped`, `hsync_server/api/http_utils.py::read_request_body_capped`) so a hostile member cannot
   buffer an unbounded body; an oversized body is a 400.
 
 ## Rename (`hsync_server/api/files/rename.py::rename_file`)
@@ -559,7 +559,7 @@ version, broadcast model capture).
   buffered first.
 - `POST /delta/apply` result size: bounded by `get_max_upload_size()` and the
   same free-space reserve as a full upload (shared `enforce_size_cap` +
-  `ensure_disk_space`, `hsync_server/api/utils.py::enforce_size_cap`). An over-cap `new_size` is a 400
+  `ensure_disk_space`, `hsync_server/api/limits.py::enforce_size_cap`). An over-cap `new_size` is a 400
   (`FileTooLargeError`), and a reserve breach is a 507 (`InsufficientStorageError`);
   otherwise N copy ops (each within `base_size`) could declare an arbitrarily
   large `new_size` and amplify a small request into a disk-filling write. The
@@ -585,14 +585,25 @@ transfer counts by status, bytes saved, duration by phase, block change ratios,
 active tokens gauge, temp storage gauge. The `delta_apply` success log also
 includes the wall-clock duration via `format_duration(..., subsecond=True)`.
 
-## Shared helpers (`api/utils.py`, `api/file_utils.py`, `api/files/version_publish.py`)
+## Shared helpers (`api/paths.py`, `api/fs_metadata.py`, `api/limits.py`, `api/http_utils.py`, `api/file_utils.py`, `api/files/version_publish.py`)
 
-- `api/utils.py`: bucket validation, `resolve_within_bucket` per-bucket
-  confinement (`hsync_server/api/utils.py::resolve_within_bucket`), permission get/set
-  (`hsync_server/api/utils.py::get_permissions` / `hsync_server/api/utils.py::set_permissions` / `hsync_server/api/utils.py::set_directory_permissions`,
-  thin `to_thread` wrappers over `hsync_common.permissions`), free-space guard
-  (`hsync_server/api/utils.py::ensure_disk_space`, over `hsync_common.disk.check_free_space`
-  in bytes — `Settings.min_free_disk_space` is bytes, the client's is MB).
+- `api/paths.py`: bucket-name validation (`hsync_server/api/paths.py::is_valid_bucket`)
+  and per-bucket confinement/resolution (`hsync_server/api/paths.py::resolve_within_bucket`,
+  `hsync_server/api/paths.py::open_within_bucket`) plus the descriptor-relative
+  metadata accessors (`chmod_within` / `read_mode_within` / `set_mtime_within`) used
+  for wire-supplied paths.
+- `api/fs_metadata.py`: permission get/set for server-owned paths
+  (`hsync_server/api/fs_metadata.py::get_permissions` / `hsync_server/api/fs_metadata.py::set_permissions` /
+  `hsync_server/api/fs_metadata.py::set_directory_permissions`, thin `to_thread`
+  wrappers over `hsync_common.permissions`).
+- `api/limits.py`: the shared admission guards
+  (`hsync_server/api/limits.py::enforce_size_cap` / `enforce_declared_size_cap` /
+  `hsync_server/api/limits.py::ensure_disk_space`, the last over
+  `hsync_common.disk.check_free_space` in bytes — `Settings.min_free_disk_space`
+  is bytes, the client's is MB).
+- `api/http_utils.py`: response/request helpers
+  (`hsync_server/api/http_utils.py::build_content_disposition`,
+  `read_request_body_capped`).
 - `api/file_utils.py`: sentinel handling (`hsync-common/hsync_common/models/sentinel.py::is_sentinel_file` /
   `hsync_server/api/file_utils.py::ensure_sentinel_in_dir`), empty-dir cleanup (`hsync_server/api/file_utils.py::cleanup_empty_dir`),
   timestamp updates with far-future clamp (`hsync_server/api/file_utils.py::update_file_timestamp`).

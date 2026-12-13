@@ -296,7 +296,7 @@ class TestFileDiskSpace:
 
         with (
             patch(
-                "hsync_server.api.utils.get_settings",
+                "hsync_server.api.limits.get_settings",
                 return_value=SimpleNamespace(min_free_disk_space=reserve),
             ),
             patch("hsync_common.disk.disk_usage", return_value=fake_usage),
@@ -335,7 +335,7 @@ class TestFileDiskSpace:
 
         with (
             patch(
-                "hsync_server.api.utils.get_settings",
+                "hsync_server.api.limits.get_settings",
                 return_value=SimpleNamespace(min_free_disk_space=reserve),
             ),
             patch("hsync_common.disk.disk_usage", return_value=fake_usage),

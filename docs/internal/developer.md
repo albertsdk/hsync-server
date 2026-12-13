@@ -121,15 +121,16 @@ graph LR
 | File download | `api/files/download.py` | File download with range support |
 | File deletion | `api/files/delete.py` | File deletion + tombstone creation |
 | Delta transfer | `api/files/delta/` | Rsync-style block-level delta transfer endpoints |
-| Utilities | `api/utils.py` | Request helpers |
-| File utilities | `api/file_utils.py` | Path safety, disk space checks |
+| Paths/limits/HTTP helpers | `api/paths.py`, `api/fs_metadata.py`, `api/limits.py`, `api/http_utils.py` | Confinement, permissions, admission limits, request/response helpers |
+| File utilities | `api/file_utils.py` | Sentinel handling, empty-directory cleanup, timestamp clamping |
 | File locks | `file_lock_manager.py` | Per-file asyncio lock manager for concurrent operations |
 | Metrics | `metrics.py` | Prometheus metrics for delta transfer operations (served at the authenticated `/metrics` route) |
 | Logging | `logger.py` | Loguru configuration, intercept handler, rotation |
 | Exceptions | `exceptions.py` | Custom exception hierarchy (`HSyncError` base) |
 | Constants | `constants.py` | Server-side constants |
 | SSL utilities | `ssl_utils.py` | Certificate generation, SSL context creation |
-| Module entry | `__main__.py` | `python -m hsync_server` entry point |
+| Module entry | `__main__.py` | `python -m hsync_server` entry point (serve callback and `run()`) |
+| CLI commands | `cli/` | Typer tree (`registry.py`) and one module per command group (`accounts`, `buckets`, `history`, `maintenance`, `tls`) |
 
 ## Two-Router Architecture
 

@@ -5,14 +5,14 @@
 
 Every REST file endpoint resolves a client-supplied relative path inside a
 *specific* bucket before touching the filesystem. ``resolve_within_bucket``
-(``api/utils.py:50``) is the cross-bucket confinement gate: a path such as
+(``hsync_server/api/paths.py::resolve_within_bucket``) is the cross-bucket confinement gate: a path such as
 ``../other-bucket/x`` can never escape into a sibling bucket. This benchmark
 measures that wrapper plus bucket-name validation:
 
 * ``resolve_within_bucket(hit)`` — the confined-resolve of an in-bucket path;
 * ``resolve_within_bucket(escape)`` — traversal rejected (shared ``validate_remote_relpath``);
 * ``resolve_within_bucket(no-final-deref)`` — the symlink-preserving branch;
-* ``is_valid_bucket`` — bucket-name gate (``api/utils.py:34``).
+* ``is_valid_bucket`` — bucket-name gate (``hsync_server/api/paths.py::is_valid_bucket``).
 
 Measured ops assert confinement/rejection so a path that escapes or a name that
 slips through cannot be reported as fast.
@@ -42,7 +42,7 @@ from common import (
 # Point the bucket root at a temp dir (get_settings() is cached), then import.
 isolate_server_state()
 
-from hsync_server.api.utils import is_valid_bucket, resolve_within_bucket
+from hsync_server.api.paths import is_valid_bucket, resolve_within_bucket
 from hsync_server.config import get_buckets_path
 
 

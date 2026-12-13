@@ -279,7 +279,7 @@ class TestUploadCoverageGaps:
 
         with (
             patch(
-                "hsync_server.api.utils.get_settings",
+                "hsync_server.api.limits.get_settings",
                 return_value=SimpleNamespace(min_free_disk_space=100),
             ),
             patch("hsync_common.disk.disk_usage", side_effect=OSError("nope")),

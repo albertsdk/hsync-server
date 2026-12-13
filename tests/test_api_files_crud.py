@@ -251,7 +251,7 @@ class TestFileList:
         exactly what the shipped ``./buckets`` default does inside the
         container.
         """
-        from hsync_server.api import utils as utils_module
+        from hsync_server.api import paths as paths_module
         from hsync_server.api.files import list as list_module
 
         bucket_path = os.path.join(temp_buckets_dir, "rellistbucket")
@@ -261,7 +261,7 @@ class TestFileList:
 
         # Relative spelling of the same absolute buckets dir.
         rel_config = os.path.relpath(temp_buckets_dir, os.getcwd())
-        monkeypatch.setattr(utils_module, "get_buckets_path", lambda: rel_config)
+        monkeypatch.setattr(paths_module, "get_buckets_path", lambda: rel_config)
         monkeypatch.setattr(list_module, "get_buckets_path", lambda: rel_config)
 
         response = await client.get("/api/v1/buckets/rellistbucket/files")

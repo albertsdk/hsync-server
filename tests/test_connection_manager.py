@@ -2,6 +2,7 @@
 Tests for ConnectionManager and BucketConnectionManager.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -334,7 +335,7 @@ class TestCidOwnership:
         assert entry.account_id == "acct1"
         assert entry.websocket is owner_socket
 
-    def test_the_same_account_may_reclaim_its_cid(self):
+    async def test_the_same_account_may_reclaim_its_cid(self):
         from hsync_server.api.events import _register_client
 
         manager = ConnectionManager()
@@ -342,5 +343,47 @@ class TestCidOwnership:
 
         assert _register_client(manager, "b", "cid", first, self._ctx("acct1"))
         assert _register_client(manager, "b", "cid", second, self._ctx("acct1"))
+        await asyncio.sleep(0)
 
         assert manager.active_connections["cid"].websocket is second
+
+
+class TestBackgroundCloses:
+    """The fire-and-forget close path must never leak an unobserved failure."""
+
+    async def test_a_failing_close_is_logged_and_released(self):
+        from hsync_server.api import connection_manager as cm
+
+        async def boom() -> None:
+            raise RuntimeError("socket already gone")
+
+        with patch.object(cm.log, "debug") as debug:
+            cm.fire_and_forget(boom())
+            for _ in range(5):
+                await asyncio.sleep(0)
+
+        assert not cm._CLOSE_TASKS
+        messages = [str(call.args[0]) for call in debug.call_args_list]
+        assert any("Background socket close failed" in m for m in messages)
+
+    async def test_close_quietly_tolerates_a_broken_socket(self):
+        from hsync_server.api.connection_manager import close_quietly
+
+        websocket = AsyncMock()
+        websocket.close = AsyncMock(side_effect=RuntimeError("already closed"))
+        await close_quietly(websocket, 4000, "Replaced")
+        websocket.close.assert_awaited_once_with(code=4000, reason="Replaced")
+
+    async def test_account_close_schedules_the_quiet_close(self):
+        websocket = AsyncMock()
+        manager = ConnectionManager()
+        manager.active_connections["cid"] = _entry(websocket, account_id="acct1")
+        buckets = BucketConnectionManager()
+        buckets.buckets["b"] = manager
+
+        buckets.close_by_account("acct1")
+
+        assert "cid" not in manager.active_connections
+        for _ in range(5):
+            await asyncio.sleep(0)
+        websocket.close.assert_awaited_once_with(code=4003, reason="Authentication revoked")

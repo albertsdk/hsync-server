@@ -36,7 +36,7 @@ from hsync_server.api.file_utils import (
     ensure_sentinel_in_dir,
     is_sentinel_file,
 )
-from hsync_server.api.utils import set_directory_permissions
+from hsync_server.api.fs_metadata import set_directory_permissions
 from hsync_server.constants import ActionLabel
 from hsync_server.hashes import del_sha256_hash
 from hsync_server.tombstones import (

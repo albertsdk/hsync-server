@@ -613,3 +613,42 @@ def test_the_entry_record_is_published_without_a_staging_file(state_dir, bucket_
     (entry,) = _entries(state_dir)
     assert not (entry / (HISTORY_ENTRY_FILENAME + ".part")).exists()
     assert oct(os.stat(entry / HISTORY_ENTRY_FILENAME).st_mode & 0o777) == "0o640"
+
+
+def test_an_invalid_bucket_or_entry_id_is_ignored(state_dir, bucket_dir) -> None:
+    _capture(bucket_dir, "a.txt")
+
+    assert history_mod.entries("../escape") == []
+    assert history_mod.entry("photos", "../escape") is None
+    assert history_mod.entries("photos") and history_mod.entry("photos", "missing") is None
+
+
+def test_prune_of_an_invalid_bucket_is_a_noop(state_dir) -> None:
+    report = history_mod.prune(bucket="../escape")
+
+    assert (report.removed, report.freed) == (0, 0)
+
+
+def test_storage_bytes_sums_across_buckets(state_dir, bucket_dir) -> None:
+    other_root = bucket_dir.parent / "docs"
+    other_root.mkdir()
+    _capture(bucket_dir, "a.txt", payload=b"1234")
+    history_mod.capture_file(
+        "docs",
+        str(_write(other_root / "b.txt", b"123456")),
+        bucket_dir=str(other_root),
+        reason=HISTORY_REASON_OVERWRITE,
+    )
+
+    assert history_mod.storage_bytes("photos") == 4
+    assert history_mod.storage_bytes("docs") == 6
+    assert history_mod.storage_bytes() == 10
+
+
+def test_a_failed_record_write_leaves_no_garbage(state_dir, bucket_dir, monkeypatch) -> None:
+    monkeypatch.setattr(
+        history_mod, "write_json_record", lambda *a, **k: (_ for _ in ()).throw(OSError())
+    )
+
+    assert _capture(bucket_dir, "a.txt") is None
+    assert _entries(state_dir) == []

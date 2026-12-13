@@ -1,5 +1,5 @@
 """
-Tests for API utility functions.
+Tests for the API path, metadata, limit and HTTP helpers.
 """
 
 import os
@@ -12,17 +12,17 @@ from hsync_common.permissions import is_valid_octal_permissions, octal_to_mode
 from hsync_server.api.file_utils import (
     update_file_timestamp,
 )
-from hsync_server.api.utils import (
-    build_content_disposition,
-    enforce_size_cap,
-    ensure_disk_space,
+from hsync_server.api.fs_metadata import (
     get_permissions,
-    is_valid_bucket,
-    open_within_bucket,
-    read_request_body_capped,
-    resolve_within_bucket,
     set_directory_permissions,
     set_permissions,
+)
+from hsync_server.api.http_utils import build_content_disposition, read_request_body_capped
+from hsync_server.api.limits import enforce_size_cap, ensure_disk_space
+from hsync_server.api.paths import (
+    is_valid_bucket,
+    open_within_bucket,
+    resolve_within_bucket,
 )
 from hsync_server.exceptions import (
     FileTooLargeError,
@@ -250,7 +250,7 @@ class TestResolveWithinBucket:
 
     def test_valid_paths(self, tmp_path):
         """Valid relative paths resolve inside the bucket."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             assert resolve_within_bucket("b", "subdir") == str(
                 (tmp_path / "b" / "subdir").resolve()
             )
@@ -263,24 +263,24 @@ class TestResolveWithinBucket:
 
     def test_path_traversal_rejected(self, tmp_path):
         """Path traversal attempts are rejected."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             assert resolve_within_bucket("b", "../escape") is None
             assert resolve_within_bucket("b", "subdir/../../escape") is None
 
     def test_cross_bucket_rejected(self, tmp_path):
         """A path escaping into a sibling bucket is rejected."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             assert resolve_within_bucket("A", "../B/x") is None
 
     def test_backslash_and_absolute_rejected(self, tmp_path):
         """Windows separators and absolute paths are rejected."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             assert resolve_within_bucket("b", "..\\..\\evil") is None
             assert resolve_within_bucket("b", "/etc/passwd") is None
 
     def test_internal_names_rejected(self, tmp_path):
         """Engine-owned files are rejected."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             assert resolve_within_bucket("b", ".hsyncignore") is None
             assert resolve_within_bucket("b", "sub/.hsyncstate") is None
             assert resolve_within_bucket("b", ".hsyncfolder") is None
@@ -294,7 +294,7 @@ class TestOpenWithInBucket:
         bucket_dir = tmp_path / "b"
         bucket_dir.mkdir()
         (bucket_dir / "file.txt").write_text("hello")
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "file.txt", os.O_RDONLY)
         try:
             assert fd is not None
@@ -304,7 +304,7 @@ class TestOpenWithInBucket:
 
     def test_rejects_path_traversal(self, tmp_path):
         """Path traversal is rejected (returns None)."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "../escape.txt", os.O_RDONLY)
         assert fd is None
 
@@ -316,7 +316,7 @@ class TestOpenWithInBucket:
         outside.mkdir()
         (outside / "secret.txt").write_text("leaked")
         (bucket_dir / "hop").symlink_to(outside, target_is_directory=True)
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "hop/secret.txt", os.O_RDONLY)
         assert fd is None
 
@@ -327,7 +327,7 @@ class TestOpenWithInBucket:
         outside = tmp_path / "outside_file.txt"
         outside.write_text("secret")
         (bucket_dir / "evil").symlink_to(outside)
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "evil", os.O_RDONLY, resolve_final=False)
         assert fd is None
 
@@ -337,7 +337,7 @@ class TestOpenWithInBucket:
         bucket_dir.mkdir()
         (bucket_dir / "real.txt").write_text("target-content")
         (bucket_dir / "link.txt").symlink_to("real.txt")
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "link.txt", os.O_RDONLY)
         try:
             assert fd is not None
@@ -349,7 +349,7 @@ class TestOpenWithInBucket:
         """A non-existent file returns None (not an exception)."""
         bucket_dir = tmp_path / "b"
         bucket_dir.mkdir()
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "nonexistent.txt", os.O_RDONLY)
         assert fd is None
 
@@ -357,7 +357,7 @@ class TestOpenWithInBucket:
         """Opening the bucket root (empty rel) returns a directory fd."""
         bucket_dir = tmp_path / "b"
         bucket_dir.mkdir()
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", "", os.O_RDONLY | os.O_DIRECTORY)
         try:
             assert fd is not None
@@ -372,7 +372,7 @@ class TestOpenWithInBucket:
 
     def test_internal_name_rejected(self, tmp_path):
         """Internal sync-engine filenames are rejected."""
-        with patch("hsync_server.api.utils.get_buckets_path", return_value=str(tmp_path)):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
             fd = open_within_bucket("b", ".hsyncignore", os.O_RDONLY)
         assert fd is None
 
@@ -652,25 +652,25 @@ class TestEnsureDiskSpace:
     """The shared free-space guard used by upload and delta apply."""
 
     def test_raises_when_below_reserve(self, monkeypatch, tmp_path):
-        from hsync_server.api import utils as utils_module
+        from hsync_server.api import limits as limits_module
 
         class _Settings:
             min_free_disk_space = 10**18
 
-        monkeypatch.setattr(utils_module, "get_settings", lambda: _Settings())
-        monkeypatch.setattr(utils_module, "get_buckets_path", lambda: str(tmp_path))
+        monkeypatch.setattr(limits_module, "get_settings", lambda: _Settings())
+        monkeypatch.setattr(limits_module, "get_buckets_path", lambda: str(tmp_path))
 
         with pytest.raises(InsufficientStorageError):
             ensure_disk_space(1)
 
     def test_noop_when_reserve_disabled(self, monkeypatch, tmp_path):
-        from hsync_server.api import utils as utils_module
+        from hsync_server.api import limits as limits_module
 
         class _Settings:
             min_free_disk_space = 0
 
-        monkeypatch.setattr(utils_module, "get_settings", lambda: _Settings())
-        monkeypatch.setattr(utils_module, "get_buckets_path", lambda: str(tmp_path))
+        monkeypatch.setattr(limits_module, "get_settings", lambda: _Settings())
+        monkeypatch.setattr(limits_module, "get_buckets_path", lambda: str(tmp_path))
 
         ensure_disk_space(10**18)  # must not raise
 

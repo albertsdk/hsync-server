@@ -40,11 +40,8 @@ from loguru import logger as log
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import ensure_sentinel_in_dir, update_file_timestamp
-from hsync_server.api.utils import (
-    resolve_within_bucket,
-    set_directory_permissions,
-    set_permissions,
-)
+from hsync_server.api.fs_metadata import set_directory_permissions, set_permissions
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.constants import ActionLabel

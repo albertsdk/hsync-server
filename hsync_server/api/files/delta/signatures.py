@@ -63,7 +63,8 @@ from hsync_server.api.files.delta._util import (
     delta_preflight,
 )
 from hsync_server.api.files.delta.tokens import delta_tmp_dir, delta_token_store
-from hsync_server.api.utils import read_request_body_capped, resolve_within_bucket
+from hsync_server.api.http_utils import read_request_body_capped
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import COMPRESSION_LEVEL, should_compress
 from hsync_server.config import get_compression_enabled, get_delta_enabled

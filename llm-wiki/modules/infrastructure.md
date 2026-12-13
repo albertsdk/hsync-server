@@ -145,7 +145,7 @@ is addressed.
   is `true` and uvicorn terminates HTTPS/WSS with the persisted self-signed cert.
   Clients always use `https://`/`wss://` in both cases. User-facing description:
   `../docs/internal/architecture.md` (Transport and TLS).
-- `hsync-server admin tls fingerprint` (`__main__.py`, `tls_app`) prints the
+- `hsync-server admin tls fingerprint` (`hsync_server/cli/tls.py::tls_fingerprint`) prints the
   persisted certificate's `sha256:<hex>` (`fingerprint_from_der`,
   `hsync_common.ssl_utils`) for the out-of-band step clients use with
   `hsync trust server add`; `--json` emits `{fingerprint, certificate}`. It reads
@@ -153,7 +153,7 @@ is addressed.
   non-zero when TLS is disabled or the certificate is missing.
 - `hsync-server admin tls rotate [--hostname NAME]` regenerates the persisted
   cert/key, then **re-reads the pair it wrote**, verifies it with
-  `hsync_common.ssl_utils.verify_keypair_matches` (`hsync_server/__main__.py::tls_rotate`) and
+  `hsync_common.ssl_utils.verify_keypair_matches` (`hsync_server/cli/tls.py::tls_rotate`) and
   prints the fingerprint derived from the re-parsed certificate (the
   auto-generated identity only — an explicit
   `HSYNC_SSL_CERTFILE`/`HSYNC_SSL_KEYFILE` is refused). Rotation is **explicit,
@@ -369,7 +369,7 @@ All primitives come straight from `hsync_common.path_validation`
 (`is_valid_filename`, `sanitize_filename`, `validate_remote_relpath`,
 `resolve_within`, `is_internal_name`) — the server does not duplicate or wrap
 them and keeps no local `path_validation.py`. Per-bucket
-confinement goes through `resolve_within_bucket` (`hsync_server/api/utils.py::resolve_within_bucket`).
+confinement goes through `resolve_within_bucket` (`hsync_server/api/paths.py::resolve_within_bucket`).
 
 ## File lock manager (`file_lock_manager.py`)
 
@@ -487,7 +487,7 @@ symlink. `overwrite=True` captures the replaced content first, so a restore is
 itself recoverable.
 
 The admin surface is `hsync-server admin history list|prune|restore`
-(`hsync_server/__main__.py::history_list` / `::history_prune` / `::history_restore`);
+(`hsync_server/cli/history.py::history_list` / `::history_prune` / `::history_restore`);
 the default size budget comes from `hsync_common/disk.py::share_of_volume_bytes`
 over the state dir, and `--max-size 0` leaves the age bound alone. `restore --json`
 exits 0 for every status so the caller reads the report, not the exit code.

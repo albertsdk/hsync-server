@@ -36,7 +36,7 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 | `bench/bench_auth.py` | `auth_store.parse_token` / `auth._cache_key` scenarios |
 | `bench/bench_rate_limiter.py` | `rate_limiter.get_client_ip` / `_parse_ws_rate` / `TokenBucket.acquire` scenarios |
 | `bench/bench_hashes.py` | `hashes.set/get/del_sha256_hash` cache scenarios |
-| `bench/bench_utils.py` | `api/utils.resolve_within_bucket` / `is_valid_bucket` scenarios |
+| `bench/bench_utils.py` | `api.paths.resolve_within_bucket` / `is_valid_bucket` scenarios |
 | `bench/bench_file_utils.py` | `api/file_utils.is_sentinel_file` / `update_file_timestamp` scenarios |
 | `bench/bench_arbitration.py` | `arbitration.arbitrate_upload` / `conflicted_copy_name` scenarios |
 | `bench/bench_versions.py` | `versions.server_version_info` / `record_version` scenarios |
@@ -57,8 +57,8 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 | `parse_ws_rate(10/second)` | `rate_limiter._parse_ws_rate` (`hsync_server/rate_limiter.py::_parse_ws_rate`) |
 | `token_bucket.acquire(hit\|drained)` | `rate_limiter.TokenBucket.acquire` (shared impl `hsync-common/hsync_common/ratelimit.py::TokenBucket.acquire`) — per-WS-message budget |
 | `set_sha256_hash` / `get_sha256_hash(hit\|miss)` / `del_sha256_hash(hit\|miss)` | `hashes` (`hsync_server/hashes.py::set_sha256_hash`, `hsync_server/hashes.py::get_sha256_hash`, `hsync_server/hashes.py::del_sha256_hash`) — per-file cache + freshness check |
-| `resolve_within_bucket(hit\|escape\|no-deref)` | `api.utils.resolve_within_bucket` (`hsync_server/api/utils.py::resolve_within_bucket`) — per-request confinement |
-| `is_valid_bucket` | `api.utils.is_valid_bucket` (`hsync_server/api/utils.py::is_valid_bucket`) |
+| `resolve_within_bucket(hit\|escape\|no-deref)` | `api.paths.resolve_within_bucket` (`hsync_server/api/paths.py::resolve_within_bucket`) — per-request confinement |
+| `is_valid_bucket` | `api.paths.is_valid_bucket` (`hsync_server/api/paths.py::is_valid_bucket`) |
 | `is_sentinel_file(hit\|miss)` | `api.file_utils.is_sentinel_file` (`hsync-common/hsync_common/models/sentinel.py::is_sentinel_file`) |
 | `update_file_timestamp(normal\|clamp\|missing)` | `api.file_utils.update_file_timestamp` (`hsync_server/api/file_utils.py::update_file_timestamp`) — mtime restore + far-future clamp |
 | `arbitrate_upload(first\|dominant\|superseded\|conflict_won\|conflict_lost)` | `arbitration.arbitrate_upload` (`hsync_server/arbitration.py::arbitrate_upload`) — per-upload causal gate |

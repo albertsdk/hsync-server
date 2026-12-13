@@ -310,3 +310,25 @@ async def test_a_client_token_is_forbidden(state_dir, bucket_dir) -> None:
     assert listing.status_code == 403
     assert restore.status_code == 403
     assert listing.json()["error"] == "HSYNC-3003"
+
+
+async def test_bucket_inventory_is_scanned_off_the_event_loop(admin_client, monkeypatch):
+    """The FS/SQLite inventory runs in a worker thread, not on the loop thread."""
+    import threading
+
+    from hsync_server.auth_store.buckets import BucketsMixin
+
+    seen: list[int] = []
+    original = BucketsMixin.list_all_buckets
+
+    def recording(self):
+        seen.append(threading.get_ident())
+        return original(self)
+
+    monkeypatch.setattr(BucketsMixin, "list_all_buckets", recording)
+
+    response = await admin_client.get("/api/v1/admin/buckets")
+
+    assert response.status_code == 200
+    assert "buckets" in response.json()
+    assert seen and seen[0] != threading.get_ident()

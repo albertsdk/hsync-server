@@ -25,7 +25,7 @@ bucket authorization.
 from pathlib import Path
 
 from hsync_server import rename_state
-from hsync_server.api.utils import is_valid_bucket
+from hsync_server.api.paths import is_valid_bucket
 from hsync_server.auth import AuthContext
 from hsync_server.auth_store import get_auth_store
 from hsync_server.bucket_provisioning import create_bucket

@@ -49,6 +49,7 @@ from hsync_server.api.connection_manager import (
     BucketConnectionManager,
     ConnectionManager,
     bucket_manager,
+    close_quietly,
     fire_and_forget,
 )
 from hsync_server.api.events_handlers.handlers import (
@@ -58,7 +59,7 @@ from hsync_server.api.events_handlers.handlers import (
     handle_renamed_event,
     handle_symlink_event,
 )
-from hsync_server.api.utils import is_valid_bucket
+from hsync_server.api.paths import is_valid_bucket
 from hsync_server.auth import AuthContext, session_is_live, verify_token
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import (
@@ -232,12 +233,7 @@ def _register_client(
         if stale.account_id != ctx.id:
             return False
         log.warning(f"{ActionLabel.WS} cid {cid} reconnected: evicting stale registration")
-        try:
-            fire_and_forget(
-                stale.websocket.close(code=4000, reason="Replaced by a newer connection")
-            )
-        except Exception:
-            pass
+        fire_and_forget(close_quietly(stale.websocket, 4000, "Replaced by a newer connection"))
         manager._drop_if_current(cid, stale.websocket)
     manager.active_connections[cid] = ConnectionEntry(websocket=websocket, ctx=ctx, bucket=bucket)
     log.info(f"{ActionLabel.WS} Client connected: {cid} (bucket: {bucket}, account: {ctx.name})")

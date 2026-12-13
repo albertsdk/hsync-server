@@ -12,7 +12,7 @@ from hsync_common.models.sqlstore import StateDb, get_state_db
 from hsync_common.path_validation import is_valid_bucket_name
 from loguru import logger as log
 
-from hsync_server.api.utils import resolve_within_bucket
+from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.config import get_state_db_path
 from hsync_server.tombstones import (
     clear_deletion,
