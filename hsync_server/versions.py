@@ -29,9 +29,16 @@ from os import walk
 from os.path import relpath
 from pathlib import Path
 
+from hsync_common.fs import atomic_write_text
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.store_registry import PerKeyStores
-from hsync_common.models.version import FileVersion, SyncStateStore, VersionInfo, relpath_in_bucket
+from hsync_common.models.version import (
+    FileVersion,
+    SyncStateStore,
+    VersionInfo,
+    relpath_in_bucket,
+    version_info_from_entry,
+)
 
 from hsync_server.config import get_state_dir
 from hsync_server.constants import mint_alnum_id
@@ -216,19 +223,6 @@ def listing_version_source(bucket: str) -> tuple[SyncStateStore, threading.RLock
     return get_version_store(bucket), _registry.lock(bucket)
 
 
-def version_info_from_entry(entry: FileVersion | None) -> VersionInfo | None:
-    """Build the wire ``VersionInfo`` from a store entry, or ``None`` (pure)."""
-    if entry is None:
-        return None
-    return VersionInfo(
-        vclock=entry["vclock"],
-        version_id=entry["version_id"],
-        origin_cid=entry["origin_cid"],
-        ts=entry["ts"],
-        corrected_mtime=entry.get("corrected_mtime", 0),
-    )
-
-
 def server_version_info_for_relpath(bucket: str, relpath: str) -> VersionInfo | None:
     """Return the :class:`VersionInfo` for an already-resolved relative path.
 
@@ -268,8 +262,7 @@ def get_server_cid() -> str:
                 _server_cid = cid
                 return cid
         cid = mint_alnum_id()
-        cid_path.parent.mkdir(parents=True, exist_ok=True)
-        cid_path.write_text(cid, encoding="utf-8")
+        atomic_write_text(cid_path, cid)
         _server_cid = cid
         return cid
 
