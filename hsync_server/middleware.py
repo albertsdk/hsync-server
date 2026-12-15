@@ -561,7 +561,7 @@ async def _send_request_too_large(send: Send) -> None:
 # coding is part of the wire protocol (plain ``identity`` or
 # ``Content-Encoding: zstd``, see
 # hsync-common/docs/internal/adr/0010-zstandard-compression.md), and the client
-# aborts a download on any other coding (hsync_client/transfer.py). A generic
+# aborts a download on any other coding (hsync_client/transfer/download.py). A generic
 # HTTP compressor must therefore never re-encode them.
 _TRANSFER_PAYLOAD_PATH = re.compile(r"^/api/v1/buckets/[^/]+/files/(?:download|delta/data/[^/]+)$")
 

@@ -431,7 +431,7 @@ completed, so a client retries on its next reconcile rather than treating the
   in path order.
 - `get_upload_status` (`hsync_server/api/files/list.py::get_upload_status`) reports existing `.part` size for resume.
   **p2p parity**: the same endpoint is served by p2p masters too — Python
-  (`hsync-client/hsync_client/p2p_server.py::_handle_upload_status`) and Android
+  (`hsync-client/hsync_client/p2p/endpoints/upload.py::_UploadEndpointsMixin._handle_upload_status`) and Android
   (`P2PServer.kt`, `handleUploadStatus`) — so the client resume logic works
   uniformly in both server mode and P2P mode.
 - `get_tombstones` (`hsync_server/api/files/list.py::get_tombstones`) returns the bucket's tombstone entries from
@@ -509,7 +509,7 @@ it and the walk behind it marks nothing), so the deletion of a dir-symlink
 converges instead of failing. The returned model is the link path's and is
 `None` for a dangling link, which has no content identity — the deletion then
 converges through the marker, not through a broadcast. This mirrors the p2p
-master (`hsync-client/hsync_client/p2p_server.py::P2PEndpointMixin._handle_delete`).
+master (`hsync-client/hsync_client/p2p/server.py::P2PEndpointMixin._handle_delete`).
 
 ## Delta Transfer (`api/files/delta/`)
 
