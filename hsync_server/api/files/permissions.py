@@ -37,7 +37,7 @@ from hsync_server.api.paths import (
     chmod_within,
     read_mode_within,
     read_stat_within,
-    resolve_within_bucket,
+    require_within_bucket,
     set_mtime_within,
 )
 from hsync_server.auth import AuthContext, verify_api_key
@@ -45,7 +45,6 @@ from hsync_server.constants import ActionLabel
 from hsync_server.exceptions import (
     ConflictError,
     InvalidFilenameError,
-    InvalidPathError,
     InvalidPermissionFormatError,
     ValidationError,
 )
@@ -274,9 +273,7 @@ async def patch_file_permissions(
     if not is_valid_filename(name) or is_internal_name(name):
         raise InvalidFilenameError(details={"filename": filename})
 
-    file_location = resolve_within_bucket(bucket, filename)
-    if file_location is None:
-        raise InvalidPathError(details={"path": filename})
+    file_location = require_within_bucket(bucket, filename)
 
     if cid and not is_valid_cid(cid):
         raise ValidationError(message="Invalid client ID format", details={"cid": cid})

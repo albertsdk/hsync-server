@@ -467,6 +467,27 @@ class TestDeltaApply:
         assert resp.status_code == 400
         assert "payload_size" in resp.text
 
+    @pytest.mark.parametrize(
+        ("override", "message"),
+        [
+            ({"base_sha256": "nope"}, "Invalid SHA-256 in delta metadata"),
+            ({"new_size": True}, "Invalid new_size in delta metadata"),
+            ({"payload_size": False}, "Invalid payload_size in delta metadata"),
+            ({"ops": [{"type": "copy"}]}, "Invalid ops in delta metadata"),
+        ],
+    )
+    async def test_invalid_instruction_fields_are_400(
+        self, client, bucket_dir, tmp_path, override, message
+    ):
+        """The shared parser (hsync-common) names the field; the REST wording is fixed."""
+        base = _base_bytes()
+        _write_base(bucket_dir, base)
+        payload = _apply_multipart(base, base + b"x", tmp_path, **override)
+        resp = await client.post("/api/v1/buckets/bucket1/files/delta/apply", **payload)
+        assert resp.status_code == 400
+        assert message in resp.text
+        assert (bucket_dir / "docs/big.bin").read_bytes() == base
+
     async def test_symlink_path_is_rejected(self, client, bucket_dir):
         """A symlink path is a structural entry, not patchable content: delta
         apply must reject it (400) and leave the link untouched."""

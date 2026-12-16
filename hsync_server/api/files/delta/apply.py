@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import dataclass
 from os import remove, replace
 from pathlib import Path
 from shutil import copy2
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any
 
 import zstandard as zstd
 from aiofiles.ospath import isfile
@@ -45,11 +46,13 @@ from hsync_common.delta import (
     reconstruct_and_verify,
 )
 from hsync_common.format import format_duration
-from hsync_common.hashing import is_sha256_hex
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.delta import (
+    DeltaApplyInstructions,
+    DeltaMetadataField,
     DeltaOp,
-    sanitize_op_list,
+    InvalidDeltaMetadata,
+    parse_delta_apply_instructions,
     validate_op_bounds,
 )
 from hsync_common.models.event import Event, EventName
@@ -68,9 +71,10 @@ from hsync_server.api.files.upload import _flush_to_disk
 from hsync_server.api.files.version_publish import record_published_version
 from hsync_server.api.fs_metadata import set_permissions
 from hsync_server.api.limits import enforce_size_cap, ensure_disk_space
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.arbitration import (
     ArbitrationOutcome,
+    ArbitrationResult,
     arbitrate_upload,
     conflicted_copy_name,
 )
@@ -113,58 +117,89 @@ def _unprocessable(detail: str, **extra: Any) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": detail, **extra})
 
 
+def _delta_ok(sha256: str, size: int, resolution: str) -> JSONResponse:
+    """200 response of an applied (or already satisfied) delta."""
+    return JSONResponse(
+        status_code=200,
+        content={"status": "ok", "sha256": sha256, "size": size, "resolution": resolution},
+    )
+
+
 def _record_delta_upload(start_time: float, status: str) -> None:
     """Record a delta upload outcome and its total duration."""
     record_delta_transfer("upload", status)
     record_transfer_duration("upload", "total", time.time() - start_time)
 
 
-def _parse_metadata(raw: str) -> dict[str, Any]:
-    """Parse and shape-check the JSON metadata part."""
+_DELTA_META_ERRORS: dict[DeltaMetadataField, str] = {
+    "sha256": "Invalid SHA-256 in delta metadata",
+    "new_size": "Invalid new_size in delta metadata",
+    "payload_size": "Invalid payload_size in delta metadata",
+    "ops": "Invalid ops in delta metadata",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _DeltaRequest:
+    """The validated ``metadata`` part of a delta apply."""
+
+    instructions: DeltaApplyInstructions
+    cid: str
+    permissions: str | None
+    compressed: bool
+    mtime: str
+    version_id: str
+    # The causal clock travels as a JSON *string* (same wire contract as the
+    # full upload form field): ``parse_vclock`` only accepts a dict, so the raw
+    # string would silently yield an empty clock and mark every delta
+    # "superseded" by the stored version.
+    vclock: object
+    corrected_mtime: int
+
+
+def _parse_delta_request(raw: str) -> _DeltaRequest:
+    """Parse and validate the JSON ``metadata`` part (raises ``ValidationError``)."""
     try:
         meta = json.loads(raw)
     except ValueError as exc:
         raise ValidationError(message="Invalid delta metadata JSON") from exc
     if not isinstance(meta, dict):
         raise ValidationError(message="Invalid delta metadata shape")
-    return meta
-
-
-def _validate_instructions(meta: dict[str, Any]) -> tuple[str, str, int, list[DeltaOp]]:
-    """Extract and validate the instruction fields from the metadata part."""
-    base_sha256 = meta.get("base_sha256")
-    new_sha256 = meta.get("new_sha256")
-    new_size = meta.get("new_size")
-    if not is_sha256_hex(base_sha256) or not is_sha256_hex(new_sha256):
-        raise ValidationError(message="Invalid SHA-256 in delta metadata")
-    if not isinstance(new_size, int) or isinstance(new_size, bool) or new_size < 0:
-        raise ValidationError(message="Invalid new_size in delta metadata")
-    # The wire literal's declared byte count: both ends report progress on it,
-    # so it is part of the contract even though the rebuild does not need it.
-    payload_size = meta.get("payload_size")
-    if not isinstance(payload_size, int) or isinstance(payload_size, bool) or payload_size < 0:
-        raise ValidationError(message="Invalid payload_size in delta metadata")
-    ops = sanitize_op_list(meta.get("ops"))
-    if ops is None:
-        raise ValidationError(message="Invalid ops in delta metadata")
-    parsed = [
-        DeltaOp(
-            type=cast(Literal["copy", "data"], o["type"]),
-            offset=o["offset"],
-            length=o["length"],
-            data_offset=o["data_offset"],
+    try:
+        instructions = parse_delta_apply_instructions(meta)
+    except InvalidDeltaMetadata as exc:
+        raise ValidationError(message=_DELTA_META_ERRORS[exc.field]) from None
+    cid = meta.get("cid", "delta")
+    if not is_valid_cid(cid):
+        raise ValidationError(message="Invalid client ID format", details={"cid": cid})
+    permissions = meta.get("permissions")
+    if permissions and not is_valid_octal_permissions(permissions):
+        raise ValidationError(
+            message="Invalid permission format", details={"permissions": permissions}
         )
-        for o in ops
-    ]
-    # Type narrowing: after validation, these are guaranteed to be the correct types
-    assert isinstance(base_sha256, str)
-    assert isinstance(new_sha256, str)
-    return base_sha256, new_sha256, new_size, parsed
+    return _DeltaRequest(
+        instructions=instructions,
+        cid=cid,
+        permissions=permissions,
+        compressed=meta.get("compressed") is True,
+        mtime=str(meta.get("mtime") or ""),
+        version_id=str(meta.get("version_id") or ""),
+        vclock=decode_wire_vclock(meta.get("vclock")),
+        corrected_mtime=parse_incoming_corrected_mtime(meta.get("corrected_mtime")),
+    )
 
 
-async def _resolve_delta_target(
-    bucket: str, path: str
-) -> tuple[str, str, bool, MarkerSnapshot | None]:
+@dataclass(frozen=True, slots=True)
+class _DeltaTarget:
+    """The base file of a delta apply, snapshotted before the body streams."""
+
+    file_location: str
+    bucket_root: str
+    dest_existed: bool
+    dest_marker: MarkerSnapshot | None
+
+
+async def _resolve_delta_target(bucket: str, path: str) -> _DeltaTarget:
     """Resolve the base file and snapshot it before the body streams.
 
     The final component is NOT dereferenced: the base file is read and then
@@ -173,12 +208,9 @@ async def _resolve_delta_target(
     them); it is refused explicitly so the rebuild can never turn a link into a
     regular file. The snapshot lets the final move refuse a destination that was
     deleted, renamed away or recreated while the delta ran (same contract as the
-    client/P2P gates). Returns ``(file_location, bucket_root, dest_existed,
-    dest_marker)``.
+    client/P2P gates).
     """
-    file_location = resolve_within_bucket(bucket, path, resolve_final=False)
-    if file_location is None:
-        raise InvalidPathError(details={"path": path})
+    file_location = require_within_bucket(bucket, path, resolve_final=False)
     # A delta writes the destination: refuse it while a recursive delete owns
     # the tree (see hsync_common.deletions).
     if covered_by_tree_delete(file_location):
@@ -197,9 +229,44 @@ async def _resolve_delta_target(
     if not await isfile(file_location):
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": path})
     bucket_root = f"{get_buckets_path()}/{bucket}"
-    dest_existed = Path(file_location).exists()
-    dest_marker = deletion_marker_snapshot(bucket, bucket_root, file_location)
-    return file_location, bucket_root, dest_existed, dest_marker
+    return _DeltaTarget(
+        file_location=file_location,
+        bucket_root=bucket_root,
+        dest_existed=Path(file_location).exists(),
+        dest_marker=deletion_marker_snapshot(bucket, bucket_root, file_location),
+    )
+
+
+async def _check_base(
+    file_location: str,
+    instructions: DeltaApplyInstructions,
+    *,
+    path: str,
+    start_time: float,
+) -> JSONResponse | None:
+    """Answer early when the base is not the one the client diffed against.
+
+    Must run under the per-file lock (TOCTOU). A base that already holds the
+    target content is an idempotent success (a concurrent upload/apply stored
+    it), not a spurious 409; any other moved base is a 409.
+    """
+    current_base = await get_or_compute_sha256(file_location)
+    if current_base == instructions.new_sha256:
+        record_delta_transfer("upload", "already_applied")
+        log.info(f"Delta apply already satisfied for {path} ({instructions.new_size} bytes)")
+        return _delta_ok(instructions.new_sha256, instructions.new_size, "already_applied")
+    if current_base != instructions.base_sha256:
+        log.info(f"Delta apply rejected (base changed): {file_location}")
+        _record_delta_upload(start_time, "rejected")
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "base_file_changed",
+                "expected_base_sha256": instructions.base_sha256,
+                "actual_base_sha256": current_base,
+            },
+        )
+    return None
 
 
 async def _park_literal_payload(
@@ -265,13 +332,48 @@ async def _park_literal_payload(
         raise
 
 
-def _incoming_corrected_mtime(meta: dict[str, Any]) -> int:
-    """Decode the ADR-0023 corrected mtime; 0 when absent or unusable."""
-    return parse_incoming_corrected_mtime(meta.get("corrected_mtime"))
+def _rebuild_from_literal(
+    file_location: str,
+    ops: list[DeltaOp],
+    literal_path: str,
+    target: str,
+    new_sha256: str,
+    new_size: int,
+) -> str:
+    """Rebuild *target* from the base and the parked literal; return its SHA-256.
+
+    Verifies hash and size in the shared helper (one implementation for server,
+    LAN master and client download).
+    """
+    with open(literal_path, "rb") as literal_stream:
+        return reconstruct_and_verify(
+            file_location,
+            ops,
+            literal_stream,
+            target,
+            expected_sha256=new_sha256,
+            expected_size=new_size,
+        )
+
+
+def _arbitrate_delta(
+    bucket: str, target: _DeltaTarget, request: _DeltaRequest, rebuilt_sha256: str
+) -> ArbitrationResult:
+    """Arbitrate the rebuilt version against the stored one (ADR-0022)."""
+    return arbitrate_upload(
+        bucket=bucket,
+        relpath=relpath_in_bucket(target.file_location, target.bucket_root) or "",
+        incoming_hash=rebuilt_sha256,
+        incoming_vclock_raw=request.vclock,
+        incoming_version_id=request.version_id,
+        incoming_origin_cid=request.cid,
+        disk_hash=get_sha256_hash(target.file_location),
+        incoming_corrected_mtime=request.corrected_mtime,
+    )
 
 
 def _raise_on_delta_conflict(
-    delta_result: Any, file_location: str, part_path: str, rebuilt_sha256: str
+    delta_result: ArbitrationResult, file_location: str, part_path: str, rebuilt_sha256: str
 ) -> None:
     """Raise the conflict error for a rejected delta, parking/removing the artifact.
 
@@ -298,26 +400,20 @@ def _raise_on_delta_conflict(
 
 async def _publish_delta(
     *,
-    part_path: str,
-    file_location: str,
     bucket: str,
-    bucket_root: str,
-    local_bucket: str,
-    dest_existed: bool,
-    dest_marker: Any,
-    meta: dict[str, Any],
-    permissions: str | None,
-    cid: str,
-    delta_result: Any,
+    path: str,
+    target: _DeltaTarget,
+    request: _DeltaRequest,
+    delta_result: ArbitrationResult,
+    part_path: str,
     rebuilt_sha256: str,
-    new_size: int,
     literal_size: int,
     rebuild_duration: float,
     start_time: float,
-    path: str,
 ) -> JSONResponse:
     """Publish a verified delta rebuild: timestamps, atomic rename, cache, event."""
-    resolution = delta_result.outcome.value
+    file_location = target.file_location
+    new_size = request.instructions.new_size
     if (
         delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
         and Path(file_location).exists()
@@ -329,10 +425,12 @@ async def _publish_delta(
         log.warning(
             f"Delta conflict on {path}: previous version preserved as {Path(conflicted).name}"
         )
-    update_file_timestamp(part_path, str(meta.get("mtime") or ""))
-    if permissions:
-        await set_permissions(part_path, permissions)
-    if destination_mutation_since(bucket, bucket_root, file_location, dest_existed, dest_marker):
+    update_file_timestamp(part_path, request.mtime)
+    if request.permissions:
+        await set_permissions(part_path, request.permissions)
+    if destination_mutation_since(
+        bucket, target.bucket_root, file_location, target.dest_existed, target.dest_marker
+    ):
         log.info(f"Delta apply rejected (destination changed): {file_location}")
         return JSONResponse(status_code=409, content={"detail": "destination_changed"})
     # Preserve the content this publish replaces (ADR-0057).
@@ -340,23 +438,25 @@ async def _publish_delta(
         capture_file,
         bucket,
         file_location,
-        bucket_dir=local_bucket,
+        bucket_dir=target.bucket_root,
         reason=HISTORY_REASON_OVERWRITE,
-        cid=cid,
+        cid=request.cid,
     )
     replace(part_path, file_location)
     src = await record_published_version(
         bucket=bucket,
-        local_bucket=local_bucket,
+        local_bucket=target.bucket_root,
         file_location=file_location,
         base_hash=rebuilt_sha256,
-        version_id=str(meta.get("version_id") or "") or None,
-        origin_cid=cid if is_valid_cid(cid) else None,
+        version_id=request.version_id or None,
+        origin_cid=request.cid,
         arbitration=delta_result,
     )
     if src:
         manager = bucket_manager.get_manager(bucket)
-        await manager.send_message(Event(cid, local_bucket, bucket, EventName.modified, src))
+        await manager.send_message(
+            Event(request.cid, target.bucket_root, bucket, EventName.modified, src)
+        )
     record_delta_transfer("upload", "success")
     record_transfer_duration("upload", "apply", rebuild_duration)
     record_transfer_duration("upload", "total", time.time() - start_time)
@@ -366,15 +466,7 @@ async def _publish_delta(
         f"Delta apply completed for {path} ({new_size} bytes) "
         f"{format_duration(time.time() - start_time, subsecond=True)}"
     )
-    return JSONResponse(
-        status_code=200,
-        content={
-            "status": "ok",
-            "sha256": rebuilt_sha256,
-            "size": new_size,
-            "resolution": resolution,
-        },
-    )
+    return _delta_ok(rebuilt_sha256, new_size, delta_result.outcome.value)
 
 
 @auth_router.post(rest_bucket_template(REST_DELTA_APPLY_SUFFIX))
@@ -395,158 +487,73 @@ async def delta_apply(
     literal_tmp: str | None = None
     part_path: str | None = None
     try:
-        file_location, bucket_root, dest_existed, dest_marker = await _resolve_delta_target(
-            bucket, path
-        )
-
-        meta = _parse_metadata(metadata)
-        base_sha256, new_sha256, new_size, ops = _validate_instructions(meta)
+        target = await _resolve_delta_target(bucket, path)
+        delta = _parse_delta_request(metadata)
+        instructions = delta.instructions
+        file_location = target.file_location
 
         # The rebuild materialises `new_size` bytes on disk: enforce the same
         # size cap and free-space reserve as a full upload. Without this, N copy
         # ops (all <= base_size) can declare an arbitrarily large new_size and
         # amplify a small request into a disk-exhausting write.
-        enforce_size_cap(new_size, get_max_upload_size(), label="Delta result")
-        ensure_disk_space(new_size)
+        enforce_size_cap(instructions.new_size, get_max_upload_size(), label="Delta result")
+        ensure_disk_space(instructions.new_size)
 
-        cid = meta.get("cid", "delta")
-        if not is_valid_cid(cid):
-            raise ValidationError(message="Invalid client ID format", details={"cid": cid})
-        permissions = meta.get("permissions")
-        if permissions and not is_valid_octal_permissions(permissions):
-            raise ValidationError(
-                message="Invalid permission format", details={"permissions": permissions}
-            )
+        # The per-file lock serializes concurrent applies on one file (they would
+        # otherwise share the .delta.part sibling).
+        async with get_file_lock_manager().acquire(file_location):
+            early = await _check_base(file_location, instructions, path=path, start_time=start_time)
+            if early is not None:
+                return early
 
-        # Acquire per-file lock to serialize concurrent delta applies on the same file.
-        # This prevents race conditions where multiple applies would write to the same
-        # .delta.part file simultaneously.
-        lock_manager = get_file_lock_manager()
-        async with lock_manager.acquire(file_location):
-            # 1. Race check: the base file must still be what the client saw.
-            # This check MUST be inside the lock to prevent TOCTOU races.
-            current_base = await get_or_compute_sha256(file_location)
-            if current_base == new_sha256:
-                # Idempotent apply: a concurrent upload/apply already stored the
-                # exact desired content. Return success instead of rewriting the
-                # file (and instead of a spurious 409 when the base moved).
-                record_delta_transfer("upload", "already_applied")
-                log.info(f"Delta apply already satisfied for {path} ({new_size} bytes)")
-                return JSONResponse(
-                    status_code=200,
-                    content={
-                        "status": "ok",
-                        "sha256": new_sha256,
-                        "size": new_size,
-                        "resolution": "already_applied",
-                    },
-                )
-            if current_base != base_sha256:
-                log.info(f"Delta apply rejected (base changed): {file_location}")
-
-                _record_delta_upload(start_time, "rejected")
-
-                return JSONResponse(
-                    status_code=409,
-                    content={
-                        "detail": "base_file_changed",
-                        "expected_base_sha256": base_sha256,
-                        "actual_base_sha256": current_base,
-                    },
-                )
-
-            # Park the literal payload on disk (streamed, never fully in RAM).
             literal_tmp, literal_size = await _park_literal_payload(
-                file, file_location, compressed=meta.get("compressed") is True
+                file, file_location, compressed=delta.compressed
             )
+            # The resident literal is now reflected in the free-space reading:
+            # re-run the reserve check before the rebuild allocates another
+            # ``new_size`` beside it (the preflight ran before the staging existed).
+            ensure_disk_space(instructions.new_size)
 
-            # The literal is now resident, so it is already reflected in the
-            # free-space reading: re-run the reserve check before the rebuild
-            # allocates another ``new_size`` beside it. The preflight above ran
-            # before the staging existed and therefore could not see it.
-            ensure_disk_space(new_size)
-
-            # 2. Validate ops against the real bounds before touching anything.
-            base_size = Path(file_location).stat().st_size
             invalid = validate_op_bounds(
-                ops, base_size=base_size, literal_size=literal_size, new_size=new_size
+                instructions.ops,
+                base_size=Path(file_location).stat().st_size,
+                literal_size=literal_size,
+                new_size=instructions.new_size,
             )
             if invalid is not None:
                 return _unprocessable(invalid)
 
-            # 3. Rebuild into a .delta.part sibling, verifying hash and size in
-            # the shared helper (one implementation for server, LAN master and
-            # client download).
             part_path = transfer_sidecar(file_location, PARTIAL_DELTA_SUFFIX)
-
             rebuild_start = time.time()
-
-            def _rebuild(target: str) -> str:
-                with open(literal_tmp, "rb") as literal_stream:
-                    return reconstruct_and_verify(
-                        file_location,
-                        ops,
-                        literal_stream,
-                        target,
-                        expected_sha256=new_sha256,
-                        expected_size=new_size,
-                    )
-
             try:
-                rebuilt_sha256 = await asyncio.to_thread(_rebuild, part_path)
+                rebuilt_sha256 = await asyncio.to_thread(
+                    _rebuild_from_literal,
+                    file_location,
+                    instructions.ops,
+                    literal_tmp,
+                    part_path,
+                    instructions.new_sha256,
+                    instructions.new_size,
+                )
             except ReconstructionMismatch as mismatch:
                 details = dict(mismatch.details)
                 reason = str(details.pop("reason", MISMATCH_HASH))
                 return _unprocessable(reason, **details)
             rebuild_duration = time.time() - rebuild_start
 
-            # 4. Causal arbitration: compare the rebuilt version against the
-            # stored one (same contract as full upload, ADR-0022).
-            buckets_path = get_buckets_path()
-            local_bucket = f"{buckets_path}/{bucket}"
-            delta_relpath = relpath_in_bucket(file_location, local_bucket) or ""
-            delta_disk_hash = get_sha256_hash(file_location)
-            # The client sends the causal clock as a JSON *string* (same wire
-            # contract as the full upload form field). Decode it before the
-            # arbitration: parse_vclock only accepts a dict, so passing the raw
-            # string would silently yield an empty clock and mark every delta
-            # "superseded" by the stored version.
-            raw_vclock = meta.get("vclock")
-            incoming_vclock_raw = decode_wire_vclock(raw_vclock)
-
-            incoming_corrected = _incoming_corrected_mtime(meta)
-            delta_result = arbitrate_upload(
-                bucket=bucket,
-                relpath=delta_relpath,
-                incoming_hash=rebuilt_sha256,
-                incoming_vclock_raw=incoming_vclock_raw,
-                incoming_version_id=str(meta.get("version_id") or ""),
-                incoming_origin_cid=cid if is_valid_cid(cid) else None,
-                disk_hash=delta_disk_hash,
-                incoming_corrected_mtime=incoming_corrected,
-            )
-
+            delta_result = _arbitrate_delta(bucket, target, delta, rebuilt_sha256)
             _raise_on_delta_conflict(delta_result, file_location, part_path, rebuilt_sha256)
-
-            # 5. Publish: timestamps/permissions, atomic rename, cache, broadcast.
             return await _publish_delta(
-                part_path=part_path,
-                file_location=file_location,
                 bucket=bucket,
-                bucket_root=bucket_root,
-                local_bucket=local_bucket,
-                dest_existed=dest_existed,
-                dest_marker=dest_marker,
-                meta=meta,
-                permissions=permissions,
-                cid=cid,
+                path=path,
+                target=target,
+                request=delta,
                 delta_result=delta_result,
+                part_path=part_path,
                 rebuilt_sha256=rebuilt_sha256,
-                new_size=new_size,
                 literal_size=literal_size,
                 rebuild_duration=rebuild_duration,
                 start_time=start_time,
-                path=path,
             )
     except (
         InvalidBucketNameError,

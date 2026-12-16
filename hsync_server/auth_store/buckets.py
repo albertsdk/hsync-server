@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hsync_common.models.sqlstore import sqlite_transaction
+
 from .db import AuthStoreBase
 
 __all__ = ["BucketsMixin"]
@@ -109,10 +111,8 @@ class BucketsMixin(AuthStoreBase):
         Used to clean up "ghost" buckets: membership/versions rows that remain
         in the DB while the bucket directory no longer exists on disk.
         """
-        with self._lock:
-            self._begin()
+        with self._lock, sqlite_transaction(self.conn):
             self._delete_bucket_db(bucket)
-            self._commit()
 
     def delete_bucket(self, bucket: str) -> None:
         """Delete a bucket: DB rows + FS directory (admin only, checked by caller)."""

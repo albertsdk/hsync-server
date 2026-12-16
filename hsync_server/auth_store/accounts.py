@@ -9,6 +9,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from hsync_common.models.sqlstore import sqlite_transaction
 from loguru import logger as log
 
 from hsync_server.exceptions import ConflictError
@@ -74,29 +75,25 @@ class AccountsMixin(AuthStoreBase):
             now = int(time.time())
 
             try:
-                self._begin()
-                # Re-check inside the transaction (race-safe multi-worker).
-                count = self.conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
-                if count > 0:
-                    self._rollback()
-                    return None
+                with sqlite_transaction(self.conn):
+                    # Re-check inside the transaction (race-safe multi-worker).
+                    count = self.conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
+                    if count > 0:
+                        return None
 
-                self._insert_client(
-                    account_id=BUILTIN_ADMIN_ID,
-                    name=BUILTIN_ADMIN_NAME,
-                    role="admin",
-                    key_hash=key_hash,
-                    key_prefix=_key_prefix(secret),
-                    key_expires_at=None,
-                    created_at=now,
-                )
+                    self._insert_client(
+                        account_id=BUILTIN_ADMIN_ID,
+                        name=BUILTIN_ADMIN_NAME,
+                        role="admin",
+                        key_hash=key_hash,
+                        key_prefix=_key_prefix(secret),
+                        key_expires_at=None,
+                        created_at=now,
+                    )
 
-                # Adopt orphan bucket directories (bootstrap only).
-                self._adopt_orphan_buckets(BUILTIN_ADMIN_ID)
-
-                self._commit()
+                    # Adopt orphan bucket directories (bootstrap only).
+                    self._adopt_orphan_buckets(BUILTIN_ADMIN_ID)
             except sqlite3.IntegrityError:
-                self._rollback()
                 return None
 
             if generated:
@@ -179,19 +176,17 @@ class AccountsMixin(AuthStoreBase):
 
         with self._lock:
             try:
-                self._begin()
-                self._insert_client(
-                    account_id=account_id,
-                    name=name,
-                    role=role,
-                    key_hash=key_hash,
-                    key_prefix=_key_prefix(secret),
-                    key_expires_at=expires_at,
-                    created_at=now,
-                )
-                self._commit()
+                with sqlite_transaction(self.conn):
+                    self._insert_client(
+                        account_id=account_id,
+                        name=name,
+                        role=role,
+                        key_hash=key_hash,
+                        key_prefix=_key_prefix(secret),
+                        key_expires_at=expires_at,
+                        created_at=now,
+                    )
             except sqlite3.IntegrityError:
-                self._rollback()
                 raise ConflictError(f"Account name '{name}' already exists.") from None
 
         token = f"{TOKEN_PREFIX}{account_id}_{secret}"
@@ -320,26 +315,25 @@ class AccountsMixin(AuthStoreBase):
                 prior_hash = None
                 prior_expires = None
 
-            self._begin()
-            self.conn.execute(
-                """
-                UPDATE clients SET
-                  key_hash = ?, key_prefix = ?, key_generation = ?,
-                  key_expires_at = ?,
-                  prior_key_hash = ?, prior_expires_at = ?
-                WHERE id = ?
-                """,
-                (
-                    new_hash,
-                    _key_prefix(new_secret),
-                    new_gen,
-                    expires_at,
-                    prior_hash,
-                    prior_expires,
-                    account_id,
-                ),
-            )
-            self._commit()
+            with sqlite_transaction(self.conn):
+                self.conn.execute(
+                    """
+                    UPDATE clients SET
+                      key_hash = ?, key_prefix = ?, key_generation = ?,
+                      key_expires_at = ?,
+                      prior_key_hash = ?, prior_expires_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_hash,
+                        _key_prefix(new_secret),
+                        new_gen,
+                        expires_at,
+                        prior_hash,
+                        prior_expires,
+                        account_id,
+                    ),
+                )
 
         return f"{TOKEN_PREFIX}{account_id}_{new_secret}"
 
@@ -349,12 +343,11 @@ class AccountsMixin(AuthStoreBase):
             row = self.conn.execute("SELECT 1 FROM clients WHERE id = ?", (account_id,)).fetchone()
             if row is None:
                 raise TargetNotFoundError("Account not found.")
-            self._begin()
-            self.conn.execute(
-                "UPDATE clients SET key_expires_at = ? WHERE id = ?",
-                (expires_at, account_id),
-            )
-            self._commit()
+            with sqlite_transaction(self.conn):
+                self.conn.execute(
+                    "UPDATE clients SET key_expires_at = ? WHERE id = ?",
+                    (expires_at, account_id),
+                )
 
     def disable(self, account_id: str, *, force: bool = False) -> None:
         """Set status=disabled. Refuses if it would leave zero active admins."""
@@ -367,13 +360,13 @@ class AccountsMixin(AuthStoreBase):
     def _assert_not_last_active_admin(self, action: str) -> None:
         """Raise ConflictError if *action* would leave zero active admins.
 
-        Must run inside an open ``BEGIN IMMEDIATE`` (race-safe re-check).
+        Must run inside :func:`sqlite_transaction` (race-safe re-check); the
+        raise rolls the transaction back.
         """
         active_admins = self.conn.execute(
             "SELECT COUNT(*) FROM clients WHERE role = 'admin' AND status = 'active'"
         ).fetchone()[0]
         if active_admins <= 1:
-            self._rollback()
             raise ConflictError(f"Cannot {action} the last active admin account.")
 
     def _set_status(self, account_id: str, status: str, *, force: bool = False) -> None:
@@ -389,13 +382,12 @@ class AccountsMixin(AuthStoreBase):
                 return  # idempotent
 
             if status == "disabled" and row["role"] == "admin" and not force:
-                self._begin()
-                self._assert_not_last_active_admin("disable")
-                self.conn.execute(
-                    "UPDATE clients SET status = 'disabled' WHERE id = ?",
-                    (account_id,),
-                )
-                self._commit()
+                with sqlite_transaction(self.conn):
+                    self._assert_not_last_active_admin("disable")
+                    self.conn.execute(
+                        "UPDATE clients SET status = 'disabled' WHERE id = ?",
+                        (account_id,),
+                    )
             else:
                 self.conn.execute(
                     "UPDATE clients SET status = ? WHERE id = ?",
@@ -430,18 +422,16 @@ class AccountsMixin(AuthStoreBase):
                     f"Account owns {len(owned)} bucket(s). Transfer ownership or use cascade=true."
                 )
 
-            self._begin()
-            # Re-check last-admin inside the transaction (race-safe).
-            if row["role"] == "admin" and row["status"] == "active" and not force:
-                self._assert_not_last_active_admin("delete")
+            with sqlite_transaction(self.conn):
+                # Re-check last-admin inside the transaction (race-safe).
+                if row["role"] == "admin" and row["status"] == "active" and not force:
+                    self._assert_not_last_active_admin("delete")
 
-            if cascade:
-                for r in owned:
-                    bucket = r["bucket"]
-                    self._delete_bucket_db(bucket)
-            # ON DELETE CASCADE removes membership rows.
-            self.conn.execute("DELETE FROM clients WHERE id = ?", (account_id,))
-            self._commit()
+                if cascade:
+                    for r in owned:
+                        self._delete_bucket_db(r["bucket"])
+                # ON DELETE CASCADE removes membership rows.
+                self.conn.execute("DELETE FROM clients WHERE id = ?", (account_id,))
 
         # FS cleanup after DB commit (orphan dirs are reclaimable).
         if cascade:

@@ -37,7 +37,7 @@ from hsync_common.upload_status import probe_resumable_upload
 
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.http_utils import read_request_body_capped
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.constants import BACKUP_SUFFIX
@@ -90,9 +90,7 @@ async def get_upload_status(
         InvalidPathError: If path is invalid.
     """
     check_bucket_access(bucket, ctx)
-    file_path = resolve_within_bucket(bucket, filename)
-    if file_path is None:
-        raise InvalidPathError(details={"path": filename})
+    file_path = require_within_bucket(bucket, filename)
 
     return JSONResponse(
         status_code=200,
@@ -227,9 +225,7 @@ async def get_files(
     check_bucket_access(bucket, ctx)
     # Confine to *this* bucket: the filter path is untrusted input and must
     # never escape into a sibling bucket or outside the storage root.
-    dir = resolve_within_bucket(bucket, path or "")
-    if dir is None:
-        raise InvalidPathError(details={"path": path})
+    dir = require_within_bucket(bucket, path or "")
 
     buckets_path = get_buckets_path()
     # Absolute, resolved root: every path compared against it (walk root and

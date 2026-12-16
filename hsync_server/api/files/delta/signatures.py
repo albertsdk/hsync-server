@@ -36,11 +36,10 @@ from hsync_common.constants import (
     DELTA_BLOCK_SIZE_XLARGE,
 )
 from hsync_common.delta import (
-    changed_block_ratio,
+    DeltaDownloadRefusal,
     compute_signatures,
-    is_delta_worthwhile,
-    match_file_to_bounded_literal,
     optimal_block_size,
+    plan_delta_download,
 )
 from hsync_common.models.delta import (
     BlockSignature,
@@ -64,7 +63,7 @@ from hsync_server.api.files.delta._util import (
 )
 from hsync_server.api.files.delta.tokens import delta_tmp_dir, delta_token_store
 from hsync_server.api.http_utils import read_request_body_capped
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import COMPRESSION_LEVEL, should_compress
 from hsync_server.config import get_compression_enabled, get_delta_enabled
@@ -72,7 +71,6 @@ from hsync_server.exceptions import (
     FileNotFoundError as HSyncFileNotFoundError,
 )
 from hsync_server.exceptions import (
-    InvalidPathError,
     ValidationError,
 )
 from hsync_server.hashes import get_or_compute_sha256
@@ -164,9 +162,7 @@ async def get_delta_signatures(
     start_time, refusal = delta_preflight(bucket, ctx)
     if refusal is not None:
         return refusal
-    file = resolve_within_bucket(bucket, path)
-    if file is None:
-        raise InvalidPathError(details={"path": path})
+    file = require_within_bucket(bucket, path)
     if not await isfile(file):
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": path})
 
@@ -208,9 +204,7 @@ async def _resolve_signature_inputs(
     once to ``BlockSignature`` objects and then released, so the peak holds the
     matcher's representation, not both.
     """
-    file = resolve_within_bucket(bucket, body.path)
-    if file is None:
-        raise InvalidPathError(details={"path": body.path})
+    file = require_within_bucket(bucket, body.path)
     if not await isfile(file):
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": body.path})
     if body.block_size not in _VALID_BLOCK_SIZES:
@@ -256,50 +250,18 @@ async def post_delta_signatures(
 
     literal_path = delta_tmp_dir() / f"delta_literals_{uuid.uuid4().hex}.bin"
     match_start = time.time()
-
-    ops, literal_size, capped = await asyncio.to_thread(
-        match_file_to_bounded_literal, file, sigs, body.block_size, literal_path
-    )
+    plan = await asyncio.to_thread(plan_delta_download, file, sigs, body.block_size, literal_path)
     match_duration = time.time() - match_start
 
-    if capped:
-        literal_path.unlink(missing_ok=True)
-        log.info(f"Delta not worthwhile for {body.path}: literal_payload_too_large")
-
+    if plan.ratio is not None:
+        record_change_ratio("download", plan.ratio)
+    if isinstance(plan, DeltaDownloadRefusal):
+        detail = "" if plan.ratio is None else f" (ratio={plan.ratio:.2f})"
+        log.info(f"Delta not worthwhile for {body.path}: {plan.reason}{detail}")
         record_delta_transfer("download", "rejected")
         record_transfer_duration("download", "total", time.time() - start_time)
-
-        return JSONResponse(
-            status_code=200,
-            content={"delta": False, "reason": "literal_payload_too_large"},
-        )
-
-    # The base file size as seen by the client: covered span of its signatures.
-    base_size = max((s.offset + s.length for s in sigs), default=0)
-    ratio = changed_block_ratio(ops, base_size, body.block_size)
-
-    # Record change ratio metric
-    record_change_ratio("download", ratio)
-
-    if not is_delta_worthwhile(ops, base_size, literal_size, body.block_size):
-        # Only the change-ratio branch can trigger here: the literal cap is
-        # enforced by the bounded sink while the match runs.
-        literal_path.unlink(missing_ok=True)
-        log.info(
-            f"Delta not worthwhile for {body.path}: too_many_changed_blocks (ratio={ratio:.2f})"
-        )
-
-        record_delta_transfer("download", "rejected")
-        record_transfer_duration("download", "total", time.time() - start_time)
-
-        return JSONResponse(
-            status_code=200,
-            content={
-                "delta": False,
-                "reason": "too_many_changed_blocks",
-                "changed_percentage": round(ratio, 4),
-            },
-        )
+        return JSONResponse(status_code=200, content=plan.payload())
+    ops, literal_size, ratio = plan.ops, plan.literal_size, plan.ratio
 
     # Optionally compress the literal payload (served with Content-Encoding).
     # The shared compressor is reused: ZstdCompressor compress is stateless, so

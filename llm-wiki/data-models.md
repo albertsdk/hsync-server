@@ -62,6 +62,9 @@ answer (`grant_member` returns `False`), so the grant endpoint stays uniform.
 
 `AuthStore` (`hsync_server/auth_store/store.py::AuthStore`) is the single source of truth for account CRUD,
 membership, transfer/reclaim, cascade delete, and the last-admin invariant.
+Single-statement writes run in autocommit; every explicit transaction uses `hsync-common` `hsync-common/hsync_common/models/sqlstore.py::sqlite_transaction`
+(`BEGIN IMMEDIATE`, rollback on any exception): the store shares one connection, so a
+transaction left open by a failed write would break every later write.
 
 The built-in admin's id (`hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`)
 is persisted in `clients.id`, embedded in its token and referenced by

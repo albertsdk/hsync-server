@@ -369,7 +369,9 @@ All primitives come straight from `hsync_common.path_validation`
 (`is_valid_filename`, `sanitize_filename`, `validate_remote_relpath`,
 `resolve_within`, `is_internal_name`) — the server does not duplicate or wrap
 them and keeps no local `path_validation.py`. Per-bucket
-confinement goes through `resolve_within_bucket` (`hsync_server/api/paths.py::resolve_within_bucket`).
+confinement goes through `resolve_within_bucket` (`hsync_server/api/paths.py::resolve_within_bucket`);
+endpoints use its raising variant `hsync_server/api/paths.py::require_within_bucket`, which turns an
+unsafe path into `InvalidPathError` (400) carrying the client-supplied path.
 
 ## File lock manager (`file_lock_manager.py`)
 

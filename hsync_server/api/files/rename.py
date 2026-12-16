@@ -41,7 +41,7 @@ from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import ensure_sentinel_in_dir, update_file_timestamp
 from hsync_server.api.fs_metadata import set_directory_permissions, set_permissions
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.constants import ActionLabel
@@ -108,12 +108,8 @@ def _resolve_rename_endpoints(bucket: str, src: str, dst: str) -> tuple[str, str
     Both endpoints are peer-supplied and untrusted. ``resolve_final=False`` keeps
     a link at either end as the LINK entry, so a move never dereferences it.
     """
-    src_path = resolve_within_bucket(bucket, src, resolve_final=False)
-    dst_path = resolve_within_bucket(bucket, dst, resolve_final=False)
-    if src_path is None:
-        raise InvalidPathError(details={"path": src})
-    if dst_path is None:
-        raise InvalidPathError(details={"path": dst})
+    src_path = require_within_bucket(bucket, src, resolve_final=False)
+    dst_path = require_within_bucket(bucket, dst, resolve_final=False)
     src_obj = Path(src_path)
     # A dangling link is a real entry: ``exists()`` follows the link and would
     # report a genuinely present rename source as missing.

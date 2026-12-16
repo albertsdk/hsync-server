@@ -524,13 +524,7 @@ class TestAdminBucketCli:
 
         # Simulate a "ghost" bucket: DB rows exist, directory does not.
         store = get_auth_store()
-        with store._lock:
-            store._begin()
-            store.conn.execute(
-                "INSERT INTO bucket_members (bucket, client_id, role) VALUES (?, ?, 'owner')",
-                ("ghostbucket", "HsyncAdminBuiltinId01"),
-            )
-            store._commit()
+        store.set_owner_on_create("ghostbucket", "HsyncAdminBuiltinId01")
 
         result = runner.invoke(
             cli.app, ["admin", "bucket", "delete", "--bucket", "ghostbucket", "--db-only"]

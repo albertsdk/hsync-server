@@ -63,7 +63,7 @@ from hsync_server.api.limits import (
     enforce_size_cap,
     ensure_disk_space,
 )
-from hsync_server.api.paths import chmod_within, resolve_within_bucket
+from hsync_server.api.paths import chmod_within, require_within_bucket
 from hsync_server.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
@@ -80,7 +80,6 @@ from hsync_server.exceptions import (
     ConflictLostError,
     FileTooLargeError,
     InvalidFilenameError,
-    InvalidPathError,
     InvalidPermissionFormatError,
     SupersededError,
     UploadError,
@@ -776,9 +775,7 @@ def _prepare_upload_targets(
 
     # Confine the upload directory to *this* bucket: the raw form path is
     # untrusted input and must never escape into a sibling bucket.
-    file_directory = resolve_within_bucket(bucket, path)
-    if file_directory is None:
-        raise InvalidPathError(details={"path": path})
+    file_directory = require_within_bucket(bucket, path)
 
     file_location = f"{file_directory}/{file.filename}"
     # A subtree another client is removing right now is closed to writes.
@@ -900,8 +897,8 @@ async def upload_file(
     mtime: str = Form(""),
     sha256sum: str = Form(),
     permissions: str = Form(DEFAULT_FILE_PERMISSIONS),
-    offset: int = Form(0),
-    size: int = Form(0),
+    offset: int = Form(0, ge=0),
+    size: int = Form(0, ge=0),
     compressed: str = Form("false"),
     vclock: str = Form(""),  # JSON-encoded causal vector clock (ADR-0022)
     version_id: str = Form(""),  # opaque version lineage id from the uploader

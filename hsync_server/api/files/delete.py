@@ -20,12 +20,11 @@ from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.exceptions import (
     DeleteError,
-    InvalidPathError,
 )
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
 from hsync_server.maintenance import cleanup_deleted_path, delete_path_state
@@ -65,9 +64,7 @@ async def delete_file(
     # escape into a sibling bucket or outside the storage root. The final
     # component is NOT dereferenced: deleting a symlink path removes the link
     # itself, never the target file it points to.
-    file = resolve_within_bucket(bucket, filename, resolve_final=False)
-    if file is None:
-        raise InvalidPathError(details={"path": filename})
+    file = require_within_bucket(bucket, filename, resolve_final=False)
 
     # The entry is the link itself, and a link exists even when its target does
     # not: ``exists()`` follows the link, so a dangling one would be reported as

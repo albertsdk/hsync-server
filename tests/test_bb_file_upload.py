@@ -518,6 +518,32 @@ class TestUploadNegative:
                 # Then the upload is rejected before any data is accepted
                 assert r.status_code == 400
 
+    @pytest.mark.parametrize("field", ["offset", "size"])
+    def test_negative_byte_count_rejected(self, bb_http: httpx.Client, bb_bucket: str, field):
+        # Given an upload declaring a negative offset or size
+        data = {
+            "cid": "bbclient0001bbcltBB10",
+            "path": "",
+            "sha256sum": _sha(b"x"),
+            "permissions": "644",
+            "offset": "0",
+            "size": "1",
+            "compressed": "false",
+            field: "-1",
+        }
+
+        # When uploading
+        r = bb_http.post(
+            f"/api/v1/buckets/{bb_bucket}/files",
+            data=data,
+            files={"file": ("neg.bin", b"x", "application/octet-stream")},
+        )
+
+        # Then the server rejects the field and stores nothing
+        assert r.status_code == 422
+        listing = bb_http.get(f"/api/v1/buckets/{bb_bucket}/files").json()
+        assert "neg.bin" not in str(listing)
+
     def test_upload_too_short_cid_rejected(self, bb_http: httpx.Client, bb_bucket: str):
         # Given a CID with only 12 characters (valid under old {1,64}, invalid under {21})
         # When uploading with that CID

@@ -336,7 +336,8 @@ corrected_mtime=1737072000
 ```
 
 > `sha256sum` is **required**: the server verifies the received bytes against
-> it and rejects the upload (400) on mismatch. Internal sync-engine filenames
+> it and rejects the upload (400) on mismatch. The resumable fields `offset`
+> and `size` default to `0` and must be non-negative integers (otherwise 422). Internal sync-engine filenames
 > (`.hsyncignore`, `.hsyncfolder`, leftover `.hsyncstate` / `.hsynctombstones`,
 > `*.part`) are rejected,
 > and `path`/`filename` must resolve inside the target bucket (no `..`,

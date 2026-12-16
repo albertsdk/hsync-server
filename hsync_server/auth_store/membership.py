@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from hsync_common.models.sqlstore import sqlite_transaction
+
 from hsync_server.exceptions import ConflictError, ForbiddenError
 
 from .db import AuthStoreBase
@@ -152,14 +154,13 @@ class MembershipMixin(AuthStoreBase):
                 raise ConflictError("Target is already a member.")
 
             try:
-                self._begin()
-                self.conn.execute(
-                    "INSERT INTO bucket_members (bucket, client_id, role) VALUES (?, ?, 'member')",
-                    (bucket, target.id),
-                )
-                self._commit()
+                with sqlite_transaction(self.conn):
+                    self.conn.execute(
+                        "INSERT INTO bucket_members (bucket, client_id, role) "
+                        "VALUES (?, ?, 'member')",
+                        (bucket, target.id),
+                    )
             except sqlite3.IntegrityError:
-                self._rollback()
                 raise ConflictError("Target is already a member.") from None
         return True
 
@@ -201,8 +202,7 @@ class MembershipMixin(AuthStoreBase):
         self._assert_target_grantable(target, caller_id, "transfer ownership")
 
         with self._lock:
-            try:
-                self._begin()
+            with sqlite_transaction(self.conn):
                 self._require_owner_or_admin(
                     bucket, caller_id, caller_is_admin, "transfer ownership"
                 )
@@ -217,10 +217,6 @@ class MembershipMixin(AuthStoreBase):
                         (bucket, current_owner.id),
                     )
                 self._upsert_owner(bucket, target.id)
-                self._commit()
-            except (sqlite3.IntegrityError, ForbiddenError, ConflictError):
-                self._rollback()
-                raise
 
     def reclaim_orphan(self, bucket: str, target: AccountRow, caller_is_admin: bool) -> None:
         """Claim an orphan bucket (directory exists, no owner) as admin.
@@ -241,9 +237,7 @@ class MembershipMixin(AuthStoreBase):
                 raise ConflictError("Bucket already has an owner. Use transfer instead.")
 
             try:
-                self._begin()
-                self._upsert_owner(bucket, target.id)
-                self._commit()
+                with sqlite_transaction(self.conn):
+                    self._upsert_owner(bucket, target.id)
             except sqlite3.IntegrityError:
-                self._rollback()
                 raise ConflictError("Concurrent ownership change.") from None

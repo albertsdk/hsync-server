@@ -22,11 +22,13 @@ from hsync_server.api.limits import enforce_size_cap, ensure_disk_space
 from hsync_server.api.paths import (
     is_valid_bucket,
     open_within_bucket,
+    require_within_bucket,
     resolve_within_bucket,
 )
 from hsync_server.exceptions import (
     FileTooLargeError,
     InsufficientStorageError,
+    InvalidPathError,
     ValidationError,
 )
 
@@ -284,6 +286,31 @@ class TestResolveWithinBucket:
             assert resolve_within_bucket("b", ".hsyncignore") is None
             assert resolve_within_bucket("b", "sub/.hsyncstate") is None
             assert resolve_within_bucket("b", ".hsyncfolder") is None
+
+
+class TestRequireWithinBucket:
+    """Tests for require_within_bucket (the raising endpoint variant)."""
+
+    def test_returns_the_confined_path(self, tmp_path):
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
+            assert require_within_bucket("b", "subdir") == resolve_within_bucket("b", "subdir")
+
+    def test_keeps_a_final_symlink_unresolved(self, tmp_path):
+        (tmp_path / "b").mkdir()
+        (tmp_path / "b" / "target").write_text("x")
+        (tmp_path / "b" / "link").symlink_to("target")
+        with patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)):
+            resolved = require_within_bucket("b", "link", resolve_final=False)
+        assert resolved.endswith("/link")
+
+    @pytest.mark.parametrize("rel", ["../escape", "/etc/passwd", ".hsyncignore"])
+    def test_an_unsafe_path_raises_with_the_client_value(self, tmp_path, rel):
+        with (
+            patch("hsync_server.api.paths.get_buckets_path", return_value=str(tmp_path)),
+            pytest.raises(InvalidPathError) as excinfo,
+        ):
+            require_within_bucket("b", rel)
+        assert excinfo.value.details == {"path": rel}
 
 
 class TestOpenWithInBucket:

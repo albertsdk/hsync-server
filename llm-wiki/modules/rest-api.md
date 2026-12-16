@@ -156,7 +156,8 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
 ## Upload (`hsync_server/api/files/upload.py::upload_file`)
 
 Multipart form fields: `cid, file, path, ctime, mtime, sha256sum, permissions`
-(default `664`), resumable fields `offset, size, compressed, compressed_size`,
+(default `664`), resumable fields `offset, size, compressed, compressed_size`
+(`offset`/`size` are `Form(ge=0)`: a negative or non-integer value is a 422),
 and causal version fields `vclock` (JSON-encoded vector clock), `version_id`
 (ADR-0022) and `corrected_mtime` (ADR-0023; the uploader's offset-corrected
 modification time, 0 ⇒ unknown ⇒ hash fallback). Behavior:
@@ -496,6 +497,13 @@ files stayed deleted. An intentional empty folder carries a `.hsynckeep`, so it 
 never empty and survives the prune; the bucket root is never removed. The delta apply
 endpoint (`delta/apply.py`) **refuses symlink paths with 400**: a delta
 patches file content and must never turn a symlink into a regular file.
+Its metadata instructions are validated by `hsync-common`
+`hsync-common/hsync_common/models/delta.py::parse_delta_apply_instructions` (shared with the client P2P
+master); `hsync_server/api/files/delta/apply.py::_DELTA_META_ERRORS` maps the invalid field
+to the 400 message. The whole metadata part (instructions, `cid`, `permissions`, decoded
+`vclock` and corrected mtime) is validated once, before the body streams, into
+`hsync_server/api/files/delta/apply.py::_DeltaRequest` by
+`hsync_server/api/files/delta/apply.py::_parse_delta_request`.
 
 **A link exists even when its target does not.** The REST endpoint, the shared
 core (`hsync_server/maintenance.py::delete_path_state`) and the live `deleted`
@@ -589,7 +597,7 @@ includes the wall-clock duration via `format_duration(..., subsecond=True)`.
 
 - `api/paths.py`: bucket-name validation (`hsync_server/api/paths.py::is_valid_bucket`)
   and per-bucket confinement/resolution (`hsync_server/api/paths.py::resolve_within_bucket`,
-  `hsync_server/api/paths.py::open_within_bucket`) plus the descriptor-relative
+  `hsync_server/api/paths.py::require_within_bucket`, `hsync_server/api/paths.py::open_within_bucket`) plus the descriptor-relative
   metadata accessors (`chmod_within` / `read_mode_within` / `set_mtime_within`) used
   for wire-supplied paths.
 - `api/fs_metadata.py`: permission get/set for server-owned paths

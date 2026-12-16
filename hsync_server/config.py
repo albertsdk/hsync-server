@@ -18,11 +18,6 @@ from hsync_common.constants import DELTA_TOKEN_TTL, SERVER_DEFAULT_PORT
 from hsync_common.defaults import MIN_FREE_DISK_SPACE_DEFAULT
 from hsync_common.env import load_env_file as _load_env_file
 from hsync_common.format import parse_size
-from hsync_common.logger import (
-    DEFAULT_LOG_COMPRESSION,
-    DEFAULT_LOG_RETENTION,
-    DEFAULT_LOG_ROTATION,
-)
 from hsync_common.models.folder import (
     server_auth_db_path,
     server_state_db_path,
@@ -124,14 +119,8 @@ class Settings(BaseSettings):
     )
     log_format: Literal["text", "json"] = Field(default="text", description="Log output format")
     log_file: str = Field(default="", description="Optional log file path")
-    log_rotation: str = Field(default=DEFAULT_LOG_ROTATION, description="Log file rotation policy")
-    log_retention: str = Field(
-        default=DEFAULT_LOG_RETENTION, description="Log file retention policy"
-    )
-    log_compression: str = Field(
-        default=DEFAULT_LOG_COMPRESSION,
-        description="Compression format for rotated log files",
-    )
+    # HSYNC_LOG_ROTATION/RETENTION/COMPRESSION are read from the environment by
+    # hsync_common.logger.get_rotation_config, not through these settings.
 
     # Authentication
     admin_key: SecretStr | None = Field(

@@ -6,7 +6,8 @@
 Two access styles exist on purpose, and a caller must pick the one that matches
 how the path was obtained:
 
-* :func:`resolve_within_bucket` / :func:`open_within_bucket` validate a path
+* :func:`resolve_within_bucket` / :func:`require_within_bucket` /
+  :func:`open_within_bucket` validate a path
   that arrived from the wire and confine it to ``buckets_path/bucket``.
 * :func:`read_stat_within` / :func:`read_mode_within` / :func:`chmod_within` /
   :func:`set_mtime_within` walk a wire-supplied path with ``O_NOFOLLOW`` from the
@@ -26,6 +27,7 @@ from hsync_common.path_validation import (
 )
 
 from hsync_server.config import get_buckets_path
+from hsync_server.exceptions import InvalidPathError
 
 # Bucket-name validation is the hsync-common SSOT (``hsync_common.path_validation``);
 # re-exported under the API-layer name so endpoint call sites stay unchanged.
@@ -65,6 +67,17 @@ def resolve_within_bucket(bucket: str, rel: str, *, resolve_final: bool = True) 
     if rel in ("", "."):
         return str(Path(base).resolve())
     return resolve_within(base, rel, resolve_final=resolve_final)
+
+
+def require_within_bucket(bucket: str, rel: str, *, resolve_final: bool = True) -> str:
+    """:func:`resolve_within_bucket` for an endpoint: raise ``InvalidPathError`` if unsafe.
+
+    The error carries the client-supplied *rel* as its ``path`` detail.
+    """
+    resolved = resolve_within_bucket(bucket, rel, resolve_final=resolve_final)
+    if resolved is None:
+        raise InvalidPathError(details={"path": rel})
+    return resolved
 
 
 def open_within_bucket(

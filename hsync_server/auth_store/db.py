@@ -37,15 +37,6 @@ class AuthStoreBase:
     def conn(self) -> sqlite3.Connection:
         raise NotImplementedError
 
-    def _begin(self) -> None:
-        raise NotImplementedError
-
-    def _commit(self) -> None:
-        raise NotImplementedError
-
-    def _rollback(self) -> None:
-        raise NotImplementedError
-
     @staticmethod
     def _row_to_account(row: sqlite3.Row) -> AccountRow:
         raise NotImplementedError
@@ -109,18 +100,6 @@ class DbMixin(AuthStoreBase):
     # ------------------------------------------------------------------
     # Low-level helpers
     # ------------------------------------------------------------------
-
-    def _begin(self) -> None:
-        self.conn.execute("BEGIN IMMEDIATE")
-
-    def _commit(self) -> None:
-        self.conn.execute("COMMIT")
-
-    def _rollback(self) -> None:
-        try:
-            self.conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
 
     @staticmethod
     def _row_to_account(row: sqlite3.Row) -> AccountRow:

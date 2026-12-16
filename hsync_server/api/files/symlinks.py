@@ -20,7 +20,7 @@ from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket, resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.constants import ActionLabel
 from hsync_server.exceptions import ConflictError, InvalidPathError
@@ -69,9 +69,7 @@ async def create_symlink(
     # Confine to *this* bucket: both path and target are untrusted input.
     # The final component is NOT dereferenced: an existing endpoint symlink
     # must be seen as the link (and replaced as such), never as its target.
-    absolute = resolve_within_bucket(bucket, path, resolve_final=False)
-    if absolute is None:
-        raise InvalidPathError(details={"path": path})
+    absolute = require_within_bucket(bucket, path, resolve_final=False)
 
     if not target:
         raise InvalidPathError(details={"path": path, "reason": "target is required"})

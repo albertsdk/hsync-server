@@ -30,7 +30,7 @@ from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.api.http_utils import build_content_disposition
-from hsync_server.api.paths import resolve_within_bucket
+from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import (
     CONTENT_ENCODING_ZSTD,
@@ -44,7 +44,6 @@ from hsync_server.config import (
 )
 from hsync_server.constants import BACKUP_SUFFIX, CONTENT_TYPE_OCTET_STREAM, ActionLabel
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
-from hsync_server.exceptions import InvalidPathError
 from hsync_server.hashes import get_sha256_hash_for_stat, set_sha256_hash_for_stat
 from hsync_server.rate_limiter import RATE_LIMIT_DOWNLOAD, limiter
 from hsync_server.routers import auth_router
@@ -132,9 +131,7 @@ async def download_file(
     # within the confinement and is rejected as InvalidPathError. Symlinks
     # are *replicated* structurally via the WS symlink event and the
     # /symlinks endpoint; this endpoint only serves content on demand.
-    file = resolve_within_bucket(bucket, filename)
-    if file is None:
-        raise InvalidPathError(details={"path": filename})
+    file = require_within_bucket(bucket, filename)
 
     # The primary file is always complete: every writer publishes through an
     # atomic same-directory ``replace``, so a concurrent overwrite is observed
