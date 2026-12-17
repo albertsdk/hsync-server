@@ -112,7 +112,6 @@ class Settings(BaseSettings):
             "payload then travel unencrypted on the network."
         ),
     )
-    workers: int = Field(default=1, ge=1, description="Number of uvicorn workers")
     tz: str = Field(default="UTC", description="Timezone in IANA format")
     log_level: Literal["debug", "info", "warning", "error", "critical"] = Field(
         default="info", description="Log level"
@@ -490,11 +489,6 @@ def get_host() -> str:
 def get_allow_plaintext() -> bool:
     """Whether cleartext on a non-loopback bind was explicitly allowed."""
     return get_settings().allow_plaintext
-
-
-def get_workers() -> int:
-    """Get number of uvicorn workers from environment (late binding)."""
-    return get_settings().workers
 
 
 def get_log_level() -> str:

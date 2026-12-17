@@ -96,7 +96,7 @@ def ensure_bucket_access(bucket: str, ctx: AuthContext) -> None:
         try:
             create_bucket(bucket, owner_account_id=ctx.id, owner_name=ctx.name, enforce_quota=True)
         except ConflictError:
-            # Another writer (a second worker, the admin CLI) created it
+            # Another writer (a concurrent request, the admin CLI) created it
             # between the existence check and the creation.
             pass
     # Bucket exists — check access.

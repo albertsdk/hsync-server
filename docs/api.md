@@ -71,6 +71,11 @@ require the `admin` role.
 when the caller already owns `HSYNC_MAX_BUCKETS_PER_ACCOUNT` buckets (default
 `100`; `0` = unlimited).
 
+`DELETE /buckets/{bucket}` removes the files, the memberships and the bucket's
+sync history (causal versions and deletion markers). A bucket created later
+under the same name starts with no history, so clients reconcile it from
+scratch.
+
 Bucket creation is explicit: only the **upload** endpoint creates a missing
 bucket on the fly (`ensure_bucket_access`), while the listing, download and
 delete endpoints answer `404` for a bucket that does not exist — the same answer

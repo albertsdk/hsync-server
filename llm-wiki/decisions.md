@@ -22,16 +22,29 @@ the server-local choices not big enough for an ADR.
 - **Filesystem for user data; SQLite for causal metadata.** Bucket files live
   under `get_buckets_path()`. Versions and tombstones live in per-bucket DBs
   `get_state_dir()/server/<bucket>.db` (ADR-0025). SHA-256 cache is still in-memory
-  and rebuilt at startup (`hsync_server/main.py::lifespan` → `hsync_server/hashes.py::set_sha256_hashes`).
+  and rebuilt at startup (`hsync_server/main.py::_serve` → `hsync_server/hashes.py::set_sha256_hashes`).
 - **Per-bucket WS pools** (`hsync_server/api/connection_manager.py::BucketConnectionManager`) instead of one global hub:
   isolation + smaller broadcast fan-out; global slot accounting still caps total
   and per-IP connections (`hsync_server/config.py::get_ws_max_connections` / `hsync_server/config.py::get_ws_max_connections_per_ip`).
 - **WS rename keeps two branches on purpose.** `hsync_server/api/events_handlers/handlers.py::_handle_dir_rename` and `::_handle_file_rename` share a short skeleton (validate both sides, confine links, tolerate an already-applied descendant, best-effort bookkeeping), but differ in the model, the version operation (`move_version_prefix` vs `move_version`) and the deletion markers (tree vs single). A generic helper would need untyped accessors for a handful of lines, so the local symmetry is preferred (AGENTS.md: semantic reuse over superficial similarity).
-- **Single event loop; blocking work offloaded to threads.** The server is
-  deployed as one uvicorn worker (`HSYNC_WORKERS=1`; the WS registry and
-  presence counters are in-process, `hsync_server/api/connection_manager.py::BucketConnectionManager`). Blocking I/O
+- **One serving process per state directory, enforced.** The WS registry and
+  presence counters (`hsync_server/api/connection_manager.py::BucketConnectionManager`), the per-bucket
+  version/tombstone store mirrors and locks, the rename-journal retry set, the
+  SHA-256 cache, the per-file `asyncio.Lock`s and the rate-limit counters are
+  in-process state, so a second process on the same state directory would act on
+  stale copies. `hsync_server/main.py::lifespan` holds an exclusive `flock`
+  (`hsync_server/instance_lock.py::acquire_instance_lock`) for as long as it
+  serves, and `uvicorn.run` gets no `workers` argument: any second serving
+  process (another instance, `uvicorn --workers N`, a container on the same
+  volume) fails at startup with `ServerAlreadyRunningError`. The admin CLI runs
+  alongside the server (SQLite serializes its writes, and the server re-reads
+  the rows it touches), except the commands that drop a bucket's cached sync
+  state: they take the same lock (`hsync_server/instance_lock.py::exclusive_state_access`)
+  and refuse while a server serves.
+- **Single event loop; blocking work offloaded to threads.** Blocking I/O
   and GIL-releasing CPU work run via `asyncio.to_thread` (file hashing,
-  decompression, delta signatures/match, scrypt token verify, fsync);
+  decompression, delta signatures/match, scrypt token verify, scrypt hashing
+  of a new or rotated account secret, fsync);
   compressed downloads use a dedicated CPU-sized pool (`hsync_server/compression.py::_COMPRESS_MAX_WORKERS`):
   `async_compress_stream` (`hsync_server/compression.py::async_compress_stream`) reads on the loop via
   `aiofiles` and offloads one ~1 MiB batch at a time, holding a worker only
@@ -44,9 +57,6 @@ the server-local choices not big enough for an ADR.
   single-pass optimisation and hashlib releases the GIL on large buffers; the
   pre-upload backup snapshot is deliberately synchronous because it runs
   *outside* the per-path lock and must stay atomic against the loop.
-  **Not adopted**: multi-process fan-out (`HSYNC_WORKERS>1`) — it
-  would break WS fan-out, per-file `asyncio.Lock` serialization and the
-  in-process hash/delta/auth caches.
 - **Per-account tokens + bucket membership** (`auth.py` → `auth_store/`) —
   `hs_<id>_<secret>` tokens with roles (`admin`/`client`) and per-bucket
   `owner`/`member` membership; scrypt-hashed secrets, KDF cache, per-request

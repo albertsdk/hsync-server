@@ -10,8 +10,8 @@ that hosts the store, and the periodic sweep the lifespan starts — so the admi
 CLI, the REST surface and the background task cannot prune under different rules.
 
 The sweep is idempotent and race-safe by construction (``history.prune`` removes
-directories with ``ignore_errors`` and skips an unreadable record): running one
-per uvicorn worker costs a duplicated walk, never a corrupted store.
+directories with ``ignore_errors`` and skips an unreadable record): an admin CLI
+prune running alongside it costs a duplicated walk, never a corrupted store.
 """
 
 from __future__ import annotations

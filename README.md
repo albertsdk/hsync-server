@@ -196,14 +196,12 @@ Key variables:
 | `HSYNC_LOG_LEVEL` | Log level | `info` |
 | `HSYNC_BUCKETS` | Directory for bucket data storage | `<app>/buckets` from source, `./buckets` in a packaged binary (absolute, resolved at startup) |
 | `HSYNC_STATE_DIR` | Directory for the per-bucket state DBs and the global auth DB (causal versions, tombstones, accounts) | `<app>/state` from source, `./state` in a packaged binary (absolute, resolved at startup) |
-| `HSYNC_WORKERS` | Number of uvicorn worker processes | `1` |
 | `HSYNC_MAX_UPLOAD_SIZE` | Maximum upload size in bytes | `10737418240` (10 GiB) |
 
-> ⚠️ **Warning**: Multi-worker mode (`HSYNC_WORKERS > 1`) is NOT recommended.
-> WebSocket connections, the SHA-256 cache, and the in-memory rate limiter are
-> not shared between workers. The server uses asynchronous I/O (FastAPI +
-> asyncio), so a single worker can handle high concurrency efficiently
-> without multiple processes.
+> **Note**: The server runs as one process per state directory. It uses
+> asynchronous I/O (FastAPI + asyncio), so that process serves many clients at
+> once. A second server started on the same `HSYNC_STATE_DIR` refuses to start
+> (see [Operations → One process per state directory](docs/operations.md#one-process-per-state-directory)).
 
 ## Documentation
 

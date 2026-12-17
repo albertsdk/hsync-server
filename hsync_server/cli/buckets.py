@@ -10,7 +10,7 @@ from typing import Annotated
 import typer
 
 from hsync_server.cli.accounts import _resolve_client_target
-from hsync_server.cli.common import _fail, _require_valid_bucket
+from hsync_server.cli.common import SERVER_RUNNING_HINT, _fail, _require_valid_bucket
 
 bucket_cli_app = typer.Typer(name="bucket", help="Bucket and membership management.")
 
@@ -87,11 +87,17 @@ def bucket_delete(
 ) -> None:
     """Delete a bucket and all its contents."""
     from hsync_server.bucket_provisioning import delete_bucket
-    from hsync_server.exceptions import BucketNotFoundError
+    from hsync_server.exceptions import BucketNotFoundError, DeleteError
+    from hsync_server.instance_lock import ServerAlreadyRunningError, exclusive_state_access
 
     try:
-        delete_bucket(bucket, delete_files=not db_only)
-    except BucketNotFoundError as exc:
+        with exclusive_state_access():
+            delete_bucket(bucket, delete_files=not db_only)
+    except ServerAlreadyRunningError as exc:
+        _fail(f"{exc} {SERVER_RUNNING_HINT}")
+    except OSError as exc:
+        _fail(str(exc))
+    except (BucketNotFoundError, DeleteError) as exc:
         _fail(str(exc))
     typer.echo(f"Bucket deleted: {bucket}")
 

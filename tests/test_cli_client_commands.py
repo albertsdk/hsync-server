@@ -184,3 +184,23 @@ def test_remove_of_an_owner_requires_cascade() -> None:
     assert f"Deleted: {alice}" in cascaded.stdout
     assert get_auth_store().get_account(alice) is None
     assert not (Path(config.get_buckets_path()) / "photos").exists()
+
+
+def test_cascading_remove_refuses_while_a_server_is_serving() -> None:
+    from hsync_server.instance_lock import acquire_instance_lock, release_instance_lock
+
+    alice = _add("alice")
+    fd = acquire_instance_lock()
+    try:
+        cascade = runner.invoke(
+            cli.app, ["admin", "client", "remove", "--name", "alice", "--cascade"]
+        )
+        assert cascade.exit_code == 1
+        assert "already serving" in (cascade.output + cascade.stderr)
+        assert get_auth_store().get_account(alice) is not None
+
+        # Without --cascade no bucket state is dropped: it runs alongside.
+        plain = runner.invoke(cli.app, ["admin", "client", "remove", "--name", "alice"])
+        assert plain.exit_code == 0, plain.output
+    finally:
+        release_instance_lock(fd)

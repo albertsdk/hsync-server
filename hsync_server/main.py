@@ -58,6 +58,11 @@ from .constants import (
 from .error_handlers import register_exception_handlers
 from .hashes import register_sha256_cache_provider, set_sha256_hashes
 from .history_maintenance import run_periodic_prune
+from .instance_lock import (
+    ServerAlreadyRunningError,
+    acquire_instance_lock,
+    release_instance_lock,
+)
 from .middleware import (
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
@@ -79,12 +84,32 @@ from .state_maintenance import (
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
-    Built-in admin account, warm up server state.
+    Hold the single-process instance lock, then serve (see :func:`_serve`).
 
     Resolved during application startup (after env files have been loaded
     by the entry point) instead of at module-import time so that values
     reflect the effective runtime configuration.
     """
+    # First, before any state is read: a second serving process on the same
+    # state directory must fail here (see ``instance_lock``).
+    try:
+        instance_lock = acquire_instance_lock()
+    except ServerAlreadyRunningError as exc:
+        log.error(
+            f"{exc} The server runs as a single process: stop the other instance, "
+            "or give each instance its own HSYNC_STATE_DIR."
+        )
+        raise
+    try:
+        async with _serve():
+            yield
+    finally:
+        release_instance_lock(instance_lock)
+
+
+@asynccontextmanager
+async def _serve() -> AsyncIterator[None]:
+    """Built-in admin account, warm up server state, start background tasks."""
     start = time.time()
 
     # Create the built-in admin account (one is created if the table is empty).

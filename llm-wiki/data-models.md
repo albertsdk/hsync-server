@@ -24,7 +24,7 @@ process-local state and the installation SQLite store.
 | Per-bucket WS pools | `hsync_server/api/connection_manager.py::bucket_manager` | process memory | none (live connections) |
 | Tombstone stores (per bucket) | `tombstones.py` cache | process memory + SQLite | per-bucket DB `server/<bucket>.db` (`tombstones` table) |
 | Version stores (per bucket) | `versions.py` cache | process memory + SQLite | per-bucket DB `server/<bucket>.db` (`versions` table) |
-| Accounts + membership | `auth_store/` | SQLite | global `server/auth.db` (`clients`, `bucket_members` tables) |
+| Accounts + membership | `auth_store/` | SQLite | global `server/_auth.db` (`clients`, `bucket_members` tables) |
 
 The SHA-256 cache maps `sha256(filepath) -> (file_sha256, *content_identity)`: a
 cached digest is served only while the file's current identity
@@ -34,7 +34,7 @@ the entry is dropped and callers recompute (see
 
 ## Accounts and membership (`auth_store/`)
 
-Server-only tables on the global auth DB `server/auth.db` (not part of the
+Server-only tables on the global auth DB `server/_auth.db` (not part of the
 common `sqlstore` schema):
 
 - **`clients`** — `id` (PK, 21-alnum), `name` (UNIQUE, immutable), `role`
@@ -43,7 +43,11 @@ common `sqlstore` schema):
   `prior_key_hash`/`prior_expires_at` (grace rotation), `created_at`,
   `last_used_at`.
 - **`bucket_members`** — PK `(bucket, client_id)`, `role` (`owner`/`member`);
-  partial UNIQUE index enforces exactly one owner per bucket.
+  partial UNIQUE index enforces exactly one owner per bucket;
+  `idx_bucket_members_client` serves the per-account lookups (owned-bucket
+  quota, account deletion and its `ON DELETE CASCADE`). Deleting a bucket
+  removes these rows here and its sync state from the per-bucket DB
+  (`hsync_server/bucket_state.py::purge_bucket_state`).
 
 Two in-memory views carry the authentication result:
 
@@ -65,11 +69,14 @@ membership, transfer/reclaim, cascade delete, and the last-admin invariant.
 Single-statement writes run in autocommit; every explicit transaction uses `hsync-common` `hsync-common/hsync_common/models/sqlstore.py::sqlite_transaction`
 (`BEGIN IMMEDIATE`, rollback on any exception): the store shares one connection, so a
 transaction left open by a failed write would break every later write.
+Every read that decides a write (target existence, status, role, last-admin
+count) runs inside that write's transaction, so a concurrent admin CLI process
+cannot change the decision between the check and the write.
 
 The built-in admin's id (`hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`)
 is persisted in `clients.id`, embedded in its token and referenced by
 `bucket_members.client_id`; it is never minted by
-`credentials.py::mint_account_id`. Renaming it orphans an existing store:
+`hsync_server/auth_store/credentials.py::mint_account_id`. Renaming it orphans an existing store:
 `hsync_server/auth_store/accounts.py::AccountsMixin.bootstrap_admin` then reports "accounts but no
 built-in admin" and `hsync_server/cli/buckets.py::bucket_create` cannot resolve the owner.
 
@@ -143,7 +150,8 @@ root again.
 <buckets_path>/<bucket>/...            # real files (relative paths preserved)
 <buckets_path>/<bucket>/.hsynckeep     # sentinel keeping empty dirs alive
 <state_dir>/server/<bucket>.db      # versions + tombstones, one per bucket (ADR-0025)
-<state_dir>/server/auth.db          # accounts + membership (global)
+<state_dir>/server/_auth.db         # accounts + membership (global)
+<state_dir>/server/.server.lock     # single-process instance lock (hsync_server/instance_lock.py)
 <state_dir>/.hsyncnodeid               # reserved server node cid
 <state_dir>/history/<bucket>/<id>/...   # preserved bytes, ADR-0057
 <name>.part                            # in-progress resumable upload

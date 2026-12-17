@@ -51,7 +51,12 @@ from hsync_server.auth_store import (
     validate_name,
 )
 from hsync_server.bucket_provisioning import create_bucket
-from hsync_server.exceptions import FileOperationError, InvalidBucketNameError, ValidationError
+from hsync_server.exceptions import (
+    DeleteError,
+    FileOperationError,
+    InvalidBucketNameError,
+    ValidationError,
+)
 from hsync_server.maintenance import RestoreStatus, restore_entry
 from hsync_server.rate_limiter import RATE_LIMIT_ADMIN, limiter
 
@@ -166,7 +171,7 @@ async def create_client(
     expires_at = _parse_expiry(req.expires_at, req.valid_days)
 
     try:
-        account_id, token = store.create_account(req.name, req.role, expires_at)
+        account_id, token = await to_thread(store.create_account, req.name, req.role, expires_at)
     except ConflictError as e:
         return conflict_response(str(e))
     except ValueError as e:
@@ -194,7 +199,9 @@ async def rotate_key(
     expires_at = _parse_expiry(req.expires_at, req.valid_days)
 
     try:
-        token = store.rotate_key(client_id, grace_seconds=req.grace_seconds, expires_at=expires_at)
+        token = await to_thread(
+            store.rotate_key, client_id, grace_seconds=req.grace_seconds, expires_at=expires_at
+        )
     except TargetNotFoundError:
         return account_not_found_response()
 
@@ -283,11 +290,19 @@ async def delete_client(
 ) -> JSONResponse:
     """Delete an account. Use ?cascade=true to delete owned buckets."""
     try:
-        store.delete_account(client_id, cascade=cascade)
+        # A cascade waits on bucket locks and removes files: off the event loop.
+        await to_thread(store.delete_account, client_id, cascade=cascade)
     except TargetNotFoundError:
         return account_not_found_response()
     except ConflictError as e:
         return conflict_response(str(e))
+    except OSError as e:
+        # The account row is gone: its sockets must close regardless.
+        _close_ws_by_account(client_id)
+        log.error(f"Account {client_id} deleted with cascade failures: {e}")
+        raise DeleteError(
+            message=str(e), details={"client_id": client_id, "reason": type(e).__name__}
+        ) from None
 
     _close_ws_by_account(client_id)
 
@@ -436,7 +451,7 @@ async def restore_bucket_history_entry(
 
 
 def _close_ws_by_account(account_id: str) -> None:
-    """Close all WS connections for an account (best-effort, local worker)."""
+    """Close all WS connections for an account (best-effort)."""
     from hsync_server.api.connection_manager import bucket_manager
     from hsync_server.auth import _cache_evict_account
 

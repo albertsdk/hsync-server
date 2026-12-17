@@ -19,7 +19,6 @@ def _base_env(tmp_path: Path, args_file: Path) -> dict[str, str]:
         "HSYNC_HOST",
         "HSYNC_ALLOW_PLAINTEXT",
         "HSYNC_LOG_LEVEL",
-        "HSYNC_WORKERS",
         "HSYNC_TZ",
         "HSYNC_STARTUP_HEALTH_TIMEOUT",
         "HSYNC_UID",

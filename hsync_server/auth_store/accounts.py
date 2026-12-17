@@ -45,7 +45,7 @@ class AccountsMixin(AuthStoreBase):
 
         Returns the full token ``hs_<id>_<secret>`` when a secret was
         generated (env was absent), or ``None`` when the env secret was used
-        (silent) or the table was already populated.  Only the worker that
+        (silent) or the table was already populated.  Only the call that
         actually inserts returns a non-None generated token.
         """
         with self._lock:
@@ -76,7 +76,7 @@ class AccountsMixin(AuthStoreBase):
 
             try:
                 with sqlite_transaction(self.conn):
-                    # Re-check inside the transaction (race-safe multi-worker).
+                    # Re-check inside the transaction (race-safe against the admin CLI).
                     count = self.conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
                     if count > 0:
                         return None
@@ -294,7 +294,10 @@ class AccountsMixin(AuthStoreBase):
         new_hash = _hash_secret(new_secret)
         now = int(time.time())
 
-        with self._lock:
+        # The read and the write share one ``BEGIN IMMEDIATE``: a concurrent
+        # rotation (the admin CLI) cannot slip between them and have both
+        # derive the same generation and prior key.
+        with self._lock, sqlite_transaction(self.conn):
             row = self.conn.execute(
                 "SELECT key_hash, key_generation, key_expires_at FROM clients WHERE id = ?",
                 (account_id,),
@@ -315,39 +318,38 @@ class AccountsMixin(AuthStoreBase):
                 prior_hash = None
                 prior_expires = None
 
-            with sqlite_transaction(self.conn):
-                self.conn.execute(
-                    """
-                    UPDATE clients SET
-                      key_hash = ?, key_prefix = ?, key_generation = ?,
-                      key_expires_at = ?,
-                      prior_key_hash = ?, prior_expires_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        new_hash,
-                        _key_prefix(new_secret),
-                        new_gen,
-                        expires_at,
-                        prior_hash,
-                        prior_expires,
-                        account_id,
-                    ),
-                )
+            self.conn.execute(
+                """
+                UPDATE clients SET
+                  key_hash = ?, key_prefix = ?, key_generation = ?,
+                  key_expires_at = ?,
+                  prior_key_hash = ?, prior_expires_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_hash,
+                    _key_prefix(new_secret),
+                    new_gen,
+                    expires_at,
+                    prior_hash,
+                    prior_expires,
+                    account_id,
+                ),
+            )
 
         return f"{TOKEN_PREFIX}{account_id}_{new_secret}"
 
     def set_expiry(self, account_id: str, expires_at: int | None) -> None:
         """Set or clear (None) the active key expiry."""
         with self._lock:
-            row = self.conn.execute("SELECT 1 FROM clients WHERE id = ?", (account_id,)).fetchone()
-            if row is None:
-                raise TargetNotFoundError("Account not found.")
-            with sqlite_transaction(self.conn):
-                self.conn.execute(
-                    "UPDATE clients SET key_expires_at = ? WHERE id = ?",
-                    (expires_at, account_id),
-                )
+            # One statement: the existence check is its own row count, so an
+            # account deleted concurrently is reported, never silently "updated".
+            updated = self.conn.execute(
+                "UPDATE clients SET key_expires_at = ? WHERE id = ?",
+                (expires_at, account_id),
+            ).rowcount
+        if updated == 0:
+            raise TargetNotFoundError("Account not found.")
 
     def disable(self, account_id: str, *, force: bool = False) -> None:
         """Set status=disabled. Refuses if it would leave zero active admins."""
@@ -370,29 +372,22 @@ class AccountsMixin(AuthStoreBase):
             raise ConflictError(f"Cannot {action} the last active admin account.")
 
     def _set_status(self, account_id: str, status: str, *, force: bool = False) -> None:
-        with self._lock:
+        # Read, last-admin check and write share one ``BEGIN IMMEDIATE`` (race-safe
+        # against the admin CLI); a raise rolls it back.
+        with self._lock, sqlite_transaction(self.conn):
             row = self.conn.execute(
                 "SELECT role, status FROM clients WHERE id = ?", (account_id,)
             ).fetchone()
             if row is None:
                 raise TargetNotFoundError("Account not found.")
-
-            current_status = row["status"]
-            if current_status == status:
+            if row["status"] == status:
                 return  # idempotent
-
             if status == "disabled" and row["role"] == "admin" and not force:
-                with sqlite_transaction(self.conn):
-                    self._assert_not_last_active_admin("disable")
-                    self.conn.execute(
-                        "UPDATE clients SET status = 'disabled' WHERE id = ?",
-                        (account_id,),
-                    )
-            else:
-                self.conn.execute(
-                    "UPDATE clients SET status = ? WHERE id = ?",
-                    (status, account_id),
-                )
+                self._assert_not_last_active_admin("disable")
+            self.conn.execute(
+                "UPDATE clients SET status = ? WHERE id = ?",
+                (status, account_id),
+            )
 
     def delete_account(
         self, account_id: str, *, cascade: bool = False, force: bool = False
@@ -400,12 +395,18 @@ class AccountsMixin(AuthStoreBase):
         """Delete an account.
 
         Without ``cascade``: 409 if the account owns buckets.
-        With ``cascade``: deletes owned buckets (DB rows only; FS in a separate
-        step after commit — orphan dirs are reclaimable by admin).
+        With ``cascade``: deletes owned buckets (membership rows in the
+        transaction; their sync state and directories in a separate step after
+        commit — orphan dirs are reclaimable by admin). Every owned bucket is
+        attempted; ``OSError`` afterwards names the ones that could not be
+        removed (the account itself is already deleted).
         Refuses if it would leave zero active admins (unless ``force``).
         Last-admin check + deletion run in the same ``BEGIN IMMEDIATE``.
         """
-        with self._lock:
+        # Every read shares the deleting ``BEGIN IMMEDIATE``: a bucket the
+        # account starts owning concurrently can neither dodge the 409 guard nor
+        # lose its owner row silently to the cascade.
+        with self._lock, sqlite_transaction(self.conn):
             row = self.conn.execute(
                 "SELECT role, status FROM clients WHERE id = ?", (account_id,)
             ).fetchone()
@@ -422,21 +423,34 @@ class AccountsMixin(AuthStoreBase):
                     f"Account owns {len(owned)} bucket(s). Transfer ownership or use cascade=true."
                 )
 
-            with sqlite_transaction(self.conn):
-                # Re-check last-admin inside the transaction (race-safe).
-                if row["role"] == "admin" and row["status"] == "active" and not force:
-                    self._assert_not_last_active_admin("delete")
+            if row["role"] == "admin" and row["status"] == "active" and not force:
+                self._assert_not_last_active_admin("delete")
 
-                if cascade:
-                    for r in owned:
-                        self._delete_bucket_db(r["bucket"])
-                # ON DELETE CASCADE removes membership rows.
-                self.conn.execute("DELETE FROM clients WHERE id = ?", (account_id,))
+            if cascade:
+                for r in owned:
+                    self._delete_bucket_db(r["bucket"])
+            # ON DELETE CASCADE removes membership rows.
+            self.conn.execute("DELETE FROM clients WHERE id = ?", (account_id,))
 
-        # FS cleanup after DB commit (orphan dirs are reclaimable).
+        # State + FS cleanup after DB commit (orphan dirs are reclaimable). One
+        # bucket's failure must not leave the others' state behind.
         if cascade:
-            for r in owned:
-                self._delete_bucket_fs(r["bucket"])
+            failed = [r["bucket"] for r in owned if not self._remove_owned_bucket(r["bucket"])]
+            if failed:
+                raise OSError(
+                    "Account deleted, but the state or directory of bucket(s) "
+                    f"{', '.join(failed)} could not be removed."
+                )
+
+    def _remove_owned_bucket(self, bucket: str) -> bool:
+        """Purge a cascaded bucket's sync state and directory; False on failure."""
+        try:
+            self._purge_bucket_state(bucket)
+            self._delete_bucket_fs(bucket)
+        except OSError as exc:
+            log.error(f"Cascade delete of bucket {bucket!r} failed: {exc}", exc_info=True)
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Verify (called by auth.py)

@@ -81,18 +81,19 @@ class BucketsMixin(AuthStoreBase):
     # ------------------------------------------------------------------
 
     def _delete_bucket_db(self, bucket: str) -> None:
-        """Delete all DB rows for *bucket* (membership + buckets table + versions)."""
+        """Delete *bucket*'s membership rows (caller holds the transaction).
+
+        Its sync state lives in the per-bucket state DB, not here: see
+        :meth:`_purge_bucket_state`.
+        """
         self.conn.execute("DELETE FROM bucket_members WHERE bucket = ?", (bucket,))
-        # Delete from the lazy buckets table (name → folder_id).
-        row = self.conn.execute(
-            "SELECT folder_id FROM buckets WHERE bucket_name = ?", (bucket,)
-        ).fetchone()
-        if row is not None:
-            folder_id = row["folder_id"]
-            self.conn.execute("DELETE FROM versions WHERE folder_id = ?", (folder_id,))
-            self.conn.execute("DELETE FROM tombstones WHERE folder_id = ?", (folder_id,))
-            self.conn.execute("DELETE FROM folders WHERE folder_id = ?", (folder_id,))
-            self.conn.execute("DELETE FROM buckets WHERE bucket_name = ?", (bucket,))
+
+    @staticmethod
+    def _purge_bucket_state(bucket: str) -> None:
+        """Drop *bucket*'s versions, tombstones and rename journal."""
+        from hsync_server.bucket_state import purge_bucket_state
+
+        purge_bucket_state(bucket)
 
     @staticmethod
     def _delete_bucket_fs(bucket: str) -> None:
@@ -106,13 +107,14 @@ class BucketsMixin(AuthStoreBase):
             rmtree(bucket_dir)
 
     def delete_bucket_db(self, bucket: str) -> None:
-        """Delete all DB rows for *bucket* without touching the filesystem.
+        """Delete *bucket*'s membership and sync state, not its directory.
 
         Used to clean up "ghost" buckets: membership/versions rows that remain
-        in the DB while the bucket directory no longer exists on disk.
+        while the bucket directory no longer exists on disk.
         """
         with self._lock, sqlite_transaction(self.conn):
             self._delete_bucket_db(bucket)
+        self._purge_bucket_state(bucket)
 
     def delete_bucket(self, bucket: str) -> None:
         """Delete a bucket: DB rows + FS directory (admin only, checked by caller)."""

@@ -95,8 +95,10 @@ no existence leak.
    The same account may always reclaim its own CID.
 7. **Grace window**: a session opened with the *previous* key (rotation grace)
    is closed as soon as that window lapses, not only at the next rotation.
-8. **Revocation**: rotate-key (immediate) and disable close WS connections on
-   the local worker; other workers re-check on every frame, ping, and broadcast.
+8. **Revocation**: rotate-key (immediate) and disable through the API close the
+   account's WS connections at once; the same change made with the admin CLI
+   (a separate process) takes effect at the next frame, ping or broadcast, which
+   re-check the key.
 9. **CLI recovery**: `sudo hsync-server admin client rotate-key --name admin` on
    the server host (the packaged CLI runs as root, so it reads the root-only
    conffile and the service's database) recovers access without a token.

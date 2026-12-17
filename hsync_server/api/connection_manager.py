@@ -10,14 +10,13 @@ WebSocket connection management for HSYNC Server.
 - ``BucketConnectionManager``: per-bucket managers + global/per-IP slot caps.
 - ``bucket_manager``: process-wide singleton.
 
-The registry is in-memory per worker.  Cross-worker revocation is handled by
-re-checking the DB on every inbound frame, every ping, and before every
-broadcast (see ``events.py``).
+The registry is in-memory. Revocations made outside the API (the admin CLI)
+are picked up by re-checking the DB on every inbound frame, every ping, and
+before every broadcast (see ``events.py``).
 
-**Single-worker contract**: the server is deployed and supported as a single
-worker only. Presence counters (``BucketConnectionManager.presence_counts``)
-and broadcasts therefore always observe the authoritative registry — a
-multi-worker deployment would under-count ``connected``.
+One serving process owns the state directory (``hsync_server.instance_lock``),
+so presence counters (``BucketConnectionManager.presence_counts``) and
+broadcasts always observe the complete registry.
 """
 
 from __future__ import annotations
@@ -226,13 +225,9 @@ class BucketConnectionManager:
 
         ``total`` is the number of clients (accounts, non-admin) with bucket
         membership — the share as the central registry defines it. ``connected``
-        is the number of those accounts with a live WebSocket on this worker.
+        is the number of those accounts with a live WebSocket.
         Admins are operators, not share members: they are excluded from both
         counters.
-
-        Correct only under the supported single-worker deployment (see the
-        module docstring); in a multi-worker setup ``connected`` would only
-        count this worker's sockets.
         """
         store = get_auth_store()
         member_ids = store.get_share_member_ids(bucket)
@@ -273,7 +268,7 @@ class BucketConnectionManager:
     def close_by_account(
         self, account_id: str, *, code: int = 4003, reason: str = "Authentication revoked"
     ) -> None:
-        """Close all connections for *account_id* across all buckets (local worker)."""
+        """Close all connections for *account_id* across all buckets."""
         for bucket, manager in list(self.buckets.items()):
             self._close_account_in_bucket(account_id, bucket, manager, code=code, reason=reason)
         self._prune_empty_managers()

@@ -187,10 +187,13 @@ account still receive the bucket's events independently.
   transaction.
 - **Cascade account delete:** deleting an account with `cascade=true` also
   deletes the buckets it owns; its memberships as a member are removed. Without
-  `cascade`, deletion is refused (409) if the account owns buckets.
+  `cascade`, deletion is refused (409) if the account owns buckets. If an owned
+  bucket cannot be removed, the account is still deleted and the other buckets
+  are still removed; the request fails (500) naming the buckets left behind, so
+  you can delete them with `admin bucket delete`.
 - **Last active admin:** the API refuses (409) any operation that would leave
-  zero active admins. The count is checked inside `BEGIN IMMEDIATE` to avoid
-  races between workers.
+  zero active admins. The count is checked inside `BEGIN IMMEDIATE`, so a
+  concurrent admin CLI command cannot race it.
 - **Disabled account:** membership is preserved; access returns on re-enable. A
   disabled owner cannot manage the bucket until re-enabled or until an admin
   transfers ownership.
@@ -394,6 +397,13 @@ sudo hsync-server admin bucket revoke --bucket BUCKET --client CLIENT_NAME
 sudo hsync-server admin bucket set-owner --bucket BUCKET --client laptop
 ```
 
+`admin bucket delete` and `admin client remove --cascade` drop the sync history
+of the deleted buckets, which the running server keeps in memory. They refuse
+while the server is serving the same state directory: delete through the REST
+API instead (`DELETE /api/v1/buckets/BUCKET`, or the account delete endpoint
+with `cascade=true`), or stop the server first. Every other `admin` command runs
+alongside the server.
+
 ### Recovery
 
 ```bash
@@ -428,7 +438,8 @@ Status codes and WebSocket close codes with their meanings are listed in
 2. **Timing-safe:** verifying a nonexistent account runs a "dummy" scrypt of
    identical cost to a real verification.
 3. **No secrets in logs:** only `key_prefix` plus id/name.
-4. **Immediate revocation:** rotate/disable close WS on the local worker; other
-   workers re-verify on every frame, ping and broadcast.
+4. **Immediate revocation:** rotate/disable through the API close the account's
+   WS at once; a change made with the admin CLI is picked up at the next frame,
+   ping or broadcast, which re-verify the key.
 5. **Last admin protected:** the API cannot leave zero active admins.
 6. **Token not recoverable:** shown once, never persisted in plaintext.

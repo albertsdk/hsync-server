@@ -37,7 +37,6 @@ from hsync_server.config import (
     get_ssl_certfile,
     get_ssl_enabled,
     get_ssl_keyfile,
-    get_workers,
     load_env_file,
 )
 from hsync_server.constants import HSYNC_VERSION, SYSTEM_CONFIG_FILE
@@ -444,11 +443,8 @@ def main(
                 "unauthenticated callers: set HSYNC_ENABLE_DOCS=false in production."
             )
 
-    # Auto-reload (dev mode) and multiple workers are mutually exclusive in
-    # uvicorn: reload always runs single-process. Honor HSYNC_WORKERS only when
-    # reload is off, mirroring the Docker entrypoint's --workers behavior.
+    # One serving process (see ``instance_lock``): no ``workers`` argument.
     reload_enabled = get_reload()
-    effective_workers = None if reload_enabled else get_workers()
 
     uvicorn.run(
         "hsync_server.main:app",
@@ -456,7 +452,6 @@ def main(
         port=effective_port,
         log_level=effective_log_level,
         reload=reload_enabled,
-        workers=effective_workers,
         # No ``Server: uvicorn``: the header identifies the stack to every probe
         # and is consumed by no client.
         server_header=False,

@@ -3,7 +3,7 @@
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from os import lstat, replace
 from pathlib import Path
 
@@ -29,9 +29,13 @@ _pending: set[str] = set()
 
 @contextmanager
 def _transaction(db: StateDb) -> Iterator[None]:
-    with db.transaction():
-        if not db.conn.in_transaction:
-            raise OSError("Could not reserve the rename transaction")
+    # A BEGIN that cannot reserve the DB (busy timeout) is reported like any
+    # other filesystem refusal; errors raised by the body propagate unchanged.
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(db.transaction())
+        except sqlite3.OperationalError as exc:
+            raise OSError("Could not reserve the rename transaction") from exc
         yield
 
 
@@ -99,8 +103,8 @@ def _reserve(
 
     ``sqlite3`` failures are translated to ``OSError`` so the rename endpoint
     reports them exactly like any other filesystem refusal. A taken slot is
-    never settled from here: the row may belong to a rename still in flight in
-    another worker, and settling it would race that move.
+    never settled from here: it is left to :func:`retry_pending_rename`, which
+    settles it against the filesystem.
     """
     try:
         with _transaction(db):
@@ -120,12 +124,31 @@ def _reserve(
                 ),
             )
     except sqlite3.IntegrityError as exc:
-        # The single per-bucket journal slot is taken: a concurrent rename in
-        # another worker owns it, or a crashed worker left it behind (settled
-        # when that worker restarts). The caller may retry.
+        # The single per-bucket journal slot is taken by a rename that could
+        # not be settled yet (settled on the next access or at startup). The
+        # caller may retry.
         raise OSError("A rename is already pending for this bucket") from exc
     except sqlite3.Error as exc:
         raise OSError(f"Could not journal the rename: {exc}") from exc
+
+
+def forget_pending_rename(bucket: str, db: StateDb | None) -> None:
+    """Forget *bucket*'s rename journal on bucket deletion.
+
+    *db* is the shared state DB holding the journal row, or ``None`` when the
+    bucket's own DB file is removed with it. The in-memory retry flag is always
+    dropped: a bucket re-created under the same name must not settle a journal
+    its fresh DB does not have.
+    """
+    _pending.discard(bucket)
+    if db is None:
+        return
+    with _transaction(db):
+        table = db.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_rename'"
+        ).fetchone()
+        if table is not None:
+            db.conn.execute("DELETE FROM pending_rename WHERE bucket=?", (bucket,))
 
 
 def move_and_record(
@@ -172,9 +195,9 @@ def recover_pending_renames(buckets_root: str) -> None:
                 ).fetchone():
                     continue
         except sqlite3.Error as exc:
-            # Another worker settling its own row holds the write lock, or the
-            # file is briefly unreadable. Recovery must never keep a worker from
-            # starting; the row's owner settles it.
+            # Another process (the admin CLI) holds the write lock, or the file
+            # is briefly unreadable. Recovery must never keep the server from
+            # starting; the next start settles the row.
             log.warning(f"Cannot inspect the rename journal of {directory.name}: {exc}")
             continue
         _pending.add(directory.name)

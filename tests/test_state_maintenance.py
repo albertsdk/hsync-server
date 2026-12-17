@@ -48,22 +48,6 @@ class TestVacuumOnStartup:
             mock_vacuum.assert_not_called()
 
 
-class TestVacuumLock:
-    def test_lock_is_exclusive_and_releasable(self, tmp_path):
-        db = tmp_path / "photos.db"
-        fd = sm._acquire_vacuum_lock(db)
-        assert fd is not None
-        try:
-            # A second acquisition in the same process must fail while held.
-            assert sm._acquire_vacuum_lock(db) is None
-        finally:
-            sm._release_vacuum_lock(fd)
-        # After release the lock is reacquirable.
-        fd2 = sm._acquire_vacuum_lock(db)
-        assert fd2 is not None
-        sm._release_vacuum_lock(fd2)
-
-
 class TestCloseSharedState:
     """The process-wide SQLite handles are released on shutdown (ADR-0025)."""
 

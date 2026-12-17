@@ -10,9 +10,8 @@ over ``total`` clients (accounts with bucket membership). Admins are operators,
 not share members, so they are excluded from both counters — the same source of
 truth the WebSocket ``presence`` broadcast frame uses.
 
-The counts come from the in-process connection registry, valid only under the
-supported single-worker deployment (see
-``hsync_server.api.connection_manager``).
+The counts come from the in-process connection registry, complete because one
+process serves the state directory (see ``hsync_server.instance_lock``).
 """
 
 from typing import Annotated

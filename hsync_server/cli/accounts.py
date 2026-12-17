@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from hsync_server.cli.common import _exit_account_not_found, _fail
+from hsync_server.cli.common import SERVER_RUNNING_HINT, _exit_account_not_found, _fail
 from hsync_server.constants import ACCOUNT_ID_LEN
 
 if TYPE_CHECKING:
@@ -205,11 +206,18 @@ def client_remove(
 ) -> None:
     """Delete an account."""
     from hsync_server.auth_store import ConflictError, TargetNotFoundError, get_auth_store
+    from hsync_server.instance_lock import ServerAlreadyRunningError, exclusive_state_access
 
     aid = _resolve_account_id(name, account_id)
     store = get_auth_store()
     try:
-        store.delete_account(aid, cascade=cascade, force=force)
+        # Only a cascade drops bucket state the serving process caches.
+        with exclusive_state_access() if cascade else nullcontext():
+            store.delete_account(aid, cascade=cascade, force=force)
+    except ServerAlreadyRunningError as exc:
+        _fail(f"{exc} {SERVER_RUNNING_HINT}")
+    except OSError as exc:
+        _fail(str(exc))
     except TargetNotFoundError:
         _exit_account_not_found()
     except ConflictError as e:

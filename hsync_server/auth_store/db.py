@@ -26,7 +26,7 @@ class AuthStoreBase:
 
     The mixins call these through ``self`` on the composed :class:`AuthStore`;
     ``DbMixin`` provides the implementations (``BucketsMixin`` provides the
-    bucket-deletion pair).  Declaring them once here lets mypy type-check each
+    bucket-deletion helpers).  Declaring them once here lets mypy type-check each
     mixin in isolation.
     """
 
@@ -46,6 +46,10 @@ class AuthStoreBase:
 
     @staticmethod
     def _delete_bucket_fs(bucket: str) -> None:
+        raise NotImplementedError
+
+    @staticmethod
+    def _purge_bucket_state(bucket: str) -> None:
         raise NotImplementedError
 
 
@@ -76,6 +80,11 @@ CREATE TABLE IF NOT EXISTS bucket_members (
 -- Exactly one owner per bucket (partial unique index).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bucket_owner
   ON bucket_members (bucket) WHERE role = 'owner';
+
+-- Per-account lookups (owned-bucket quota and listing, account deletion and
+-- its ON DELETE CASCADE): the primary key leads with bucket and cannot serve them.
+CREATE INDEX IF NOT EXISTS idx_bucket_members_client
+  ON bucket_members (client_id);
 """
 
 

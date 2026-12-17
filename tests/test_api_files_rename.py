@@ -460,3 +460,34 @@ async def test_a_taken_journal_slot_fails_without_touching_the_source(
     assert response.status_code == 500
     assert (root / "old").read_bytes() == b"payload"
     assert not (root / "new").exists()
+
+
+class TestRenameJournalTransaction:
+    def test_a_busy_db_is_reported_as_an_os_error(self, tmp_path):
+        from hsync_common.models.sqlstore import StateDb
+
+        path = tmp_path / "journal.db"
+        holder = StateDb(path)
+        waiter = StateDb(path)
+        try:
+            waiter.conn.execute("PRAGMA busy_timeout=0")
+            holder.begin_immediate()
+            with pytest.raises(OSError, match="Could not reserve"):
+                with rename_state._transaction(waiter):
+                    pytest.fail("the body must not run without the reservation")
+        finally:
+            holder.rollback()
+            holder.close()
+            waiter.close()
+
+    def test_body_errors_propagate_unchanged(self, tmp_path):
+        from hsync_common.models.sqlstore import StateDb
+
+        db = StateDb(tmp_path / "journal.db")
+        try:
+            with pytest.raises(ZeroDivisionError):
+                with rename_state._transaction(db):
+                    raise ZeroDivisionError
+            assert not db.conn.in_transaction
+        finally:
+            db.close()

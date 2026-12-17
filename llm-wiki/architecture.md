@@ -3,13 +3,17 @@
 Single FastAPI process. REST for file transfer + bucket management; WebSocket for
 real-time event fan-out. Bucket **bytes** are directories on disk; causal
 versions, tombstones, and accounts live in SQLite: one DB per bucket
-(`server/<bucket>.db`) plus a global `auth.db` (ADR-0025).
+(`server/<bucket>.db`) plus a global `_auth.db` (ADR-0025).
 
 ## Admin bootstrap (`main.py`)
 
 `app = FastAPI(...)` (`hsync_server/main.py::app`) with a `lifespan` (`hsync_server/main.py::lifespan`) that
-creates the built-in admin account (via `auth_store.bootstrap_admin`) and preloads the
-SHA-256 cache via `set_sha256_hashes` (`hsync_server/main.py::lifespan` → `hsync_server/hashes.py::set_sha256_hashes`).
+first takes the single-process instance lock
+(`hsync_server/instance_lock.py::acquire_instance_lock`; a second serving
+process on the same state directory fails here), then runs
+`hsync_server/main.py::_serve`: it creates the built-in admin account (via
+`auth_store.bootstrap_admin`) and preloads the SHA-256 cache via
+`set_sha256_hashes` (`hsync_server/main.py::_serve` → `hsync_server/hashes.py::set_sha256_hashes`).
 Without `HSYNC_ADMIN_KEY`, `hsync_server/auth_store/accounts.py::AuthStore.bootstrap_admin`
 delivers the generated token on stderr only for a TTY; otherwise it writes
 `<state_dir>/builtin_admin_token` (mode 0600), so it never reaches a captured
@@ -97,7 +101,7 @@ bucket. Empty dirs are kept alive by a sentinel file (`hsync_server/api/file_uti
 partial uploads use the `.part` suffix (common `constants.py`), and deletions leave
 tombstones (`tombstones.py`). Causal versions/tombstones live in per-bucket DBs
 `get_state_dir()/server/<bucket>.db` (ADR-0025); accounts and bucket membership
-live in the global `server/auth.db` via the server-only `clients`/`bucket_members` tables
+live in the global `server/_auth.db` via the server-only `clients`/`bucket_members` tables
 (`auth_store/`). The SHA-256 cache is an in-memory bounded LRU, rebuilt at startup.
 
 ## Build & packaging
@@ -136,7 +140,7 @@ conffile are packaged from the deb payload, and an RPM erase keeps the data and
 the `_hsync-server` user (there is no `purge` equivalent). `ENTRY_POINT` is
 `hsync_server/__main__.py`; the console entry point is `run()`
 (`hsync_server/__main__.py::run`), and the command tree lives in
-`hsync_server/cli/` (`registry.py::app`, one module per command group). The
+`hsync_server/cli/` (`hsync_server/cli/registry.py::app`, one module per command group). The
 frozen app exposes the same CLI as `python -m hsync_server`.
 
 `deb-all`, `rpm-all` and `rpi` need Docker with `qemu-user-static` binfmt

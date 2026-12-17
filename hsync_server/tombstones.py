@@ -41,6 +41,7 @@ __all__ = [
     "deletion_marker_snapshot",
     "deletion_vclock",
     "destination_mutation_since",
+    "evict_store",
     "get_tombstone_store",
     "record_deletion",
     "record_deletion_tree",
@@ -173,6 +174,11 @@ def record_deletion_tree(
                     raise
                 log.debug(f"Could not record tombstone for {child}: {e}")
     return recorded
+
+
+def evict_store(bucket: str) -> None:
+    """Drop *bucket*'s cached store; the next use reloads it from its DB."""
+    _registry.evict(bucket)
 
 
 def reset_cache() -> None:

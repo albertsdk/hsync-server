@@ -19,42 +19,32 @@ from hsync_server.constants import HSYNC_VERSION
 runner = CliRunner()
 
 
-def _patches(*, reload: bool, workers: int):
+def _patches(*, reload: bool):
     """Common patch context for invoking main() without starting a server."""
     return (
         patch.object(cli.uvicorn, "run"),
         patch.object(cli, "setup_logging", return_value=MagicMock()),
         patch.object(cli, "get_ssl_config", return_value={}),
         patch.object(cli, "get_reload", return_value=reload),
-        patch.object(cli, "get_workers", return_value=workers),
     )
 
 
-class TestWorkersReloadParity:
-    def test_workers_honored_when_reload_off(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=3)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+class TestSingleProcess:
+    @pytest.mark.parametrize("reload", [False, True])
+    def test_uvicorn_runs_one_process(self, reload):
+        run_p, log_p, ssl_p, reload_p = _patches(reload=reload)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
-        assert kwargs["reload"] is False
-        assert kwargs["workers"] == 3
-
-    def test_workers_forced_none_when_reload_on(self):
-        """reload and workers>1 are mutually exclusive in uvicorn."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=True, workers=4)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
-            result = runner.invoke(cli.app, [])
-        assert result.exit_code == 0
-        _, kwargs = mock_run.call_args
-        assert kwargs["reload"] is True
-        assert kwargs["workers"] is None
+        assert kwargs["reload"] is reload
+        assert "workers" not in kwargs
 
 
 class TestStartupOptions:
     def test_custom_port_passed_to_uvicorn(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--port", "9123"])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
@@ -62,24 +52,24 @@ class TestStartupOptions:
 
     def test_default_host_is_loopback(self):
         """Exposing the API on a routable interface is an explicit decision."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
         assert kwargs["host"] == "127.0.0.1"
 
     def test_custom_host_passed_to_uvicorn(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "127.0.0.1"])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
         assert kwargs["host"] == "127.0.0.1"
 
     def test_host_port_shorthand_sets_host_and_port(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "127.0.0.1:9124"])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
@@ -87,8 +77,8 @@ class TestStartupOptions:
         assert kwargs["port"] == 9124
 
     def test_ipv6_host_is_passed_unbracketed(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "[::1]:9124"])
         assert result.exit_code == 0
         _, kwargs = mock_run.call_args
@@ -96,21 +86,20 @@ class TestStartupOptions:
         assert kwargs["port"] == 9124
 
     def test_host_port_and_port_flag_are_mutually_exclusive(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "127.0.0.1:9124", "--port", "9124"])
         assert result.exit_code != 0
         assert "not both" in result.output
         mock_run.assert_not_called()
 
     def test_ssl_enabled_branch(self):
-        run_p, log_p, _, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, _, reload_p = _patches(reload=False)
         with (
             run_p as mock_run,
             log_p,
             patch.object(cli, "get_ssl_config", return_value={"ssl_certfile": "/c.pem"}),
             reload_p,
-            workers_p,
         ):
             result = runner.invoke(cli.app, ["--ssl"])
         assert result.exit_code == 0
@@ -118,8 +107,8 @@ class TestStartupOptions:
 
     def test_ssl_disabled_warning_mentions_https_only_clients(self):
         """The warning must say clients cannot connect without TLS or a proxy."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p, log_p as mock_log, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p, log_p as mock_log, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 0
@@ -128,8 +117,8 @@ class TestStartupOptions:
 
     def test_uvicorn_server_header_disabled(self):
         """uvicorn must not stamp ``Server: uvicorn`` on responses."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 0
@@ -138,13 +127,12 @@ class TestStartupOptions:
 
     def test_docs_on_public_bind_warns(self):
         """API docs on a wildcard bind map the whole API to a remote caller."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
         with (
             run_p,
             log_p as mock_log,
             ssl_p,
             reload_p,
-            workers_p,
             patch.object(cli, "get_allow_plaintext", return_value=True),
             patch.object(cli, "get_settings", return_value=MagicMock(enable_docs=True)),
         ):
@@ -156,13 +144,12 @@ class TestStartupOptions:
 
     def test_docs_on_loopback_bind_does_not_warn(self):
         """A loopback-only bind keeps the docs warning silent."""
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
         with (
             run_p,
             log_p as mock_log,
             ssl_p,
             reload_p,
-            workers_p,
             patch.object(cli, "get_settings", return_value=MagicMock(enable_docs=True)),
         ):
             result = runner.invoke(cli.app, ["--host", "127.0.0.1"])
@@ -176,8 +163,8 @@ class TestPlaintextExposureGuard:
     """A cleartext API on a routable interface is refused unless opted in."""
 
     def test_plaintext_on_wildcard_bind_is_refused(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "0.0.0.0"])
 
         assert result.exit_code == 1
@@ -187,13 +174,12 @@ class TestPlaintextExposureGuard:
         mock_run.assert_not_called()
 
     def test_plaintext_on_wildcard_bind_is_allowed_with_the_opt_in(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
         with (
             run_p as mock_run,
             log_p,
             ssl_p,
             reload_p,
-            workers_p,
             patch.object(cli, "get_allow_plaintext", return_value=True),
         ):
             result = runner.invoke(cli.app, ["--host", "0.0.0.0"])
@@ -203,13 +189,12 @@ class TestPlaintextExposureGuard:
         assert kwargs["host"] == "0.0.0.0"
 
     def test_tls_on_wildcard_bind_is_allowed(self):
-        run_p, log_p, _, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, _, reload_p = _patches(reload=False)
         with (
             run_p as mock_run,
             log_p,
             patch.object(cli, "get_ssl_config", return_value={"ssl_certfile": "/c.pem"}),
             reload_p,
-            workers_p,
         ):
             result = runner.invoke(cli.app, ["--host", "0.0.0.0", "--ssl"])
 
@@ -217,8 +202,8 @@ class TestPlaintextExposureGuard:
         mock_run.assert_called_once()
 
     def test_plaintext_on_loopback_is_allowed(self):
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, ["--host", "127.0.0.1"])
 
         assert result.exit_code == 0
@@ -229,8 +214,8 @@ class TestPlaintextExposureGuard:
         monkeypatch.setenv("HSYNC_HOST", "0.0.0.0")
         monkeypatch.setenv("HSYNC_ALLOW_PLAINTEXT", "true")
         server_config.get_settings.cache_clear()
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 0
@@ -293,9 +278,9 @@ class TestStartupFailures:
             "setup_logging",
             MagicMock(side_effect=PermissionError(13, "Permission denied")),
         )
-        run_p, _log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, _log_p, ssl_p, reload_p = _patches(reload=False)
 
-        with run_p as mock_run, ssl_p, reload_p, workers_p:
+        with run_p as mock_run, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 1
@@ -363,9 +348,9 @@ class TestPackagedConfig:
             "_load_system_env_file",
             MagicMock(side_effect=PermissionError(13, "Permission denied")),
         )
-        run_p, _log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, _log_p, ssl_p, reload_p = _patches(reload=False)
 
-        with run_p as mock_run, ssl_p, reload_p, workers_p:
+        with run_p as mock_run, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 1
@@ -391,9 +376,9 @@ class TestPackagedConfig:
             MagicMock(side_effect=PermissionError(13, "Permission denied")),
         )
         monkeypatch.setattr(server_config, "get_buckets_path", lambda: str(tmp_path))
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
 
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 0, result.output + result.stderr
@@ -417,9 +402,9 @@ class TestPackagedConfig:
         """No lifespan traceback: the storage root is validated before uvicorn runs."""
         missing = str(tmp_path / "absent-buckets")
         monkeypatch.setattr(server_config, "get_buckets_path", lambda: missing)
-        run_p, log_p, ssl_p, reload_p, workers_p = _patches(reload=False, workers=1)
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
 
-        with run_p as mock_run, log_p, ssl_p, reload_p, workers_p:
+        with run_p as mock_run, log_p, ssl_p, reload_p:
             result = runner.invoke(cli.app, [])
 
         assert result.exit_code == 1
@@ -508,6 +493,24 @@ class TestAdminBucketCli:
         assert not (Path(get_buckets_path()) / "photos").exists()
         store = get_auth_store()
         assert store.get_owner("photos") is None
+
+    def test_bucket_delete_refuses_while_a_server_is_serving(self):
+        """The serving process caches the bucket state the delete would drop."""
+        from pathlib import Path
+
+        from hsync_server.config import get_buckets_path
+        from hsync_server.instance_lock import acquire_instance_lock, release_instance_lock
+
+        runner.invoke(cli.app, ["admin", "bucket", "create", "--bucket", "photos"])
+        fd = acquire_instance_lock()
+        try:
+            result = runner.invoke(cli.app, ["admin", "bucket", "delete", "--bucket", "photos"])
+        finally:
+            release_instance_lock(fd)
+        assert result.exit_code == 1
+        assert "already serving" in result.output
+        assert "REST API" in result.output
+        assert (Path(get_buckets_path()) / "photos").is_dir()
 
     def test_bucket_delete_missing_fails(self):
         """Deleting a non-existent bucket fails with exit code 1."""

@@ -47,7 +47,6 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   `get_port` (`hsync_server/config.py::get_port`),
   `get_host` (`hsync_server/config.py::get_host`) / `get_allow_plaintext`
   (`hsync_server/config.py::get_allow_plaintext`),
-  `get_workers` (`hsync_server/config.py::get_workers`),
   `get_buckets_path` (`hsync_server/config.py::get_buckets_path`),
   `get_state_dir` (`hsync_server/config.py::get_state_dir`),
   `get_admin_key` (`hsync_server/config.py::get_admin_key`), `get_max_upload_size` (`hsync_server/config.py::get_max_upload_size`),
@@ -79,7 +78,7 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   `tests/conftest.py::no_tests_touch_real_repo_state` fails a test that writes to
   the checkout's `state/` tree or `buckets/` anyway.
 - Admin-key validity (64 lowercase hex) enforced by a field_validator at load
-  time; the `lifespan` creates the built-in admin account (`hsync_server/main.py::lifespan`).
+  time; the `lifespan` creates the built-in admin account (`hsync_server/main.py::_serve`).
 - Response disclosure: `expose_version_headers` (`hsync_server/config.py::Settings.expose_version_headers`
   → `HSYNC_EXPOSE_VERSION_HEADERS`, default `false`) gates the
   `X-Server-Version`/`X-Protocol-Version` headers in `VersionMiddleware`; protocol
@@ -197,7 +196,7 @@ lookups here, the map is read from anyio worker threads while the event loop
 mutates it, and the LRU touch/eviction are compound operations.
 `register_sha256_cache_provider`
 (`hsync_server/hashes.py::register_sha256_cache_provider`, called from
-`hsync_server/main.py::lifespan` before the preload) installs this cache as
+`hsync_server/main.py::_serve` before the preload) installs this cache as
 hsync-common's `File.get` provider, so the file listing reads the preloaded
 digests (fresh on `mtime_ns`/`size`) instead of hashing into hsync-common's
 separate 10k LRU. The listing's `(size, sha256sum)` pairs are coherent by
@@ -211,7 +210,7 @@ that attributes a digest to bytes it did not just read (e.g.
 the destination from the source's metadata) is only as trustworthy as that
 attribution; every write path here publishes atomically and owns the bytes it
 stores. `set_sha256_hashes`
-(`hsync_server/hashes.py::set_sha256_hashes`) walks the buckets tree at startup (called from `hsync_server/main.py::lifespan`) for fast
+(`hsync_server/hashes.py::set_sha256_hashes`) walks the buckets tree at startup (called from `hsync_server/main.py::_serve`) for fast
 duplicate detection without recompute. `del_sha256_hash` (`hsync_server/hashes.py::del_sha256_hash`) removes an
 entry.
 
@@ -517,7 +516,7 @@ rules live in one module and every front-end applies the same ones:
   sweeps immediately and then every `SWEEP_INTERVAL_S`
   (`hsync_server/history_maintenance.py::SWEEP_INTERVAL_S`, one day), running the
   prune in a worker thread and logging a failure instead of ending the loop. It is
-  started and cancelled by the `lifespan` (`hsync_server/main.py::lifespan`), next
+  started and cancelled by the `lifespan` (`hsync_server/main.py::_serve`), next
   to the incremental vacuum task.
 
 ## State-DB maintenance (`state_maintenance.py`)
@@ -528,18 +527,15 @@ linger (ADR-0025, `auto_vacuum=INCREMENTAL`):
 - `vacuum_on_startup()` / `vacuum_on_shutdown()` (`hsync_server/state_maintenance.py::vacuum_on_startup` / `hsync_server/state_maintenance.py::vacuum_on_shutdown`) run a
   full `VACUUM` at the process boundaries via `hsync_common`
   `vacuum_state_db` — safe because no request is in flight. Wired in the
-  `lifespan` (`hsync_server/main.py::lifespan`). Two deployment guards keep them
-  cheap: the startup VACUUM is **gated on `state_db_freelist_count`**
-  (`_STARTUP_VACUUM_MIN_FREELIST_PAGES`, `hsync_server/state_maintenance.py::_STARTUP_VACUUM_MIN_FREELIST_PAGES`, skipped on clean restarts), and the
-  boundary VACUUM is **single-flight across uvicorn workers** via a
-  non-blocking `flock` on a sidecar lock file (`_acquire_vacuum_lock`,
-  `hsync_server/state_maintenance.py::_acquire_vacuum_lock`).
+  `lifespan` (`hsync_server/main.py::_serve`). The startup VACUUM is **gated on
+  `state_db_freelist_count`** (`hsync_server/state_maintenance.py::_STARTUP_VACUUM_MIN_FREELIST_PAGES`,
+  skipped on clean restarts); the single serving process
+  (`hsync_server/instance_lock.py`) makes it the only one vacuuming.
 - `run_periodic_incremental_vacuum(stop)` (`hsync_server/state_maintenance.py::run_periodic_incremental_vacuum`) is an
-  asyncio task started in the lifespan (`hsync_server/main.py::lifespan`) that runs
+  asyncio task started in the lifespan (`hsync_server/main.py::_serve`) that runs
   `incremental_vacuum_state_db` (bounded `INCREMENTAL_VACUUM_PAGES`) every
   `INCREMENTAL_VACUUM_INTERVAL_S`, offloaded to a worker thread so the event
-  loop never blocks; cancelled on shutdown (`hsync_server/main.py::lifespan`). Idempotent and
-  bounded, so one per uvicorn worker is safe.
+  loop never blocks; cancelled on shutdown (`hsync_server/main.py::_serve`).
 
 > User-facing config reference (env vars, defaults): `../docs/` (architecture +
 > deployment sections).

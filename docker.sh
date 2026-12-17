@@ -48,7 +48,6 @@ STARTUP_HEALTH_TIMEOUT="${HSYNC_STARTUP_HEALTH_TIMEOUT:-30}"
 # Default environment variables
 export HSYNC_PORT="${HSYNC_PORT:-9753}"
 export HSYNC_LOG_LEVEL="${HSYNC_LOG_LEVEL:-info}"
-export HSYNC_WORKERS="${HSYNC_WORKERS:-1}"
 export HSYNC_ADMIN_KEY="${HSYNC_ADMIN_KEY:-}"
 export HSYNC_TZ="${HSYNC_TZ:-UTC}"
 
@@ -139,7 +138,6 @@ ${BOLD}Options:${RESET}
 ${BOLD}Environment Variables:${RESET}
     HSYNC_PORT        Server port (default: 9753)
     HSYNC_LOG_LEVEL   Log level: debug, info, warning, error (default: info)
-    HSYNC_WORKERS     Number of workers (default: 1)
     HSYNC_ADMIN_KEY   Built-in admin secret (64 lowercase hex characters)
     HSYNC_TZ          Timezone in IANA format (default: UTC)
     HSYNC_VERSION     Image tag version (default: 1.0.0)
@@ -243,11 +241,9 @@ cmd_start() {
             log_info "Using environment file ${ENV_FILE}"
             env_port="$(get_env_file_value HSYNC_PORT || true)"
             env_log_level="$(get_env_file_value HSYNC_LOG_LEVEL || true)"
-            env_workers="$(get_env_file_value HSYNC_WORKERS || true)"
             env_tz="$(get_env_file_value HSYNC_TZ || true)"
             [[ -n "${env_port}" ]] && HSYNC_PORT="${env_port}"
             [[ -n "${env_log_level}" ]] && HSYNC_LOG_LEVEL="${env_log_level}"
-            [[ -n "${env_workers}" ]] && HSYNC_WORKERS="${env_workers}"
             [[ -n "${env_tz}" ]] && HSYNC_TZ="${env_tz}"
         else
             log_error "Environment file not found: ${ENV_FILE}"
@@ -303,7 +299,6 @@ cmd_start() {
         docker_args+=(
             -e "HSYNC_PORT=${HSYNC_PORT}"
             -e "HSYNC_LOG_LEVEL=${HSYNC_LOG_LEVEL}"
-            -e "HSYNC_WORKERS=${HSYNC_WORKERS}"
             -e "HSYNC_TZ=${HSYNC_TZ}"
         )
     fi
@@ -349,7 +344,7 @@ cmd_start() {
     local scheme
     scheme="$(health_scheme)"
 
-    log_info "Port: ${HSYNC_PORT}, Workers: ${HSYNC_WORKERS}, Log Level: ${HSYNC_LOG_LEVEL}, TZ: ${HSYNC_TZ}"
+    log_info "Port: ${HSYNC_PORT}, Log Level: ${HSYNC_LOG_LEVEL}, TZ: ${HSYNC_TZ}"
     log_info "Data: ${DATA_DIR}"
 
     if [[ "${STARTUP_HEALTH_TIMEOUT}" =~ ^[0-9]+$ ]] && (( STARTUP_HEALTH_TIMEOUT > 0 )); then

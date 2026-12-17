@@ -47,11 +47,10 @@ REST endpoint `GET /api/v1/buckets/{bucket}/presence` exposes the same pair
 (`api/presence.py`). Slot caps: `get_ws_max_connections` (`hsync_server/config.py::get_ws_max_connections`) and
 `get_ws_max_connections_per_ip` (`hsync_server/config.py::get_ws_max_connections_per_ip`).
 
-**Deployment contract**: the server supports a **single worker only**. The
-connection registry and presence counters are in-process, so a multi-worker
-deployment would under-count `connected` (and break broadcast fan-out). If a
-multi-worker setup is ever introduced, the registry must move to shared storage
-first.
+**Deployment contract**: one serving process per state directory, enforced
+at startup (`hsync_server/instance_lock.py::acquire_instance_lock`, see
+[decisions.md](../decisions.md)). The connection registry and presence counters
+are in-process, which that single process makes complete.
 
 ## Heartbeat & message rate
 

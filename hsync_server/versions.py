@@ -12,9 +12,9 @@ file it accepts on upload, so its listings and events can advertise version
 metadata and its upload arbitration can compare incoming versions causally
 (ADR-0022).
 
-The connection is opened lazily on first request (never at import) so a
-uvicorn multi-worker fork does not inherit a parent's SQLite handle. A
-per-bucket :class:`threading.RLock` serializes mutations.
+The connection is opened lazily on first request (never at import), so no
+SQLite handle exists before the process serves. A per-bucket
+:class:`threading.RLock` serializes mutations.
 
 The server is not an author of content, but out-of-band edits on its disk
 (third-party writes to the bucket directory) are detected at arbitration time
@@ -45,6 +45,7 @@ from hsync_server.store_registry import bucket_state_identity
 
 __all__ = [
     "clear_version",
+    "evict_store",
     "get_server_cid",
     "get_version_store",
     "move_version",
@@ -239,6 +240,11 @@ def get_server_cid() -> str:
         atomic_write_text(cid_path, cid)
         _server_cid = cid
         return cid
+
+
+def evict_store(bucket: str) -> None:
+    """Drop *bucket*'s cached store; the next use reloads it from its DB."""
+    _registry.evict(bucket)
 
 
 def reset_cache() -> None:

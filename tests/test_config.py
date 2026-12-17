@@ -57,7 +57,6 @@ class TestSettings:
         # the operator binds a routable interface (and, in cleartext, opts in).
         assert settings.host == "127.0.0.1"
         assert settings.allow_plaintext is False
-        assert settings.workers == 1
         assert settings.tz == "UTC"
         assert settings.log_level == "info"
         assert settings.log_format == "text"
@@ -78,7 +77,6 @@ class TestSettings:
         """Test that custom values are applied."""
         settings = config.Settings(
             port=8080,
-            workers=4,
             tz="Europe/Rome",
             log_level="debug",
             cors_enabled=True,
@@ -88,7 +86,6 @@ class TestSettings:
         )
 
         assert settings.port == 8080
-        assert settings.workers == 4
         assert settings.tz == "Europe/Rome"
         assert settings.log_level == "debug"
         assert settings.cors_enabled is True
@@ -203,11 +200,6 @@ class TestMinFreeDiskSpaceUnit:
         from hsync_common.defaults import MIN_FREE_DISK_SPACE_DEFAULT
 
         assert config.Settings().min_free_disk_space == MIN_FREE_DISK_SPACE_DEFAULT
-
-    def test_workers_minimum(self):
-        """Test that workers must be at least 1."""
-        with pytest.raises(ValidationError, match="greater than or equal to 1"):
-            config.Settings(workers=0)
 
 
 class TestResponseDisclosureDefaults:
@@ -351,7 +343,6 @@ class TestModuleLevelConstants:
         """Test that all late-binding getters are exposed by the module."""
         for name in (
             "get_port",
-            "get_workers",
             "get_admin_key",
             "get_buckets_path",
             "get_state_dir",

@@ -9,7 +9,7 @@ links to the relevant guide.
 
 - **One container, files on disk.** The server is a single FastAPI app that
   stores synced bytes as plain files in per-bucket directories. Causal
-  versions, tombstones, and accounts live in SQLite (per-bucket DBs and `auth.db` in the
+  versions, tombstones, and accounts live in SQLite (per-bucket DBs and `_auth.db` in the
   state directory) — back that file up with the buckets. See
   [Architecture](internal/architecture.md).
 - **Run it anywhere.** Pull the prebuilt multi-arch image (`amd64`/`arm64`) from

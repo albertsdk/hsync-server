@@ -10,6 +10,11 @@ from typing import NoReturn
 
 import typer
 
+# Appended to the instance-lock refusal of the commands that drop bucket state.
+SERVER_RUNNING_HINT = (
+    "Run it through the REST API while the server is serving, or stop the server first."
+)
+
 
 def _fail(message: str) -> NoReturn:
     """Print an ``Error: <message>`` line to stderr and exit with status 1.

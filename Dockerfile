@@ -69,7 +69,6 @@ ENV PATH="/project/.venv/bin:$PATH" \
     HSYNC_LOG_LEVEL=info \
     HSYNC_PORT=9753 \
     HSYNC_HOST=0.0.0.0 \
-    HSYNC_WORKERS=1 \
     HSYNC_TZ=UTC \
     HSYNC_BUCKETS=/project/buckets \
     HSYNC_STATE_DIR=/project/state \
@@ -82,7 +81,7 @@ EXPOSE 9753
 USER hsync
 
 # Launch through the application entrypoint (not uvicorn directly): it is the
-# single place that reads HSYNC_PORT / HSYNC_LOG_LEVEL / HSYNC_WORKERS and the
+# single place that reads HSYNC_PORT / HSYNC_LOG_LEVEL and the
 # HSYNC_SSL_* settings and wires SSL into uvicorn. Invoking uvicorn directly
 # would ignore HSYNC_SSL_ENABLED and always serve plaintext HTTP. The module is
 # run with `python -m` because the image installs deps with `--no-root`, so the

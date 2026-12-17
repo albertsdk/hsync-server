@@ -87,8 +87,8 @@ which answers 404 both for a missing bucket and for one the caller has no
 membership on (existence is never leaked). The auto-create delegates the
 ownership decision to the same
 `hsync_server/bucket_provisioning.py::create_bucket` used by `POST /buckets` and
-the admin CLI, so a request that loses a creation race (a second worker, the
-admin CLI) gets `ConflictError` and only re-checks membership: it never rolls
+the admin CLI, so a request that loses a creation race (a concurrent request,
+the admin CLI) gets `ConflictError` and only re-checks membership: it never rolls
 back a directory another writer created. The same call passes
 `enforce_quota=True`, so a first upload cannot slip a new bucket past
 `HSYNC_MAX_BUCKETS_PER_ACCOUNT` (`BucketQuotaExceededError`, 403, nothing
@@ -115,7 +115,7 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
   upload auto-create — and skipped by the admin CLI and the admin
   create-on-behalf endpoint. The check runs before `mkdir`, so a refusal leaves
   no directory behind. It is a **policy** cap, not a hard invariant: two
-  creations racing across processes (a second worker, the admin CLI) can both
+  concurrent creations (a request and the admin CLI) can both
   read the same count and land one bucket over — the same count-then-create
   window the endpoint always had.
 - Filesystem + ownership logic lives in `bucket_provisioning.py`, the single
@@ -134,10 +134,30 @@ Rate-limit values: `hsync_server/config.py::get_rate_limit_default` /
     the buckets root's uid/gid (`hsync_server/bucket_provisioning.py::_adopt_root_ownership`)
     so the service user can write inside it; the REST path is a no-op there.
   - `delete_bucket` (`hsync_server/bucket_provisioning.py::delete_bucket`) validates the name, then
-    delegates to `AuthStore.delete_bucket` (DB rows + `shutil.rmtree`). With
-    `delete_files=False` it calls `AuthStore.delete_bucket_db` only — the CLI
-    exposes it as `admin bucket delete --bucket <name> --db-only` to clean up
-    "ghost" rows whose directory no longer exists.
+    delegates to `AuthStore.delete_bucket` (membership rows, sync state,
+    `shutil.rmtree`). With `delete_files=False` it calls
+    `AuthStore.delete_bucket_db` only — the CLI exposes it as
+    `admin bucket delete --bucket <name> --db-only` to clean up "ghost" rows
+    whose directory no longer exists. Both paths, and the cascading
+    `AuthStore.delete_account`, run
+    `hsync_server/bucket_state.py::purge_bucket_state`: under the bucket's
+    tombstone + version locks it evicts the cached stores and removes the
+    per-bucket state DB (`remove_state_db`), or, on a shared `HSYNC_STATE_DB`,
+    drops that bucket's rows (`StateDb.forget_bucket` +
+    `hsync_server/rename_state.py::forget_pending_rename`). A bucket
+    re-created under the same name therefore starts with no history. Purge
+    failures surface as `OSError` (a shared-DB `sqlite3.Error` is translated),
+    so `hsync_server/bucket_provisioning.py::delete_bucket` maps them to
+    `DeleteError`; the cascade attempts every owned bucket
+    (`hsync_server/auth_store/accounts.py::AccountsMixin._remove_owned_bucket`)
+    and then raises one `OSError` naming the failures, which
+    `hsync_server/api/admin.py::delete_client` maps to `DeleteError` after
+    still closing the account's sockets. The
+    serving process caches that state and holds the per-bucket DB open, so the
+    CLI paths (`hsync_server/cli/buckets.py::bucket_delete`, and
+    `hsync_server/cli/accounts.py::client_remove` with `--cascade`) run under
+    `hsync_server/instance_lock.py::exclusive_state_access` and refuse while a
+    server serves the state directory (`hsync_server/cli/common.py::SERVER_RUNNING_HINT`).
 - `buckets.py` only translates outcomes to HTTP: create catches
   `ConflictError` → 409, delete re-raises for the standard handler mapping
   (the REST endpoint never uses `delete_files=False`). The REST delete runs the
@@ -517,7 +537,7 @@ it and the walk behind it marks nothing), so the deletion of a dir-symlink
 converges instead of failing. The returned model is the link path's and is
 `None` for a dangling link, which has no content identity — the deletion then
 converges through the marker, not through a broadcast. This mirrors the p2p
-master (`hsync-client/hsync_client/p2p/server.py::P2PEndpointMixin._handle_delete`).
+master (`hsync-client/hsync_client/p2p/endpoints/mutation.py::_MutationEndpointsMixin._handle_delete`).
 
 ## Delta Transfer (`api/files/delta/`)
 

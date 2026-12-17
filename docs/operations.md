@@ -27,7 +27,7 @@ host in **one data directory** with plain subdirectories:
 | Host directory | Container path | Contents |
 |----------------|----------------|----------|
 | `<data>/buckets` | `/project/buckets` | All uploaded files, one sub-directory per bucket |
-| `<data>/state` | `/project/state` | per-bucket state DBs + global `auth.db` (causal versions, tombstones, accounts) |
+| `<data>/state` | `/project/state` | per-bucket state DBs + global `_auth.db` (causal versions, tombstones, accounts) |
 | `<data>/certs` | `/project/certs` | Auto-generated SSL certificates (if using built-in SSL) |
 | `<data>/logs` | `/project/logs` | Log files (if `HSYNC_LOG_FILE` is set) |
 
@@ -40,7 +40,7 @@ by that user and never need `chown`.
 
 > **Note**: Causal versions, tombstones, accounts and membership live in
 > `HSYNC_STATE_DIR` (`/project/state/server/<bucket>.db` per bucket plus
-> `auth.db`), not inside the buckets directory. The bytes an overwrite replaces
+> `_auth.db`), not inside the buckets directory. The bytes an overwrite replaces
 > or a delete removes are preserved under `HSYNC_STATE_DIR/history/<bucket>/`
 > (see [Preserved versions](#preserved-versions-history)). Back up the whole data
 > directory.
@@ -481,7 +481,26 @@ automatically. Configure rotation with:
 | **Concurrent downloads** | `HSYNC_MAX_CONCURRENT_DOWNLOADS` (default 64) bounds the streams served at once; excess requests get `503` with `Retry-After`. |
 | **Concurrent key verifications** | `HSYNC_MAX_CONCURRENT_KDF` (default 1) bounds the scrypt work, so a burst of invalid tokens cannot pin gigabytes of memory. A transfer body is authenticated before it is read; `HSYNC_PREAUTH_KDF_WAIT_SECONDS` (default 2) bounds how long that gate waits for a slot before refusing with `503`. |
 | **Body stall** | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (default 120) abandons a request body that stops making progress, releasing its in-flight slot (`408`). |
-| **Concurrent uploads** | Limited by uvicorn worker threads and `HSYNC_WORKERS` (must be 1 for WebSocket support). |
+| **Concurrent uploads** | Served by the single server process (see [One process per state directory](#one-process-per-state-directory)); bounded by the concurrent-transfer limits above. |
+
+### One process per state directory
+
+The server keeps each bucket's version history, the file hash cache, the
+WebSocket connections and the rate-limit counters in the memory of its process.
+Exactly one server process may therefore serve an `HSYNC_STATE_DIR`: on startup
+the server takes an exclusive lock on `HSYNC_STATE_DIR/server/.server.lock` and
+holds it until it stops. A second server on the same state directory — another
+`hsync-server` instance, a container sharing the same volume, or uvicorn
+started with several worker processes — stops at startup with:
+
+```text
+Another HSYNC server process is already serving the state directory …
+```
+
+Stop the other instance, or give each instance its own `HSYNC_STATE_DIR` (and
+its own buckets directory). The `hsync-server admin …` commands run while the
+server is serving, except the two that drop a bucket's sync history (see
+[Roles and Permissions → CLI Tools](roles-and-permissions.md#cli-tools)).
 
 ### Large file behavior
 

@@ -37,7 +37,7 @@ _cache_lock = threading.Lock()
 
 
 def _rebind_after_fork() -> None:
-    """Drop inherited SQLite handles after a worker fork."""
+    """Drop SQLite handles inherited across a fork: a child never reuses them."""
     global _pid
     current = os.getpid()
     if _pid is None:

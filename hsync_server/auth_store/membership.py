@@ -144,8 +144,17 @@ class MembershipMixin(AuthStoreBase):
             return False
         self._assert_not_self(target, caller_id, "grant membership")
 
-        with self._lock:
+        # Authorization, target checks and insert share one ``BEGIN IMMEDIATE``:
+        # a caller who just lost ownership, or a target deleted or disabled in
+        # the meantime (the admin CLI), is seen as such.
+        with self._lock, sqlite_transaction(self.conn):
             self._require_owner_or_admin(bucket, caller_id, caller_is_admin, "grant membership")
+
+            current = self.conn.execute(
+                "SELECT status FROM clients WHERE id = ?", (target.id,)
+            ).fetchone()
+            if current is None or current["status"] != "active":
+                return False
 
             target_role = self.get_member_role(bucket, target.id)
             if target_role == "owner":
@@ -153,15 +162,10 @@ class MembershipMixin(AuthStoreBase):
             if target_role == "member":
                 raise ConflictError("Target is already a member.")
 
-            try:
-                with sqlite_transaction(self.conn):
-                    self.conn.execute(
-                        "INSERT INTO bucket_members (bucket, client_id, role) "
-                        "VALUES (?, ?, 'member')",
-                        (bucket, target.id),
-                    )
-            except sqlite3.IntegrityError:
-                raise ConflictError("Target is already a member.") from None
+            self.conn.execute(
+                "INSERT INTO bucket_members (bucket, client_id, role) VALUES (?, ?, 'member')",
+                (bucket, target.id),
+            )
         return True
 
     def revoke_member(
@@ -172,7 +176,9 @@ class MembershipMixin(AuthStoreBase):
         The last owner cannot be revoked (use transfer first).
         Caller must be admin or owner of *bucket*.
         """
-        with self._lock:
+        # One ``BEGIN IMMEDIATE``: a concurrent transfer cannot turn the target
+        # into the owner between the role check and the delete.
+        with self._lock, sqlite_transaction(self.conn):
             self._require_owner_or_admin(bucket, caller_id, caller_is_admin, "revoke membership")
 
             target_role = self.get_member_role(bucket, target_id)
