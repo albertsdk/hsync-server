@@ -47,6 +47,7 @@ from hsync_common.delta import (
 )
 from hsync_common.format import format_duration
 from hsync_common.ids import is_valid_cid
+from hsync_common.models.arbitration import conflicted_copy_name
 from hsync_common.models.delta import (
     DeltaApplyInstructions,
     DeltaMetadataField,
@@ -80,7 +81,6 @@ from hsync_server.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
     arbitrate_upload,
-    conflicted_copy_name,
 )
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import decompress_file_to_file

@@ -18,7 +18,9 @@ import secrets
 import time
 from datetime import datetime
 
-from hsync_server.constants import ACCOUNT_ID_ALPHABET, ACCOUNT_ID_LEN, mint_alnum_id
+from hsync_common.ids import mint_cid
+
+from hsync_server.constants import ACCOUNT_ID_ALPHABET, ACCOUNT_ID_LEN
 
 __all__ = [
     "ACCOUNT_ID_ALPHABET",
@@ -85,7 +87,7 @@ def mint_account_id() -> str:
     minted here.
     """
     while True:
-        cid = mint_alnum_id()
+        cid = mint_cid()
         if cid != BUILTIN_ADMIN_ID:
             return cid
 

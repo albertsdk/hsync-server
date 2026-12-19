@@ -37,6 +37,7 @@ from hsync_common.hashing import (
     verify_sha256_digest,
 )
 from hsync_common.ids import is_valid_cid
+from hsync_common.models.arbitration import conflicted_copy_name
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import is_partial_file
@@ -68,7 +69,6 @@ from hsync_server.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
     arbitrate_upload,
-    conflicted_copy_name,
 )
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import decompress_file_to_file

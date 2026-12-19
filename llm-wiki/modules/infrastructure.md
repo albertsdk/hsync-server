@@ -467,7 +467,7 @@ uploads for the same file are ordered (ADR-0022).
   `server_version_info` (`hsync_server/versions.py::server_version_info`) produces the wire `VersionInfo` for listings.
   `get_server_cid` (`hsync_server/versions.py::get_server_cid`) mints and persists a reserved 21-char server node id next
   to the DB for out-of-band edits (ADR-0022 §3.4.7); minting is shared with
-  `auth_store.mint_account_id` via `constants.mint_alnum_id` (`hsync_server/constants.py::mint_alnum_id`; unbiased
+  `auth_store.mint_account_id` via `hsync-common/hsync_common/ids.py::mint_cid` (unbiased
   `secrets.choice`, validated on read with `is_valid_cid`).
 - `arbitration.py` exposes `arbitrate_upload` (`hsync_server/arbitration.py::arbitrate_upload`) — the causal gate
   used by both the REST upload and the delta apply endpoint (DRY). The whole
@@ -480,7 +480,8 @@ uploads for the same file are ordered (ADR-0022).
   incoming `corrected_mtime` with the stored one (an unknown value is `0`) and
   falls back to SHA-256 on a missing value, a tie or a difference inside the
   fixed one-second guard; the receiver's own clock trust never gates it.
-  `conflicted_copy_name` (`hsync_server/arbitration.py::conflicted_copy_name`) builds the canonical `_conflicted_copy_` path.
+  The canonical, length-bounded `_conflicted_copy_` path comes from the shared
+  `hsync-common/hsync_common/models/arbitration.py::conflicted_copy_name`.
 - `plan_conflict_rejection` (`hsync_server/api/files/_conflicts.py::plan_conflict_rejection`) — the shared
   rejection plan for a lost upload: `superseded` (discard the incoming bytes,
   no copy) or `conflict_lost` (preserve them as the canonical conflicted copy),

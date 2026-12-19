@@ -23,10 +23,10 @@ from pathlib import Path
 from hsync_common.models.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
+    conflicted_copy_name,
 )
 from hsync_common.time_utils import conflict_timestamp
 
-from hsync_server.arbitration import conflicted_copy_name
 from hsync_server.exceptions import ConflictLostError, SupersededError
 from hsync_server.storage_quota import existing_size
 

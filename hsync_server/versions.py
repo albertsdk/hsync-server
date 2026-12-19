@@ -30,7 +30,7 @@ from os.path import relpath
 from pathlib import Path
 
 from hsync_common.fs import atomic_write_text
-from hsync_common.ids import is_valid_cid
+from hsync_common.ids import is_valid_cid, mint_cid
 from hsync_common.models.store_registry import PerKeyStores
 from hsync_common.models.version import (
     SyncStateStore,
@@ -40,7 +40,6 @@ from hsync_common.models.version import (
 )
 
 from hsync_server.config import get_state_dir
-from hsync_server.constants import mint_alnum_id
 from hsync_server.store_registry import bucket_state_identity
 
 __all__ = [
@@ -236,7 +235,7 @@ def get_server_cid() -> str:
             if is_valid_cid(cid):
                 _server_cid = cid
                 return cid
-        cid = mint_alnum_id()
+        cid = mint_cid()
         atomic_write_text(cid_path, cid)
         _server_cid = cid
         return cid
