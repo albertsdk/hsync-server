@@ -283,6 +283,29 @@ def test_the_byte_budget_drops_the_oldest_first(state_dir, bucket_dir) -> None:
     assert len(history_mod.entries("photos")) == 1
 
 
+def test_the_byte_budget_evicts_the_largest_consumer_first(state_dir, bucket_dir) -> None:
+    """Regression: one tenant's churn must not flush another tenant's history."""
+    history_mod.capture_file(
+        "quiet",
+        str(_write(bucket_dir / "keep.txt", b"0123456789")),
+        bucket_dir=str(bucket_dir),
+        reason=HISTORY_REASON_DELETE,
+    )
+    for index in range(3):
+        history_mod.capture_file(
+            "noisy",
+            str(_write(bucket_dir / f"churn{index}.txt", b"0123456789")),
+            bucket_dir=str(bucket_dir),
+            reason=HISTORY_REASON_OVERWRITE,
+        )
+
+    report = history_mod.prune(retention_days=7, max_bytes=20)
+
+    assert report.removed == 2
+    assert len(history_mod.entries("quiet")) == 1
+    assert len(history_mod.entries("noisy")) == 1
+
+
 def test_the_delete_path_captures_before_the_unlink(state_dir, bucket_dir, monkeypatch) -> None:
     """``delete_path_state`` keeps the bytes on its way to the tombstone."""
     source = _write(bucket_dir / "gone.txt", b"last copy")

@@ -379,14 +379,14 @@ health checks.
 
 ```bash
 curl http://localhost:9753/metrics \
-  -H "Authorization: Bearer YOUR_ACCOUNT_TOKEN"
+  -H "Authorization: Bearer YOUR_ADMIN_TOKEN"
 ```
 
-The `/metrics` endpoint requires a valid account token (any authenticated
-account) and exposes standard FastAPI metrics (request count, latency, response
+The `/metrics` endpoint requires an **admin** token (a `client` token gets
+`403`: the figures aggregate every tenant's traffic) and exposes standard FastAPI metrics (request count, latency, response
 size) via `prometheus-fastapi-instrumentator`, plus the delta-transfer metrics
-below. Integrate with your existing Prometheus + Grafana stack, sending the
-token as a bearer credential in the scrape configuration.
+below. Integrate with your existing Prometheus + Grafana stack, sending an
+admin token as a bearer credential in the scrape configuration.
 
 ### Delta Transfer Metrics
 

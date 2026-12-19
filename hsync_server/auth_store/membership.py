@@ -64,6 +64,18 @@ class MembershipMixin(AuthStoreBase):
             ).fetchone()
         return row["role"] if row else None
 
+    def get_owned_buckets(self, account_id: str) -> list[str]:
+        """Names of the buckets *account_id* owns (role='owner').
+
+        Consumers: ``hsync_server.storage_quota.enforce_storage_quota``.
+        """
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT bucket FROM bucket_members WHERE client_id = ? AND role = 'owner'",
+                (account_id,),
+            ).fetchall()
+        return [row["bucket"] for row in rows]
+
     def count_owned_buckets(self, account_id: str) -> int:
         """Return the number of buckets *account_id* owns (role='owner')."""
         with self._lock:

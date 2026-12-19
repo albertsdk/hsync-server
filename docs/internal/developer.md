@@ -124,7 +124,7 @@ graph LR
 | Paths/limits/HTTP helpers | `api/paths.py`, `api/fs_metadata.py`, `api/limits.py`, `api/http_utils.py` | Confinement, permissions, admission limits, request/response helpers |
 | File utilities | `api/file_utils.py` | Sentinel handling, empty-directory cleanup, timestamp clamping |
 | File locks | `file_lock_manager.py` | Per-file asyncio lock manager for concurrent operations |
-| Metrics | `metrics.py` | Prometheus metrics for delta transfer operations (served at the authenticated `/metrics` route) |
+| Metrics | `metrics.py` | Prometheus metrics for delta transfer operations (served at the admin-only `/metrics` route) |
 | Logging | `logger.py` | Loguru configuration, intercept handler, rotation |
 | Exceptions | `exceptions.py` | Custom exception hierarchy (`HSyncError` base) |
 | Constants | `constants.py` | Server-side constants |
@@ -147,7 +147,7 @@ The `auth_router` dependency chain enforces account-token validation on every
 request. The `admin_router` adds the `admin`-role check on top. The
 `public_router` carries no auth dependency, making health checks and time sync
 accessible to load balancers without credentials; `/metrics` lives on
-`auth_router` and requires a valid account token.
+`auth_router` with an extra `require_admin` dependency.
 
 ```python
 # Simplified wiring from main.py

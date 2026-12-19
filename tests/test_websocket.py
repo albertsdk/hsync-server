@@ -186,6 +186,49 @@ class TestWebSocketAuthentication:
         mock_websocket.close.assert_called_with(code=1013, reason="Connection limit reached")
 
     @pytest.mark.asyncio
+    async def test_exhausted_verification_budget_closes_1013_without_scrypt(
+        self, mock_websocket, monkeypatch
+    ):
+        """A network over its verification budget is refused before any KDF work."""
+        import hsync_server.auth as auth_module
+        from hsync_server.rate_limiter import AuthAttemptLimiter
+
+        limiter = AuthAttemptLimiter("1/minute")
+        monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
+        mock_websocket.client = None  # no peer address: keyed as "unknown"
+        mock_websocket.headers = {}
+        limiter.allow("unknown")
+        kdf_runs = []
+        monkeypatch.setattr(auth_module, "_dummy_verify", lambda *_a: kdf_runs.append(1))
+        mock_websocket.receive_text.return_value = _auth_frame("hs_bad")
+
+        await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+
+        mock_websocket.close.assert_called_with(code=1013, reason="Try again later")
+        assert kdf_runs == []
+
+    @pytest.mark.asyncio
+    async def test_pending_handshake_cap_closes_1013(self, mock_websocket):
+        """One network cannot hold more unauthenticated sockets than the per-IP cap."""
+        with patch(
+            "hsync_server.api.events.bucket_manager.try_acquire_handshake",
+            return_value=False,
+        ):
+            await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+
+        mock_websocket.receive_text.assert_not_called()
+        mock_websocket.close.assert_called_with(code=1013, reason="Too many pending handshakes")
+
+    @pytest.mark.asyncio
+    async def test_handshake_slot_is_released_after_authentication(self, mock_websocket):
+        from hsync_server.api.connection_manager import bucket_manager
+
+        mock_websocket.receive_text.return_value = _auth_frame("wrong-key")
+        await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+
+        assert bucket_manager._handshakes._total == 0
+
+    @pytest.mark.asyncio
     async def test_auth_invalid_message_type(self, mock_websocket):
         """Invalid auth message type closes connection with 4001."""
         mock_websocket.receive_text.return_value = '{"type": "not-auth", "token": "key"}'

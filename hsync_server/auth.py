@@ -16,6 +16,7 @@ Consumers: ``hsync_server.routers`` (auth_router), ``hsync_server.api``
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from collections.abc import Iterable, Iterator
@@ -37,17 +38,24 @@ from hsync_server.auth_store import (
     get_auth_store,
     parse_token,
 )
-from hsync_server.config import get_max_concurrent_kdf
+from hsync_server.config import (
+    get_admin_networks,
+    get_max_concurrent_kdf,
+    get_preauth_kdf_wait_seconds,
+)
 from hsync_server.exceptions import (
+    AuthRateLimitedError,
     ForbiddenError,
     InvalidApiKeyError,
     KdfBudgetExceeded,
     MissingApiKeyError,
 )
+from hsync_server.rate_limiter import auth_attempt_limiter, get_client_ip, get_request_address
 
 __all__ = [
     "AuthContext",
     "account_is_live",
+    "admin_network_allowed",
     "bearer_credentials",
     "require_admin",
     "session_is_live",
@@ -161,7 +169,23 @@ def reset_auth_cache() -> None:
 # =============================================================================
 
 
-def verify_token(token: str, store: AuthStore, *, kdf_wait_s: float | None = None) -> AuthContext:
+def _charge_attempt(client_key: str | None) -> None:
+    """Charge one full verification to *client_key*'s budget, before any scrypt.
+
+    ``None`` (an internal caller with no network peer) is never limited.
+    """
+    if client_key is not None and not auth_attempt_limiter.allow(client_key):
+        log.warning(f"[SECURITY] Token verification budget exhausted for {client_key}")
+        raise AuthRateLimitedError(auth_attempt_limiter.retry_after(client_key))
+
+
+def verify_token(
+    token: str,
+    store: AuthStore,
+    *,
+    kdf_wait_s: float | None = None,
+    client_key: str | None = None,
+) -> AuthContext:
     """Verify a bearer/ws token and return the :class:`AuthContext`.
 
     Raises ``InvalidApiKeyError`` on any failure.  The KDF cache stores
@@ -170,9 +194,11 @@ def verify_token(token: str, store: AuthStore, *, kdf_wait_s: float | None = Non
     On every call the account row is re-read from the DB to check status,
     generation, and expiry.
 
-    ``kdf_wait_s`` bounds the scrypt admission (``None`` = block); the pre-body
-    gate passes a finite wait so a saturated budget answers 503 instead of
-    queueing.
+    ``kdf_wait_s`` bounds the scrypt admission (``None`` = block); network entry
+    points pass a finite wait so a saturated budget answers 503 instead of
+    queueing. ``client_key`` (``rate_limiter.client_budget_key``) is charged one
+    attempt before every scrypt run, including the dummy one; a cache hit costs
+    nothing (``AuthRateLimitedError`` when the budget is exhausted).
 
     Consumers: ``hsync_server.auth.verify_api_key`` (REST),
     ``hsync_server.api.events`` (WS handshake), and
@@ -180,6 +206,7 @@ def verify_token(token: str, store: AuthStore, *, kdf_wait_s: float | None = Non
     """
     parsed = parse_token(token)
     if parsed is None:
+        _charge_attempt(client_key)
         _dummy_verify(kdf_wait_s)
         raise InvalidApiKeyError
 
@@ -203,6 +230,7 @@ def verify_token(token: str, store: AuthStore, *, kdf_wait_s: float | None = Non
             # Cache stale — fall through to full verify.
 
     # Full verify (scrypt).
+    _charge_attempt(client_key)
     account = store.get_account(account_id)
     if account is None:
         _dummy_verify(kdf_wait_s)
@@ -309,6 +337,28 @@ def _dummy_verify(wait_s: float | None = None) -> None:
         _verify_secret("hsync-dummy", _DUMMY_PHC)
 
 
+def admin_network_allowed(address: str) -> bool:
+    """True when an admin token may be used from *address*.
+
+    ``HSYNC_ADMIN_ALLOWED_NETWORKS`` empty = every network. Otherwise the client
+    address (``rate_limiter.resolve_client_address``) must fall inside one of the
+    listed networks; an address that cannot be parsed is refused. An admin token
+    reaches every bucket and the account API, so a leaked one is only usable
+    from the operator's own networks.
+
+    Consumers: :func:`verify_api_key` (REST) and ``hsync_server.api.events``
+    (WebSocket handshake).
+    """
+    networks = get_admin_networks()
+    if not networks:
+        return True
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return False
+    return any(parsed in network for network in networks)
+
+
 # =============================================================================
 # FastAPI dependencies
 # =============================================================================
@@ -360,7 +410,17 @@ def verify_api_key(
         raise MissingApiKeyError
 
     store = get_auth_store()
-    ctx = verify_token(credentials, store)
+    ctx = verify_token(
+        credentials,
+        store,
+        kdf_wait_s=get_preauth_kdf_wait_seconds(),
+        client_key=get_client_ip(request),
+    )
+    if ctx.role == "admin" and not admin_network_allowed(get_request_address(request)):
+        log.warning(
+            f"[SECURITY] Admin token for {ctx.name} refused from {get_request_address(request)}"
+        )
+        raise ForbiddenError
     request.state.auth = ctx
 
     # Throttled last_used_at update.

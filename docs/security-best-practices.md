@@ -15,6 +15,7 @@ your data.
 - [TLS Configuration](#tls-configuration)
 - [Filesystem Permissions](#filesystem-permissions)
 - [Rate Limiting](#rate-limiting)
+- [Storage Quota](#storage-quota)
 - [WebSocket Hardening](#websocket-hardening)
 - [Logging & Auditing](#logging--auditing)
 - [Checklist](#checklist)
@@ -129,6 +130,20 @@ HSYNC_TRUSTED_PROXIES=10.0.0.5,10.0.0.6
 Keep every proxy in the chain in the list. With a single proxy, prefer
 overwriting the header (`proxy_set_header X-Forwarded-For $remote_addr`) as
 defence in depth.
+
+### Restrict the admin token to your network
+
+An admin token can create accounts and delete buckets. If it leaks, any address
+on the internet could use it. Accept it only from the networks you administer
+from:
+
+```dotenv
+HSYNC_ADMIN_ALLOWED_NETWORKS=10.0.0.0/8,192.168.1.0/24
+```
+
+From any other address, an admin token gets `403` on the REST API and close
+code `4003` on the WebSocket. `client` tokens are unaffected. Behind a reverse
+proxy, the address checked is the one resolved through `HSYNC_TRUSTED_PROXIES`.
 
 ---
 
@@ -246,8 +261,47 @@ reasonable for most deployments, but adjust them based on your workload:
 | `HSYNC_RATE_LIMIT_UPLOAD` | 200/min | Many clients uploading simultaneously |
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | 1000/min | High-traffic read-heavy workloads |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | 10/sec | High-frequency file change events |
+| `HSYNC_RATE_LIMIT_AUTH` | 30/min | Many clients sharing one public address (NAT) that reconnect at the same moment |
+
+Limits are counted per client network: an IPv4 address, or a whole IPv6 `/64`.
+Every IPv6 host gets a `/64`, so counting single IPv6 addresses would let one
+caller rotate through addresses and never hit a limit.
+
+`HSYNC_RATE_LIMIT_AUTH` counts full token verifications. Each one runs scrypt
+(memory-hard, about 128 MB), so unauthenticated callers must not be able to queue
+them without limit. A token that was already verified is cached and costs
+nothing, so connected clients are unaffected. Past the budget, REST answers
+`429` and a WebSocket handshake is closed with `1013`; both are retried later.
+
+The `/health?size=` throughput probe is limited to 10 per minute per client
+network. A client sends it only at start-up and after a reconnect.
 
 > Setting any limit to `0` disables it entirely — not recommended for production.
+
+---
+
+## Storage Quota
+
+`HSYNC_MAX_BUCKETS_PER_ACCOUNT` limits how many buckets an account may own. It
+does not limit how much the buckets hold, so one tenant can still fill the disk
+for everyone. Set a size cap as well:
+
+```dotenv
+HSYNC_MAX_STORAGE_PER_ACCOUNT=50GB
+```
+
+The cap covers the total size of all buckets an account owns. A write by any
+member counts against the owner. An upload or delta that would cross the cap is
+refused with `403` (`HSYNC-3006`) and is not retried. Buckets owned by an admin
+are exempt. The total is cached for up to 30 seconds, so concurrent uploads can
+go slightly past the cap.
+
+Two shared budgets also prevent one tenant from starving the others:
+
+- The file-history budget prunes the largest bucket's oldest entries first.
+- The delta-download token store gives each account at most a fraction of its
+  slots and staging space. Past that share, the client falls back to a full
+  download.
 
 ---
 
@@ -324,7 +378,11 @@ decrease them for LAN deployments where quick disconnect detection matters.
 ### Admission and session rules
 
 - A connection slot is reserved only **after** the token is accepted, so
-  unauthenticated sockets cannot exhaust the per-IP allowance.
+  unauthenticated sockets cannot exhaust the per-IP allowance. Handshakes still
+  authenticating draw from a separate pool with the same two caps; past it the
+  socket is closed with `1013`.
+- A WebSocket frame larger than 2 MiB is refused by the transport before it is
+  buffered.
 - A session CID already owned by another account is refused (`4000`): a member
   cannot evict someone else's session by reusing its CID.
 - The message budget is consumed **before** the frame is parsed, and frame
@@ -386,6 +444,8 @@ pattern.
 - [ ] The host data directory is on a dedicated partition
 - [ ] File permissions: `prod.env` is 600, the data directory is owned by the configured user
 - [ ] Rate limits are configured (not set to 0)
+- [ ] `HSYNC_ADMIN_ALLOWED_NETWORKS` lists only your administration networks
+- [ ] `HSYNC_MAX_STORAGE_PER_ACCOUNT` is set on a multi-tenant server
 - [ ] WebSocket connection limits are set
 - [ ] Structured JSON logging is enabled for production
 - [ ] Auth failure alerting is configured in monitoring

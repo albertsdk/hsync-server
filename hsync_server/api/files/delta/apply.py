@@ -88,6 +88,7 @@ from hsync_server.exceptions import (
     InsufficientStorageError,
     InvalidBucketNameError,
     InvalidPathError,
+    StorageQuotaExceededError,
     SupersededError,
     UploadError,
     ValidationError,
@@ -105,6 +106,7 @@ from hsync_server.metrics import (
 )
 from hsync_server.rate_limiter import RATE_LIMIT_DELTA, limiter
 from hsync_server.routers import auth_router
+from hsync_server.storage_quota import enforce_storage_quota, existing_size, record_growth
 from hsync_server.tombstones import (
     MarkerSnapshot,
     deletion_marker_snapshot,
@@ -498,6 +500,8 @@ async def delta_apply(
         # amplify a small request into a disk-exhausting write.
         enforce_size_cap(instructions.new_size, get_max_upload_size(), label="Delta result")
         ensure_disk_space(instructions.new_size)
+        growth = instructions.new_size - existing_size(file_location)
+        await asyncio.to_thread(enforce_storage_quota, bucket, growth)
 
         # The per-file lock serializes concurrent applies on one file (they would
         # otherwise share the .delta.part sibling).
@@ -543,7 +547,7 @@ async def delta_apply(
 
             delta_result = _arbitrate_delta(bucket, target, delta, rebuilt_sha256)
             _raise_on_delta_conflict(delta_result, file_location, part_path, rebuilt_sha256)
-            return await _publish_delta(
+            published = await _publish_delta(
                 bucket=bucket,
                 path=path,
                 target=target,
@@ -555,6 +559,8 @@ async def delta_apply(
                 rebuild_duration=rebuild_duration,
                 start_time=start_time,
             )
+            record_growth(bucket, growth)
+            return published
     except (
         InvalidBucketNameError,
         InvalidPathError,
@@ -562,6 +568,7 @@ async def delta_apply(
         SupersededError,
         ConflictLostError,
         InsufficientStorageError,
+        StorageQuotaExceededError,
         ValidationError,
     ):
         _record_delta_upload(start_time, "failure")

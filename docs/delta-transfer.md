@@ -201,6 +201,7 @@ Common failure scenarios:
 | Network error during delta | Retry with full transfer |
 | Hash mismatch after rebuild | Retry with full transfer |
 | Worthwhileness gate (> 50% change) | Automatic fallback to full transfer |
+| Server cannot park another literal payload for the account (`"reason": "delta_budget_exhausted"`) | Automatic fallback to full download |
 
 ## Concurrency
 

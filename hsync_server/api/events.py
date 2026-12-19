@@ -21,7 +21,8 @@ Close codes:
 - 4004: heartbeat timeout.
 - 4008: auth timeout.
 - 4009: bucket not found / no access (indistinguishable).
-- 1013: connection limit.
+- 1013: connection limit, pending-handshake limit, or authentication budget
+  exhausted (retry later).
 """
 
 import asyncio
@@ -60,7 +61,7 @@ from hsync_server.api.events_handlers.handlers import (
     handle_symlink_event,
 )
 from hsync_server.api.paths import is_valid_bucket
-from hsync_server.auth import AuthContext, session_is_live, verify_token
+from hsync_server.auth import AuthContext, admin_network_allowed, session_is_live, verify_token
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import (
     get_buckets_path,
@@ -68,15 +69,18 @@ from hsync_server.config import (
     get_cors_enabled,
     get_cors_origins,
     get_delta_enabled,
+    get_preauth_kdf_wait_seconds,
     get_ws_auth_timeout,
     get_ws_heartbeat_interval,
     get_ws_heartbeat_timeout,
 )
 from hsync_server.constants import HSYNC_VERSION, WS_MSG_TYPE_AUTH, ActionLabel
+from hsync_server.exceptions import AuthRateLimitedError, KdfBudgetExceeded
 from hsync_server.rate_limiter import (
     TokenBucket,
+    client_budget_key,
     create_ws_message_bucket,
-    resolve_client_ip,
+    resolve_client_address,
 )
 from hsync_server.routers import public_router
 
@@ -161,8 +165,21 @@ async def _dispatching_authenticate(
         try:
             # scrypt verification is CPU-heavy (~sub-second): run it off the
             # event loop like the REST dependency (sync def -> threadpool) so
-            # other connections keep being served during a handshake.
-            ctx = await asyncio.to_thread(verify_token, auth_token, store)
+            # other connections keep being served during a handshake. The wait
+            # for a KDF slot is bounded and the client network is charged one
+            # attempt first, so a flood of bad handshakes cannot pin the
+            # executor threads every other ``to_thread`` call shares.
+            ctx = await asyncio.to_thread(
+                verify_token,
+                auth_token,
+                store,
+                kdf_wait_s=get_preauth_kdf_wait_seconds(),
+                client_key=client_ip,
+            )
+        except (AuthRateLimitedError, KdfBudgetExceeded):
+            log.warning(f"{ActionLabel.WS} Authentication budget exhausted for {client_ip}")
+            await websocket.close(code=1013, reason="Try again later")
+            return None
         except Exception:
             log.warning(f"{ActionLabel.WS} Invalid API key from {cid}")
             await websocket.close(code=4003, reason="Invalid API key")
@@ -454,16 +471,29 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
             await websocket.close(code=4000, reason="Invalid bucket name")
             return
 
-        client_ip = resolve_client_ip(
+        client_address = resolve_client_address(
             websocket.client.host if websocket.client else None,
             websocket.headers.get("x-forwarded-for"),
         )
+        client_ip = client_budget_key(client_address)
 
         # Authenticate **before** reserving a connection slot: the slot budgets
         # a per-IP resource, and charging it to unauthenticated sockets let an
-        # attacker exhaust the allowance of the addresses behind a proxy.
-        ctx = await _dispatching_authenticate(websocket, cid, client_ip)
+        # attacker exhaust the allowance of the addresses behind a proxy. The
+        # handshake itself holds a separate pending-handshake slot, so one
+        # network cannot keep an unbounded number of sockets in the auth phase.
+        if not bucket_manager.try_acquire_handshake(client_ip):
+            await websocket.close(code=1013, reason="Too many pending handshakes")
+            return
+        try:
+            ctx = await _dispatching_authenticate(websocket, cid, client_ip)
+        finally:
+            bucket_manager.release_handshake(client_ip)
         if ctx is None:
+            return
+        if ctx.role == "admin" and not admin_network_allowed(client_address):
+            log.warning(f"{ActionLabel.WS} Admin token refused from {client_address} ({cid})")
+            await websocket.close(code=4003, reason="Invalid API key")
             return
 
         # Check bucket access (existence + membership) after auth.

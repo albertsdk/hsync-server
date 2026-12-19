@@ -308,6 +308,15 @@ def fast_scrypt(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
 
     _reset_auth_cache()
     auth_store.reset_auth_cache()
+    # The per-network verification budget is process-wide; tests that do not
+    # exercise it get an unlimited instance so the suite never trips it (the
+    # dedicated tests install their own).
+    from hsync_server.rate_limiter import AuthAttemptLimiter as _AuthAttemptLimiter
+
+    monkeypatch.setattr(_auth_module, "auth_attempt_limiter", _AuthAttemptLimiter("0/minute"))
+    from hsync_server import storage_quota as _storage_quota
+
+    _storage_quota.reset_cache()
     from hsync_common.models.sqlstore import reset_state_db_cache as _reset_state_db
 
     _reset_state_db()

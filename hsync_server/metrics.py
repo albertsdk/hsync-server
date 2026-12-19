@@ -9,10 +9,11 @@ success/failure rates, and resource usage. Metrics are exposed via the
 /metrics endpoint (when prometheus_client is available).
 """
 
-from fastapi import Response
+from fastapi import Depends, Response
 from hsync_common.protocol.rest import PROMETHEUS_CONTENT_TYPE, REST_METRICS_PATH
 from prometheus_client import Counter, Gauge, Histogram, generate_latest
 
+from hsync_server.auth import require_admin
 from hsync_server.routers import auth_router
 
 # =============================================================================
@@ -133,11 +134,15 @@ def update_temp_storage(bytes_used: int) -> None:
 # =============================================================================
 
 
-@auth_router.get(REST_METRICS_PATH, name="Monitoring - Prometheus metrics")
+@auth_router.get(
+    REST_METRICS_PATH,
+    name="Monitoring - Prometheus metrics",
+    dependencies=[Depends(require_admin)],
+)
 async def metrics_endpoint() -> Response:
-    """Prometheus metrics endpoint.
+    """Prometheus metrics endpoint (admin role only).
 
-    Authenticated: the endpoint was previously exposed publicly
-    by the instrumentator; it now requires a valid account token.
+    The exposition aggregates every tenant's traffic, transfers and delta
+    budget, so a ``client`` token is refused (403) like on the admin API.
     """
     return Response(generate_latest(), media_type=PROMETHEUS_CONTENT_TYPE)

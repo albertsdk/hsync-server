@@ -13,7 +13,6 @@ This module provides handler functions for different event types:
 """
 
 import asyncio
-import os
 from os import remove, rename, unlink
 from os import symlink as os_symlink
 from pathlib import Path
@@ -25,7 +24,7 @@ from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File
 from hsync_common.models.symlink import Symlink
-from hsync_common.path_validation import is_safe_symlink_target
+from hsync_common.path_validation import is_safe_symlink_target, links_stay_confined
 from loguru import logger as log
 
 from hsync_server.api.events_handlers.validation import (
@@ -71,38 +70,6 @@ def _drop_inside_tree_delete(path: str) -> bool:
     if not covered_by_tree_delete(path):
         return False
     log.debug(f"[TREE-DELETE] Dropped a write inside an in-flight delete: {path}")
-    return True
-
-
-def _links_stay_confined(src_root: Path, dst_root: Path, bucket_dir: str) -> bool:
-    """True when *src_root*'s symlinks still resolve inside *bucket_dir* once moved.
-
-    A rename rebases every relative link target: ``d/e/g -> ../B`` referred to
-    ``d/B`` and refers to the sibling bucket ``B`` once ``d/e`` becomes the
-    bucket root. The check resolves each link from its *destination* parent, so
-    a move that would retarget a link outside the authorized bucket is refused
-    instead of silently replicated.
-    """
-    if src_root.is_symlink():
-        target = os.readlink(src_root)
-        return Path(target).is_absolute() or is_safe_symlink_target(
-            str(dst_root), target, bucket_dir
-        )
-    if not src_root.is_dir():
-        return True
-    # ``os.walk`` does not descend into links, so each one is inspected at the
-    # depth where it is stored.
-    for dirpath, dirnames, filenames in os.walk(src_root):
-        for name in (*dirnames, *filenames):
-            entry = Path(dirpath) / name
-            if not entry.is_symlink():
-                continue
-            target = os.readlink(entry)
-            if Path(target).is_absolute():
-                continue
-            moved_entry = dst_root / entry.relative_to(src_root)
-            if not is_safe_symlink_target(str(moved_entry), target, bucket_dir):
-                return False
     return True
 
 
@@ -369,7 +336,7 @@ def _handle_dir_rename(
         return None
     if not (src_dir.path and dst_dir.path):
         return None
-    if not _links_stay_confined(Path(src_dir.path), Path(dst_dir.path), bucket_dir):
+    if not links_stay_confined(Path(src_dir.path), Path(dst_dir.path), bucket_dir):
         log.warning(
             f"{ActionLabel.SECURITY} Refused directory move {src_dir.path!r} -> "
             f"{dst_dir.path!r}: a link inside would resolve outside the bucket (CID: {cid})"
@@ -415,7 +382,7 @@ def _handle_file_rename(
         return None
     if not (src_file.filepath and dst_file.filepath):
         return None
-    if not _links_stay_confined(Path(src_file.filepath), Path(dst_file.filepath), bucket_dir):
+    if not links_stay_confined(Path(src_file.filepath), Path(dst_file.filepath), bucket_dir):
         log.warning(
             f"{ActionLabel.SECURITY} Refused rename of link {src_file.filepath!r} -> "
             f"{dst_file.filepath!r}: it would resolve outside the bucket (CID: {cid})"

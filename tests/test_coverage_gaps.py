@@ -601,11 +601,15 @@ class TestHealthCoverageGaps:
     @pytest.mark.asyncio
     async def test_health_size_probe_returns_bounded_payload(self):
         """``/health?size=N`` returns exactly N bytes, capped at the probe max."""
+        from starlette.requests import Request
+
         from hsync_server.api.health import HEALTH_MAX_PROBE_BYTES, root
 
-        assert len(await root(size=4096)) == 4096
-        assert len(await root(size=HEALTH_MAX_PROBE_BYTES * 100)) == HEALTH_MAX_PROBE_BYTES
-        assert await root() == ""
+        request = Request({"type": "http", "client": ("192.0.2.9", 1), "headers": []})
+        assert len((await root(request, size=4096)).body) == 4096
+        capped = await root(request, size=HEALTH_MAX_PROBE_BYTES * 100)
+        assert len(capped.body) == HEALTH_MAX_PROBE_BYTES
+        assert (await root(request)).body == b""
 
     @pytest.mark.asyncio
     async def test_time_endpoint_unit(self):

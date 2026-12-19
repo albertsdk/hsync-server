@@ -201,7 +201,7 @@ The server exposes two unauthenticated endpoints for operational monitoring:
 - `GET /health` — returns empty `200 OK` (liveness probe)
 - `GET /api/v1/time` — server timestamp for client clock-sync
 
-`GET /metrics` (Prometheus metrics) requires a valid account token in the
+`GET /metrics` (Prometheus metrics) requires an admin token in the
 `Authorization: Bearer ...` header — it is not public.
 
 ## See also

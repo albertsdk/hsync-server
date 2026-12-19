@@ -22,6 +22,7 @@ import shutil
 import stat as stat_module
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -232,10 +233,11 @@ def prune(
     dry_run: bool = False,
     now: float | None = None,
 ) -> PruneReport:
-    """Drop entries older than *retention_days*, then the oldest over *max_bytes*.
+    """Drop entries older than *retention_days*, then evict down to *max_bytes*.
 
     Age is the primary bound; the byte budget only reacts to a burst (a hot file
-    rewritten every minute fits the window but not the disk). ``max_bytes=None``
+    rewritten every minute fits the window but not the disk), evicting from the
+    largest consumer first (:func:`_evict_over_budget`). ``max_bytes=None``
     keeps the age bound alone. ``dry_run`` reports the same counts without
     removing anything.
     """
@@ -277,13 +279,38 @@ def prune(
             kept.append((recorded_at, size, child))
 
     if max_bytes is not None and max_bytes >= 0:
-        kept.sort(key=lambda item: (item[0], item[2].name))
-        total = sum(size for _when, size, _child in kept)
-        while kept and total > max_bytes:
-            _when, size, child = kept.pop(0)
-            if not dry_run:
-                shutil.rmtree(child, ignore_errors=True)
-            removed += 1
-            freed += size
-            total -= size
+        evicted, evicted_bytes = _evict_over_budget(kept, max_bytes, dry_run=dry_run)
+        removed += evicted
+        freed += evicted_bytes
     return PruneReport(removed=removed, freed=freed)
+
+
+def _evict_over_budget(
+    kept: list[tuple[int, int, Path]], max_bytes: int, *, dry_run: bool
+) -> tuple[int, int]:
+    """Evict entries until the store fits *max_bytes*; return ``(removed, freed)``.
+
+    The budget is shared by every bucket, so the victim is always the oldest
+    entry of the bucket currently holding the **most** history bytes: a tenant
+    that churns its own files reclaims its own recovery copies first and cannot
+    flush the other tenants' history out of the store. Within a bucket the
+    oldest entry goes first (an unreadable one, recorded at 0, before any).
+    """
+    queues: dict[str, deque[tuple[int, int, Path]]] = {}
+    for item in sorted(kept, key=lambda item: (item[0], item[2].name)):
+        queues.setdefault(item[2].parent.name, deque()).append(item)
+    usage = {bucket: sum(size for _w, size, _c in items) for bucket, items in queues.items()}
+    total = sum(usage.values())
+    removed = freed = 0
+    while total > max_bytes and usage:
+        bucket = max(usage, key=lambda name: (usage[name], name))
+        _when, size, child = queues[bucket].popleft()
+        if not dry_run:
+            shutil.rmtree(child, ignore_errors=True)
+        removed += 1
+        freed += size
+        total -= size
+        usage[bucket] -= size
+        if not queues[bucket]:
+            del usage[bucket]
+    return removed, freed

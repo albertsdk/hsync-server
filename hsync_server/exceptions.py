@@ -167,6 +167,18 @@ class BucketQuotaExceededError(HSyncError):
     default_message = "Bucket quota exceeded for account"
 
 
+class StorageQuotaExceededError(HSyncError):
+    """The write would push the bucket owner past ``HSYNC_MAX_STORAGE_PER_ACCOUNT``.
+
+    Consumers: ``hsync_server.storage_quota.enforce_storage_quota`` (upload and
+    delta apply). 403 like the bucket quota: retrying cannot succeed until the
+    owner frees space or the operator raises the quota.
+    """
+
+    error_code = "HSYNC-3006"
+    default_message = "Storage quota exceeded for the bucket owner"
+
+
 # =============================================================================
 # File Operation Errors (4XXX)
 # =============================================================================
@@ -251,13 +263,37 @@ class ConflictLostError(_TokenResolutionMixin, FileOperationError):
 # =============================================================================
 
 
-class KdfBudgetExceeded(HSyncError):
-    """The scrypt budget stayed busy for the pre-body gate's whole wait window.
+class _RetryableAdmissionError(HSyncError):
+    """An admission refusal the caller should retry after ``retry_after_s`` seconds.
+
+    The REST handler and the pre-body gate turn ``retry_after_s`` into a
+    ``Retry-After`` header; the WebSocket handshake closes with 1013.
+    """
+
+    def __init__(self, retry_after_s: int = 1, message: str | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_s = max(1, retry_after_s)
+
+
+class KdfBudgetExceeded(_RetryableAdmissionError):
+    """The scrypt budget stayed busy for the whole bounded wait window.
 
     Consumers: ``hsync_server.auth._kdf_slot`` raises it when a bounded wait
-    expires, and ``hsync_server.middleware.PreAuthBodyMiddleware`` answers 503
-    with ``Retry-After`` so a saturated budget refuses instead of queueing.
+    expires; every entry point (REST dependency, pre-body gate, WebSocket
+    handshake) waits at most ``get_preauth_kdf_wait_seconds`` and then refuses
+    instead of queueing scrypt work and pinning worker threads.
     """
 
     error_code = "HSYNC-1010"
     default_message = "Too many authentication attempts in flight"
+
+
+class AuthRateLimitedError(_RetryableAdmissionError):
+    """The client network exhausted its budget of full token verifications.
+
+    Raised by ``hsync_server.auth.verify_token`` before any scrypt work, from
+    ``hsync_server.rate_limiter.auth_attempt_limiter``.
+    """
+
+    error_code = "HSYNC-1011"
+    default_message = "Too many authentication attempts"

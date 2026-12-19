@@ -257,12 +257,12 @@ class TestConnectionSlots:
     def test_acquire_and_release_balance(self, bucket_manager):
         """Acquiring then releasing a slot returns counters to zero."""
         assert bucket_manager.try_acquire_slot("1.2.3.4") is True
-        assert bucket_manager._total_slots == 1
-        assert bucket_manager._slots_per_ip["1.2.3.4"] == 1
+        assert bucket_manager._sessions._total == 1
+        assert bucket_manager._sessions._per_key["1.2.3.4"] == 1
 
         bucket_manager.release_slot("1.2.3.4")
-        assert bucket_manager._total_slots == 0
-        assert "1.2.3.4" not in bucket_manager._slots_per_ip
+        assert bucket_manager._sessions._total == 0
+        assert "1.2.3.4" not in bucket_manager._sessions._per_key
 
     def test_per_ip_limit_enforced(self, bucket_manager):
         """A single IP cannot exceed the per-IP cap."""
@@ -297,8 +297,8 @@ class TestConnectionSlots:
     def test_release_unknown_ip_is_safe(self, bucket_manager):
         """Releasing an IP that was never acquired does not go negative."""
         bucket_manager.release_slot("9.9.9.9")
-        assert bucket_manager._total_slots == 0
-        assert "9.9.9.9" not in bucket_manager._slots_per_ip
+        assert bucket_manager._sessions._total == 0
+        assert "9.9.9.9" not in bucket_manager._sessions._per_key
 
     def test_slot_freed_allows_reacquire(self, bucket_manager):
         """Releasing a slot frees capacity for a new connection."""

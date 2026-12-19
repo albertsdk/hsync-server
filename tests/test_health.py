@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from hsync_server.api import health  # noqa: F401 - imports endpoint
+from hsync_server.api import health
 from hsync_server.routers import public_router
 
 
@@ -46,3 +46,22 @@ class TestHealthEndpoint:
         """Test that health endpoint returns plain text content type."""
         response = await client.get("/health")
         assert "text/plain" in response.headers.get("content-type", "")
+
+
+class TestHealthBandwidthProbeBudget:
+    """The unauthenticated bandwidth probe is budgeted per client network."""
+
+    @pytest.mark.asyncio
+    async def test_probes_past_the_budget_answer_429(self, client, monkeypatch):
+        from hsync_common.ratelimit import TokenBucketLimiter
+
+        monkeypatch.setattr(health, "_probe_budget", TokenBucketLimiter(2, 2, 60.0))
+
+        sizes = [len((await client.get("/health", params={"size": 16})).content) for _ in range(2)]
+        refused = await client.get("/health", params={"size": 16})
+
+        assert sizes == [16, 16]
+        assert refused.status_code == 429
+        assert int(refused.headers["Retry-After"]) >= 1
+        # The plain readiness probe is never refused.
+        assert (await client.get("/health")).status_code == 200

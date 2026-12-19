@@ -61,12 +61,15 @@ disabled target with the same `404` as an unknown one — no account-state oracl
 | `POST /api/v1/admin/buckets/{bucket}/history/{entry_id}/restore` | `admin.restore_bucket_history_entry` (`hsync_server/api/admin.py::restore_bucket_history_entry`) | admin | admin |
 | `GET /health` | `health.root` (`hsync_server/api/health.py::root`) | none | — |
 | `GET /api/v1/time` | `health.get_time` (`hsync_server/api/health.py::get_time`) | none | — |
-| `GET /metrics` | `metrics.metrics_endpoint` (`hsync_server/metrics.py::metrics_endpoint`) | key | — |
+| `GET /metrics` | `metrics.metrics_endpoint` (`hsync_server/metrics.py::metrics_endpoint`) | admin | — |
 | `WS /buckets/{bucket}/events/{cid}` | `events.ws_events` (`hsync_server/api/events.py::ws_events`) | key (auth frame) | — |
 
 `GET /health` accepts an optional `size` query param (bounded to
 `HEALTH_MAX_PROBE_BYTES`, `hsync_server/api/health.py::HEALTH_MAX_PROBE_BYTES`): it returns that many NUL bytes so
-the client's autotune can measure throughput (`measure_bandwidth_active`).
+the client's autotune can measure throughput (`measure_bandwidth_active`). Sized
+probes are budgeted per client network
+(`hsync_server/api/health.py::HEALTH_PROBES_PER_MINUTE`); past it the reply is
+429 + `Retry-After`, which the client treats as "no seed".
 
 `GET /api/v1/time` answers the shared time-authority contract
 (`hsync_common/models/time.py::TimeSyncReply`): `timestamp`, `reference`
@@ -472,7 +475,10 @@ transports.
 - Both endpoints go through `resolve_within_bucket(..., resolve_final=False)`
   (untrusted, bucket-confined, final component never dereferenced). A symlink
   source is refused with 400: links replicate structurally through
-  `POST /symlinks`, never as a move.
+  `POST /symlinks`, never as a move. A move that would carry a relative link
+  outside the bucket is a 400 too
+  (`hsync-common/hsync_common/path_validation.py::links_stay_confined`, in
+  `hsync_server/api/files/rename.py::_resolve_rename_endpoints`).
 - `dst` must not exist (409, never an overwrite) and an `expected_sha256` that
   no longer matches the source is a 409 — the caller then falls back to a normal
   upload. The whole check+move runs without an `await` in between, so on the
@@ -551,6 +557,14 @@ See `../docs/delta-transfer.md` for user-facing documentation.
 | `POST /buckets/{bucket}/files/delta/apply` | `delta.apply.delta_apply` (`hsync_server/api/files/delta/apply.py::delta_apply`) | key | delta |
 | `GET /buckets/{bucket}/files/delta/data/{token}` | `delta.data.get_delta_data` (`hsync_server/api/files/delta/data.py::get_delta_data`) | key | delta |
 
+**Token budget**: the literal payload of `POST …/delta/signatures` is parked in
+the shared `DeltaTokenStore` with per-account caps
+(`hsync_server/api/files/delta/tokens.py::DELTA_MAX_ACTIVE_TOKENS_PER_ACCOUNT`,
+`::DELTA_MAX_TEMP_STORAGE_BYTES_PER_ACCOUNT`). A full store — global or for the
+caller's account — returns `200` with the `delta_budget_exhausted` refusal
+(`hsync-common/hsync_common/delta/plan.py::DeltaRefusalReason`), never a 5xx, so the
+client falls back to a full download instead of retrying.
+
 **Causal version & idempotence**: `delta_apply` decodes the incoming `vclock`
 JSON string (the same wire contract as the full-upload form field) before
 `arbitrate_upload`; passing the raw string makes `parse_vclock` return an empty
@@ -588,7 +602,9 @@ version, broadcast model capture).
 - `POST /delta/apply` result size: bounded by `get_max_upload_size()` and the
   same free-space reserve as a full upload (shared `enforce_size_cap` +
   `ensure_disk_space`, `hsync_server/api/limits.py::enforce_size_cap`). An over-cap `new_size` is a 400
-  (`FileTooLargeError`), and a reserve breach is a 507 (`InsufficientStorageError`);
+  (`FileTooLargeError`), a reserve breach is a 507 (`InsufficientStorageError`),
+  and a growth past the owner's storage quota is a 403
+  (`hsync_server/storage_quota.py::enforce_storage_quota`, also applied by upload);
   otherwise N copy ops (each within `base_size`) could declare an arbitrarily
   large `new_size` and amplify a small request into a disk-filling write. The
   literal and decompressed staging are reserved **as they grow** (an

@@ -182,34 +182,70 @@ class ConnectionManager:
         await self._send_to_all(payload)
 
 
+class _SlotPool:
+    """Global + per-client counters behind a pair of caps.
+
+    The caps are read on every reservation (late binding), so tests and a
+    reloaded configuration see the current values.
+    """
+
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self._total = 0
+        self._per_key: dict[str, int] = {}
+
+    def try_acquire(self, key: str) -> bool:
+        """Reserve one slot for *key*, or False when a cap is reached."""
+        if self._total >= get_ws_max_connections():
+            log.warning(f"WS global {self._label} limit reached ({self._total})")
+            return False
+        if self._per_key.get(key, 0) >= get_ws_max_connections_per_ip():
+            log.warning(f"WS per-client {self._label} limit reached for {key}")
+            return False
+        self._total += 1
+        self._per_key[key] = self._per_key.get(key, 0) + 1
+        return True
+
+    def release(self, key: str) -> None:
+        """Return a slot reserved by :meth:`try_acquire`."""
+        self._total = max(0, self._total - 1)
+        remaining = self._per_key.get(key, 0) - 1
+        if remaining > 0:
+            self._per_key[key] = remaining
+        else:
+            self._per_key.pop(key, None)
+
+
 class BucketConnectionManager:
-    """Manages per-bucket ConnectionManager instances and slot accounting."""
+    """Manages per-bucket ConnectionManager instances and slot accounting.
+
+    Two independent pools share the configured caps: authenticated sessions,
+    and handshakes still waiting for (or running) their token verification.
+    The second bounds how many unauthenticated sockets one client network can
+    hold open, which the session pool cannot do because it is charged only
+    after authentication.
+    """
 
     def __init__(self) -> None:
         self.buckets: dict[str, ConnectionManager] = {}
-        self._total_slots: int = 0
-        self._slots_per_ip: dict[str, int] = {}
+        self._sessions = _SlotPool("connection")
+        self._handshakes = _SlotPool("pending handshake")
 
     def try_acquire_slot(self, client_ip: str) -> bool:
-        """Reserve a connection slot, enforcing global and per-IP caps."""
-        if self._total_slots >= get_ws_max_connections():
-            log.warning(f"WS global connection limit reached ({self._total_slots})")
-            return False
-        if self._slots_per_ip.get(client_ip, 0) >= get_ws_max_connections_per_ip():
-            log.warning(f"WS per-IP connection limit reached for {client_ip}")
-            return False
-        self._total_slots += 1
-        self._slots_per_ip[client_ip] = self._slots_per_ip.get(client_ip, 0) + 1
-        return True
+        """Reserve an authenticated connection slot (global and per-client caps)."""
+        return self._sessions.try_acquire(client_ip)
 
     def release_slot(self, client_ip: str) -> None:
         """Release a previously reserved connection slot."""
-        self._total_slots = max(0, self._total_slots - 1)
-        remaining = self._slots_per_ip.get(client_ip, 0) - 1
-        if remaining > 0:
-            self._slots_per_ip[client_ip] = remaining
-        else:
-            self._slots_per_ip.pop(client_ip, None)
+        self._sessions.release(client_ip)
+
+    def try_acquire_handshake(self, client_ip: str) -> bool:
+        """Reserve a pre-authentication handshake slot (same caps as sessions)."""
+        return self._handshakes.try_acquire(client_ip)
+
+    def release_handshake(self, client_ip: str) -> None:
+        """Release a handshake slot once authentication succeeded or failed."""
+        self._handshakes.release(client_ip)
 
     def get_manager(self, bucket: str) -> ConnectionManager:
         """Get or create a ConnectionManager for a specific bucket."""

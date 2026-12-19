@@ -71,9 +71,9 @@ def main() -> None:
     connection_manager.get_ws_max_connections = lambda: 5  # type: ignore[assignment]
     connection_manager.get_ws_max_connections_per_ip = lambda: 2  # type: ignore[assignment]
     full = BucketConnectionManager()
-    full._total_slots = 5
+    full._sessions._total = 5
     ip_full = BucketConnectionManager()
-    ip_full._slots_per_ip = {"10.0.0.1": 2}
+    ip_full._sessions._per_key = {"10.0.0.1": 2}
     assert full.try_acquire_slot("10.0.0.2") is False  # global cap
     assert ip_full.try_acquire_slot("10.0.0.1") is False  # per-IP cap
 
@@ -86,10 +86,10 @@ def main() -> None:
         assert ip_full.try_acquire_slot("10.0.0.1") is False
 
     def op_release() -> None:
-        release._total_slots = 1
-        release._slots_per_ip = {"10.0.0.1": 1}
+        release._sessions._total = 1
+        release._sessions._per_key = {"10.0.0.1": 1}
         release.release_slot("10.0.0.1")
-        assert release._total_slots == 0 and "10.0.0.1" not in release._slots_per_ip
+        assert release._sessions._total == 0 and "10.0.0.1" not in release._sessions._per_key
 
     results += [
         measure("try_acquire_slot(global_cap)", op_acquire_global_cap, count=count),

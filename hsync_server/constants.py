@@ -57,6 +57,11 @@ DEFAULT_FILE_PERMISSIONS = "664"
 # file to ``<name>.backup`` so readers keep seeing the complete original.
 BACKUP_SUFFIX = ".backup"
 
+# Prefix of the in-flight upload temp beside its destination (dot-prefixed, so
+# never listed). Shared with the storage quota, which must not charge a write's
+# own staging bytes on top of the growth it is checking.
+UPLOAD_TEMP_PREFIX = ".hsync-upload-"
+
 
 # =============================================================================
 # Alphanumeric IDs

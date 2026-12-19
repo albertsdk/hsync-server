@@ -33,6 +33,7 @@ from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File
 from hsync_common.models.version import relpath_in_bucket
+from hsync_common.path_validation import links_stay_confined
 from hsync_common.permissions import is_valid_octal_permissions
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from loguru import logger as log
@@ -128,6 +129,14 @@ def _resolve_rename_endpoints(bucket: str, src: str, dst: str) -> tuple[str, str
         # "rename" would have to be a symlink create + delete pair.
         raise InvalidPathError(
             details={"path": src, "reason": "symlinks replicate structurally, not by rename"}
+        )
+    if not links_stay_confined(src_obj, Path(dst_path), f"{get_buckets_path()}/{bucket}"):
+        log.warning(
+            f"{ActionLabel.SECURITY} Refused move {src!r} -> {dst!r}: a link inside "
+            "would resolve outside the bucket"
+        )
+        raise InvalidPathError(
+            details={"path": dst, "reason": "a link inside would resolve outside the bucket"}
         )
     return src_path, dst_path, src_obj.is_dir()
 

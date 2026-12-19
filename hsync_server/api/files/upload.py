@@ -73,7 +73,12 @@ from hsync_server.arbitration import (
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import decompress_file_to_file
 from hsync_server.config import get_buckets_path, get_max_upload_size
-from hsync_server.constants import BACKUP_SUFFIX, DEFAULT_FILE_PERMISSIONS, ActionLabel
+from hsync_server.constants import (
+    BACKUP_SUFFIX,
+    DEFAULT_FILE_PERMISSIONS,
+    UPLOAD_TEMP_PREFIX,
+    ActionLabel,
+)
 from hsync_server.exceptions import (
     ChecksumMismatchError,
     ConflictError,
@@ -90,6 +95,7 @@ from hsync_server.hashes import get_sha256_hash, set_sha256_hash
 from hsync_server.history import capture_file
 from hsync_server.rate_limiter import RATE_LIMIT_UPLOAD, limiter
 from hsync_server.routers import auth_router
+from hsync_server.storage_quota import enforce_storage_quota, existing_size, record_growth
 from hsync_server.tombstones import (
     clear_deletion,
     deletion_marker_snapshot,
@@ -612,7 +618,7 @@ async def _receive_new_upload_body(
     file_location_tmp: str | None = None
     try:
         async with NamedTemporaryFile(
-            delete=False, dir=file_directory, prefix=".hsync-upload-"
+            delete=False, dir=file_directory, prefix=UPLOAD_TEMP_PREFIX
         ) as temp_file:
             file_location_tmp = str(temp_file.name)
             while chunk := await file.read(_UPLOAD_COPY_CHUNK):
@@ -969,6 +975,12 @@ async def upload_file(
         file_location = targets.file_location
         partial_file_path = targets.partial_file_path
         backup_path = targets.backup_path
+        # Early refusal on the declared size, before the body is streamed; the
+        # received size is checked again below (``size`` is optional).
+        if size:
+            await asyncio.to_thread(
+                enforce_storage_quota, bucket, size - existing_size(targets.file_location)
+            )
 
         # Skip upload if identical file already exists (same SHA-256). A
         # permission-only change (chmod) reuses this branch: the content is
@@ -1025,6 +1037,9 @@ async def upload_file(
             file_location_tmp, declared=sha256sum, fused_sha=fused_sha
         )
 
+        growth = total_bytes - existing_size(targets.file_location)
+        await asyncio.to_thread(enforce_storage_quota, bucket, growth)
+
         # Parse the incoming causal vector clock (JSON form field; malformed ⇒
         # empty clock, handled natively by the arbitration matrix).
         incoming_vclock_raw = decode_wire_vclock(vclock)
@@ -1062,6 +1077,7 @@ async def upload_file(
         # ``finally`` cleanup leaves the (preserved) partial/backup alone.
         file_location_tmp = None
         assert result is not None  # a published upload always has an arbitration result
+        record_growth(bucket, growth)
 
         return await _broadcast_and_respond(
             src=src,

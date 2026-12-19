@@ -11,11 +11,14 @@ This module provides:
 
 import time
 
+from fastapi import Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from hsync_common.models.time import TimeSyncReply, WireReference, time_sync_reply_schema
 from hsync_common.protocol.rest import REST_HEALTH_PATH, REST_TIME_PATH
+from hsync_common.ratelimit import TokenBucketLimiter
 from loguru import logger as log
 
+from hsync_server.rate_limiter import get_client_ip
 from hsync_server.routers import public_router
 
 # Hard cap on the /health probe payload: bounds the amplification surface of
@@ -23,6 +26,15 @@ from hsync_server.routers import public_router
 # Kept at the client autotune default (256 KB) — the autotune probe is
 # unauthenticated by design, so the cap is the mitigation.
 HEALTH_MAX_PROBE_BYTES = 256 * 1024  # 256 KB
+
+# Bandwidth probes (``size`` > 0) per client network and minute. A client probes
+# once at start-up and on a reconnect, so this never binds a real client while
+# it stops one unauthenticated caller from pulling the probe in a loop; the
+# plain readiness probe (no ``size``) is not limited here.
+HEALTH_PROBES_PER_MINUTE = 10
+_probe_budget = TokenBucketLimiter(
+    HEALTH_PROBES_PER_MINUTE, HEALTH_PROBES_PER_MINUTE, 60.0, max_keys=10_000
+)
 
 # The time response schema is published in the committed OpenAPI snapshot, but
 # hsync-common owns the shape: the field list and the accepted ``reference``
@@ -39,7 +51,7 @@ _TIME_SYNC_REPLY_RESPONSE: dict[str, object] = {
     name="Monitoring - Health check endpoint",
     response_class=PlainTextResponse,
 )
-async def root(size: int = 0) -> str:
+async def root(request: Request, size: int = 0) -> PlainTextResponse:
     """
     Health check endpoint.
 
@@ -48,16 +60,22 @@ async def root(size: int = 0) -> str:
 
     When ``size`` is supplied, returns that many bytes (bounded to
     ``HEALTH_MAX_PROBE_BYTES``) so a client can measure throughput for
-    auto-tuning. The payload is a deterministic NUL-byte string — never
+    auto-tuning. Such probes are budgeted per client network
+    (``HEALTH_PROBES_PER_MINUTE``); past the budget the reply is 429 with
+    ``Retry-After``. The payload is a deterministic NUL-byte string — never
     reflected request input.
 
     Returns:
         Empty string (200 OK response), or ``size`` NUL bytes.
     """
     if size:
+        key = get_client_ip(request)
+        if not _probe_budget.allow(key):
+            retry_after = _probe_budget.retry_after(key)
+            return PlainTextResponse("", status_code=429, headers={"Retry-After": str(retry_after)})
         size = max(0, min(size, HEALTH_MAX_PROBE_BYTES))
-        return "\0" * size
-    return ""
+        return PlainTextResponse("\0" * size)
+    return PlainTextResponse("")
 
 
 @public_router.get(
