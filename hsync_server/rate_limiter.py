@@ -316,6 +316,13 @@ _RATE_PERIOD_S: dict[str, float] = {"second": 1.0, "minute": 60.0, "hour": 3600.
 # scan from many networks cannot grow the registry without bound.
 _AUTH_MAX_KEYS = 10_000
 
+# A site or a hosting customer commonly holds a /48 (65,536 /64s), so the
+# per-/64 budget alone multiplies by the prefixes an attacker rotates through.
+# Every IPv6 /64 is also charged to its /48, which may spend this many /64
+# budgets in total: a LAN of several networks is served, a rotation is not.
+IPV6_AGGREGATE_PREFIX = 48
+IPV6_AGGREGATE_BUDGETS = 16
+
 
 class AuthAttemptLimiter:
     """Per-client budget of full token verifications (one scrypt each).
@@ -334,31 +341,53 @@ class AuthAttemptLimiter:
         self._count = int(count)
         self._period_s = _RATE_PERIOD_S[period]
         self._lock = threading.Lock()
-        self._limiter = self._new_limiter()
+        self._limiter = self._new_limiter(self._count)
+        self._aggregate = self._new_limiter(self._count * IPV6_AGGREGATE_BUDGETS)
 
-    def _new_limiter(self) -> TokenBucketLimiter | None:
-        if self._count <= 0:
+    def _new_limiter(self, count: int) -> TokenBucketLimiter | None:
+        if count <= 0:
             return None
-        return TokenBucketLimiter(self._count, self._count, self._period_s, max_keys=_AUTH_MAX_KEYS)
+        return TokenBucketLimiter(count, count, self._period_s, max_keys=_AUTH_MAX_KEYS)
 
     def allow(self, key: str) -> bool:
-        """Charge one verification to *key*; False when its budget is exhausted."""
-        if self._limiter is None:
+        """Charge one verification to *key* (and its IPv6 /48); False when exhausted."""
+        if self._limiter is None or self._aggregate is None:
             return True
+        aggregate = _ipv6_aggregate_key(key)
         with self._lock:
-            return self._limiter.allow(key)
+            # The /64 first: an attempt it refuses never drains the /48 shared
+            # with the neighbouring networks.
+            if not self._limiter.allow(key):
+                return False
+            return aggregate is None or self._aggregate.allow(aggregate)
 
     def retry_after(self, key: str) -> int:
         """Seconds until *key* may verify again (>= 1)."""
-        if self._limiter is None:
+        if self._limiter is None or self._aggregate is None:
             return 1
+        aggregate = _ipv6_aggregate_key(key)
         with self._lock:
-            return self._limiter.retry_after(key)
+            wait = self._limiter.retry_after(key)
+            if aggregate is not None:
+                wait = max(wait, self._aggregate.retry_after(aggregate))
+            return max(1, wait)
 
     def reset(self) -> None:
         """Forget every budget (tests)."""
         with self._lock:
-            self._limiter = self._new_limiter()
+            self._limiter = self._new_limiter(self._count)
+            self._aggregate = self._new_limiter(self._count * IPV6_AGGREGATE_BUDGETS)
+
+
+def _ipv6_aggregate_key(key: str) -> str | None:
+    """The IPv6 /48 a ``client_budget_key`` belongs to (None for IPv4 or non-IP keys)."""
+    try:
+        network = ipaddress.ip_network(key, strict=False)
+    except ValueError:
+        return None
+    if network.version != 6 or network.prefixlen < IPV6_AGGREGATE_PREFIX:
+        return None
+    return str(network.supernet(new_prefix=IPV6_AGGREGATE_PREFIX))
 
 
 auth_attempt_limiter = AuthAttemptLimiter(get_rate_limit_auth())

@@ -8,8 +8,8 @@ summed over every bucket that owner holds, so one tenant cannot fill the volume
 the other tenants share. Buckets owned by an admin account are operator storage
 and are not limited.
 
-Bucket sizes are measured by a walk (``lstat``, links never followed) and cached
-for :data:`BUCKET_SIZE_TTL_S`; a publish adds its growth to the cached figure so
+Bucket sizes are measured by a walk (``lstat``, links never followed, a
+hard-linked inode counted once) and cached for :data:`BUCKET_SIZE_TTL_S`; a publish adds its growth to the cached figure so
 a burst of uploads inside the window is still counted. The quota is a policy
 cap, not a hard invariant: writes already admitted concurrently can land it a
 few files over, the same window the bucket-count quota has.
@@ -26,11 +26,10 @@ import threading
 import time
 from pathlib import Path
 
-from hsync_common.constants import PARTIAL_DELTA_SUFFIX
+from hsync_common.path_validation import is_internal_name
 
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import get_buckets_path, get_max_storage_per_account
-from hsync_server.constants import UPLOAD_TEMP_PREFIX
 from hsync_server.exceptions import StorageQuotaExceededError
 
 __all__ = [
@@ -51,21 +50,31 @@ _lock = threading.Lock()
 def _walk_size(directory: Path) -> int:
     """Total bytes of the regular files under *directory* (links not followed).
 
-    In-flight write staging (upload temps, delta rebuilds) is skipped: it is the
-    very growth being checked, and it is removed or published when the request
-    ends. Resumable ``.part`` files persist between requests and are counted.
+    Engine staging (upload temps, resumable ``.part`` files, delta rebuilds) is
+    skipped: a write's own staging is the growth being checked, so counting it
+    would charge the write twice. The skip is by reserved name
+    (``is_internal_name``), which no client can upload, so a tenant cannot hide
+    stored bytes behind it. A hard-linked inode (the pre-publish ``.backup``
+    snapshot) is counted once.
     """
     total = 0
+    seen_inodes: set[tuple[int, int]] = set()
     for dirpath, _dirnames, filenames in os.walk(directory):
         for name in filenames:
-            if name.startswith(UPLOAD_TEMP_PREFIX) or PARTIAL_DELTA_SUFFIX in name:
+            if is_internal_name(name):
                 continue
             try:
                 st = os.lstat(os.path.join(dirpath, name))
             except OSError:
                 continue
-            if stat.S_ISREG(st.st_mode):
-                total += st.st_size
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            if st.st_nlink > 1:
+                inode = (st.st_dev, st.st_ino)
+                if inode in seen_inodes:
+                    continue
+                seen_inodes.add(inode)
+            total += st.st_size
     return total
 
 

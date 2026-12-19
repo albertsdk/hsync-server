@@ -147,7 +147,10 @@ is addressed.
 - Auth budget: `AuthAttemptLimiter` (`hsync_server/rate_limiter.py::AuthAttemptLimiter`)
   wraps `hsync_common.ratelimit.TokenBucketLimiter` with a lock (called from
   worker threads and the event loop), keyed by `client_budget_key`, rate from
-  `hsync_server/config.py::get_rate_limit_auth`; exhausted → `AuthRateLimitedError`
+  `hsync_server/config.py::get_rate_limit_auth`, plus an aggregate per IPv6 `/48`
+  (`hsync_server/rate_limiter.py::IPV6_AGGREGATE_PREFIX`, `::IPV6_AGGREGATE_BUDGETS`
+  times the per-key budget; the `/64` is charged first, so a refused attempt never
+  drains the `/48`); exhausted → `AuthRateLimitedError`
   (`hsync_server/exceptions.py::AuthRateLimitedError`, 429 + `Retry-After`).
 - WS message budget: `TokenBucket` (`hsync_server/rate_limiter.py::TokenBucket`), `create_ws_message_bucket` (`hsync_server/rate_limiter.py::create_ws_message_bucket`),
   parsed from `WS_MESSAGES_DEFAULT` via `_parse_ws_rate` (`hsync_server/rate_limiter.py::_parse_ws_rate`).
@@ -414,14 +417,19 @@ unsafe path into `InvalidPathError` (400) carrying the client-supplied path.
   positive, or the owner is an admin.
 - Bucket sizes are a TTL cache (`hsync_server/storage_quota.py::BUCKET_SIZE_TTL_S`)
   over an lstat walk (`hsync_server/storage_quota.py::_walk_size`) that skips
-  in-flight upload temps (`hsync_server/constants.py::UPLOAD_TEMP_PREFIX`) and
-  delta partials, so an upload is never charged twice. `record_growth` keeps the
+  only reserved engine names (`hsync_common.path_validation.is_internal_name`:
+  `.part` staging, including the upload temp, which carries the `.part` suffix),
+  so an upload is never charged twice and no client-uploadable name escapes the
+  count; a hard-linked inode counts once. `record_growth` keeps the
   cache current after a publish; concurrent writers can still overshoot by at
   most one TTL window (a policy cap, not a hard disk guard — that stays
   `ensure_disk_space`).
-- Callers: the upload route checks the declared size early and the actual growth
-  (`total_bytes` minus `existing_size` of the replaced file) after the checksum;
-  delta apply checks after `ensure_disk_space`.
+- Callers check the declared size early, then settle the charge inside the
+  arbitration critical section with
+  `hsync_server/api/files/_conflicts.py::arbitrated_growth`: a conflict that keeps
+  both versions charges the full size, a superseded write nothing, an overwrite
+  the difference (upload `_arbitrate_publish_upload`, delta apply after
+  `_arbitrate_delta`).
 
 ## File lock manager (`file_lock_manager.py`)
 

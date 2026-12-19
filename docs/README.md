@@ -144,7 +144,7 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |
 | `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Admin endpoint rate limit |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
-| `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Full token verifications (scrypt) per client network — an IPv4 address or an IPv6 `/64` — over REST and WebSocket. A token already verified and cached costs nothing; past the budget REST answers `429` with `Retry-After` and WebSocket closes `1013` (`0/minute` = unlimited) |
+| `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Full token verifications (scrypt) per client network — an IPv4 address or an IPv6 `/64` — over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A token already verified and cached costs nothing; past the budget REST answers `429` with `Retry-After` and WebSocket closes `1013` (`0/minute` = unlimited) |
 | `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network |
 | `HSYNC_TRUSTED_PROXIES` | — | Comma-separated reverse-proxy IPs; `X-Forwarded-For` uses the rightmost untrusted hop |
 | `HSYNC_WS_HEARTBEAT_INTERVAL` | `30` | WebSocket heartbeat interval (seconds) |

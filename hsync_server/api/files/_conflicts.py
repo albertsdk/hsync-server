@@ -28,8 +28,9 @@ from hsync_common.time_utils import conflict_timestamp
 
 from hsync_server.arbitration import conflicted_copy_name
 from hsync_server.exceptions import ConflictLostError, SupersededError
+from hsync_server.storage_quota import existing_size
 
-__all__ = ["ConflictRejection", "plan_conflict_rejection"]
+__all__ = ["ConflictRejection", "arbitrated_growth", "plan_conflict_rejection"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,3 +77,20 @@ def plan_conflict_rejection(
             discard_backup=has_backup,
         )
     return None
+
+
+def arbitrated_growth(
+    rejection: ConflictRejection | None, new_size: int, final_path: str, *, keeps_previous: bool
+) -> int:
+    """Net bytes an arbitrated write adds to its bucket (the storage-quota charge).
+
+    A lost write that is kept as a conflicted copy, and a winning write that
+    keeps the previous content as a conflicted copy (*keeps_previous*), leave
+    both versions on disk, so the whole *new_size* is charged; a superseded
+    write adds nothing; a plain overwrite adds the size difference.
+    """
+    if rejection is not None:
+        return new_size if rejection.conflicted_path is not None else 0
+    if keeps_previous:
+        return new_size
+    return new_size - existing_size(final_path)

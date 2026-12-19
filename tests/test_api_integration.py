@@ -320,6 +320,35 @@ class TestStorageQuotaEnforcement:
         assert sorted(os.listdir(os.path.join(temp_buckets_dir, "tenantq"))) == ["f.bin"]
 
     @pytest.mark.asyncio
+    async def test_a_staging_looking_name_still_counts_against_the_quota(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from hsync_server import storage_quota
+        from hsync_server.auth_store import get_auth_store
+
+        monkeypatch.setenv("HSYNC_MAX_STORAGE_PER_ACCOUNT", "1KB")
+        server_config.get_settings.cache_clear()
+        storage_quota.reset_cache()
+        _account_id, token = get_auth_store().create_account("quotahider")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        first = await client.post(
+            "/api/v1/buckets/tenanth/files",
+            headers=headers,
+            **self._upload_form(b"a" * 600, "x.delta.part.bin"),
+        )
+        assert first.status_code == 201, first.text
+        storage_quota.reset_cache()  # force a fresh walk of the bucket
+
+        second = await client.post(
+            "/api/v1/buckets/tenanth/files",
+            headers=headers,
+            **self._upload_form(b"b" * 600, "y.bin"),
+        )
+
+        assert second.status_code == 403, second.text
+
+    @pytest.mark.asyncio
     async def test_admin_owned_buckets_are_not_limited(
         self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ):

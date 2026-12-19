@@ -187,6 +187,27 @@ class TestAuthAttemptLimiter:
         limiter = AuthAttemptLimiter("0/minute")
         assert all(limiter.allow("a") for _ in range(100))
 
+    def test_rotating_ipv6_64s_inside_one_48_shares_an_aggregate_budget(self):
+        from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
+
+        limiter = AuthAttemptLimiter("1/minute")
+        granted = sum(
+            limiter.allow(f"2001:db8:0:{n:x}::/64") for n in range(IPV6_AGGREGATE_BUDGETS + 5)
+        )
+
+        assert granted == IPV6_AGGREGATE_BUDGETS
+        assert limiter.allow("2001:db8:1::/64")  # another /48 is unaffected
+        assert limiter.allow("198.51.100.7")  # IPv4 has no aggregate
+
+    def test_an_exhausted_64_does_not_drain_its_48(self):
+        from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
+
+        limiter = AuthAttemptLimiter("1/minute")
+        for _ in range(IPV6_AGGREGATE_BUDGETS * 3):
+            limiter.allow("2001:db8::/64")
+
+        assert limiter.allow("2001:db8:0:1::/64")
+
     def test_verify_token_refuses_before_any_kdf_work(self, monkeypatch):
         import hsync_server.auth as auth_module
         from hsync_server.exceptions import AuthRateLimitedError, InvalidApiKeyError

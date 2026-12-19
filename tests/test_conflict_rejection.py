@@ -9,7 +9,7 @@ from pathlib import Path
 
 from hsync_common.models.arbitration import ArbitrationOutcome, ArbitrationResult
 
-from hsync_server.api.files._conflicts import plan_conflict_rejection
+from hsync_server.api.files._conflicts import arbitrated_growth, plan_conflict_rejection
 from hsync_server.exceptions import ConflictLostError, SupersededError
 
 
@@ -76,3 +76,40 @@ class TestPlanConflictRejection:
         assert name.startswith("report_conflicted_copy_")
         assert name.endswith("_PeerB.pdf")
         assert ".part" not in name
+
+
+class TestArbitratedGrowth:
+    """The quota charge follows how many versions the outcome leaves on disk."""
+
+    def _rejection(self, outcome: ArbitrationOutcome):
+        return plan_conflict_rejection(
+            _result(outcome, loser="LoserCid"),
+            kind="Upload",
+            final_path="/b/f.txt",
+            sha_prefix="abcd",
+        )
+
+    def test_a_lost_write_kept_as_a_conflicted_copy_is_charged_in_full(self, tmp_path: Path):
+        target = tmp_path / "f.txt"
+        target.write_bytes(b"x" * 100)
+
+        rejection = self._rejection(ArbitrationOutcome.conflict_lost)
+
+        assert arbitrated_growth(rejection, 100, str(target), keeps_previous=False) == 100
+
+    def test_a_superseded_write_is_free(self, tmp_path: Path):
+        rejection = self._rejection(ArbitrationOutcome.superseded)
+
+        assert arbitrated_growth(rejection, 100, str(tmp_path / "f.txt"), keeps_previous=False) == 0
+
+    def test_a_win_that_keeps_the_previous_version_is_charged_in_full(self, tmp_path: Path):
+        target = tmp_path / "f.txt"
+        target.write_bytes(b"x" * 100)
+
+        assert arbitrated_growth(None, 100, str(target), keeps_previous=True) == 100
+
+    def test_a_plain_overwrite_is_charged_the_difference(self, tmp_path: Path):
+        target = tmp_path / "f.txt"
+        target.write_bytes(b"x" * 100)
+
+        assert arbitrated_growth(None, 130, str(target), keeps_previous=False) == 30

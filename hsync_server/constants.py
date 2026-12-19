@@ -58,8 +58,9 @@ DEFAULT_FILE_PERMISSIONS = "664"
 BACKUP_SUFFIX = ".backup"
 
 # Prefix of the in-flight upload temp beside its destination (dot-prefixed, so
-# never listed). Shared with the storage quota, which must not charge a write's
-# own staging bytes on top of the growth it is checking.
+# never listed). The temp also carries the reserved ``.part`` suffix, a name no
+# client can upload, so the storage quota can skip staging by name without
+# letting a tenant hide real files behind it.
 UPLOAD_TEMP_PREFIX = ".hsync-upload-"
 
 

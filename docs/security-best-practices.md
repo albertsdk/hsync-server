@@ -265,7 +265,9 @@ reasonable for most deployments, but adjust them based on your workload:
 
 Limits are counted per client network: an IPv4 address, or a whole IPv6 `/64`.
 Every IPv6 host gets a `/64`, so counting single IPv6 addresses would let one
-caller rotate through addresses and never hit a limit.
+caller rotate through addresses and never hit a limit. For the same reason, the
+`/64`s of one IPv6 `/48` share an aggregate token-verification budget of 16
+times `HSYNC_RATE_LIMIT_AUTH`.
 
 `HSYNC_RATE_LIMIT_AUTH` counts full token verifications. Each one runs scrypt
 (memory-hard, about 128 MB), so unauthenticated callers must not be able to queue
@@ -292,8 +294,9 @@ HSYNC_MAX_STORAGE_PER_ACCOUNT=50GB
 
 The cap covers the total size of all buckets an account owns. A write by any
 member counts against the owner. An upload or delta that would cross the cap is
-refused with `403` (`HSYNC-3006`) and is not retried. Buckets owned by an admin
-are exempt. The total is cached for up to 30 seconds, so concurrent uploads can
+refused with `403` (`HSYNC-3006`) and is not retried. A conflict that keeps
+both versions is charged for both. Unfinished resumable uploads are not
+counted. Buckets owned by an admin are exempt. The total is cached for up to 30 seconds, so concurrent uploads can
 go slightly past the cap.
 
 Two shared budgets also prevent one tenant from starving the others:

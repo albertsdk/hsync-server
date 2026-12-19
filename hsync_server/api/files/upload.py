@@ -57,7 +57,7 @@ from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import (
     update_file_timestamp,
 )
-from hsync_server.api.files._conflicts import plan_conflict_rejection
+from hsync_server.api.files._conflicts import arbitrated_growth, plan_conflict_rejection
 from hsync_server.api.limits import (
     enforce_declared_size_cap,
     enforce_size_cap,
@@ -476,6 +476,7 @@ async def _arbitrate_publish_upload(
     file_location_tmp: str,
     backup_path: str | None,
     sha256sum_tmp: str,
+    received_bytes: int,
     bucket_root: str,
     dest_existed: bool,
     dest_marker: MarkerSnapshot | None,
@@ -486,7 +487,8 @@ async def _arbitrate_publish_upload(
     write file → record, ADR-0022 §3.4.6), so two concurrent uploads for one path
     are ordered. Returns ``(src, resolution, result, early_response)``;
     ``early_response`` is a 409 when the destination changed under the upload. A
-    lost arbitration raises.
+    lost arbitration raises. The storage quota is checked here, once the outcome
+    tells how many versions stay on disk, and before any of them is written.
     """
     lock_manager = get_file_lock_manager()
     async with lock_manager.acquire(file_location):
@@ -512,11 +514,20 @@ async def _arbitrate_publish_upload(
             sha_prefix=sha256sum_tmp[:12],
             has_backup=bool(backup_path and Path(backup_path).exists()),
         )
+        growth = arbitrated_growth(
+            rejection,
+            received_bytes,
+            file_location,
+            keeps_previous=result.outcome is ArbitrationOutcome.accepted_conflict_won
+            and bool(backup_path and Path(backup_path).exists()),
+        )
+        await asyncio.to_thread(enforce_storage_quota, bucket, growth)
         if rejection is not None:
             if rejection.conflicted_path is not None:
                 # Incoming loses the tie-break: preserve its bytes as a conflicted
                 # copy, keep the winner on disk, reject.
                 replace(file_location_tmp, rejection.conflicted_path)
+                record_growth(bucket, growth)
             elif Path(file_location_tmp).exists():
                 # Stale upload (causally dominated): discard the temp file.
                 remove(file_location_tmp)
@@ -556,6 +567,7 @@ async def _arbitrate_publish_upload(
             )
         # Atomically move file to final destination (same-filesystem rename).
         replace(file_location_tmp, file_location)
+        record_growth(bucket, growth)
         # Metadata only on content that passed integrity verification. The mode
         # is applied through the confined descriptor: the destination was named
         # by the client, so a parent swapped after the rename must not retarget
@@ -618,7 +630,10 @@ async def _receive_new_upload_body(
     file_location_tmp: str | None = None
     try:
         async with NamedTemporaryFile(
-            delete=False, dir=file_directory, prefix=UPLOAD_TEMP_PREFIX
+            delete=False,
+            dir=file_directory,
+            prefix=UPLOAD_TEMP_PREFIX,
+            suffix=PARTIAL_DOWNLOAD_SUFFIX,
         ) as temp_file:
             file_location_tmp = str(temp_file.name)
             while chunk := await file.read(_UPLOAD_COPY_CHUNK):
@@ -878,8 +893,8 @@ def _cleanup_upload_artifacts(
     """
     if (
         file_location_tmp
+        and file_location_tmp != partial_file_path
         and Path(file_location_tmp).exists()
-        and not is_partial_file(file_location_tmp)
     ):
         remove(file_location_tmp)
     if file_location_tmp is not None:
@@ -1037,9 +1052,6 @@ async def upload_file(
             file_location_tmp, declared=sha256sum, fused_sha=fused_sha
         )
 
-        growth = total_bytes - existing_size(targets.file_location)
-        await asyncio.to_thread(enforce_storage_quota, bucket, growth)
-
         # Parse the incoming causal vector clock (JSON form field; malformed ⇒
         # empty clock, handled natively by the arbitration matrix).
         incoming_vclock_raw = decode_wire_vclock(vclock)
@@ -1061,6 +1073,7 @@ async def upload_file(
                 file_location_tmp=file_location_tmp,
                 backup_path=backup_path,
                 sha256sum_tmp=sha256sum_tmp,
+                received_bytes=total_bytes,
                 bucket_root=targets.bucket_root,
                 dest_existed=targets.dest_existed,
                 dest_marker=targets.dest_marker,
@@ -1077,7 +1090,6 @@ async def upload_file(
         # ``finally`` cleanup leaves the (preserved) partial/backup alone.
         file_location_tmp = None
         assert result is not None  # a published upload always has an arbitration result
-        record_growth(bucket, growth)
 
         return await _broadcast_and_respond(
             src=src,

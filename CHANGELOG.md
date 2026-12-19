@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `/metrics` requires an admin token.
-- Per-client limits key IPv6 clients by `/64`.
+- Per-client limits key IPv6 clients by `/64`; token verifications are also budgeted per IPv6 `/48`.
 - Every authentication entry point waits at most `HSYNC_PREAUTH_KDF_WAIT_SECONDS` for a scrypt slot; pending WebSocket handshakes hold a capped slot pool.
 - History pruning evicts from the bucket holding the most history first.
 - Delta download tokens are capped per account; past the share the server answers the `delta_budget_exhausted` refusal.
