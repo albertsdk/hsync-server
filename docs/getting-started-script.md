@@ -221,11 +221,12 @@ Then, on each device, configure the client:
 
 ```bash
 export HSYNC_API_KEY="hs_ACCOUNT_ID_ACCOUNT_SECRET"
-hsync server server.example.com -b photos -p /path/to/dir \
+hsync server --server-url server.example.com \
+  -b photos -p /path/to/dir \
   --ca-cert /trusted/path/server.crt
 ```
 
-- `server.example.com` — the server hostname (positional argument; `https://` is implied);
+- `server.example.com` — the server hostname (`--server-url`; `https://` is implied);
 - `-b` — the bucket created above;
 - `-p` — local directory to sync;
 - `--ca-cert` — the exported certificate.

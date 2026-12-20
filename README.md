@@ -1,30 +1,13 @@
 <p align="center">
-  <img src="docs/assets/hsync-logo-horizontal.svg" alt="HSYNC logo" width="300">
+  <img src="docs/assets/hsync-server-social-preview.png" alt="HSYNC Server — Your own real-time sync hub. A central copy as plain directories, accounts and roles, real-time events. Docker, Debian/Ubuntu, RHEL, Raspberry Pi. Example commands: start the server over HTTPS, add an account, create and share a bucket, print the TLS fingerprint.">
 </p>
 
-# HSYNC Server
-
-**HSYNC Server** is the central hub that keeps your files in sync in real-time
-across all your devices. It stores shared folders — **buckets**, each a named
-directory on the server holding a set of synchronized files — accepts file
-changes from any device via the [HSYNC Client](https://github.com/albertsdk/hsync-client),
-and instantly notifies all other connected devices so they can pull the updates —
-all over standard HTTP/HTTPS.
-
-It scales with your setup — from a laptop or NAS on a small LAN to a VPS serving several offices — and stays entirely self-hosted: the hub, the storage and the credentials remain yours, with your files stored in their original format. To actually sync files, each device needs the HSYNC Client; the server is the storage and coordination hub.
-
-> New to HSYNC? Start with the [HSYNC Ecosystem](https://github.com/albertsdk/hsync/blob/main/README.md) for an overview of the platform before running a server.
-
-> [!TIP]
-> **Do you need a server?** If all your devices share one local network, start
-> with the client's [p2p mode](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-mode.md)
-> instead. Run HSYNC Server when you want a central copy, devices that are not
-> online together, or many accounts. The server is the hub; the client performs
-> the sync.
-
-> 👉 **Operational Advisory:** As with any automated filesystem mutation utility, administrators are strongly advised to maintain validated, independent backups prior to initial deployment in production environments.
-
----
+<p align="center">
+  <a href="docs/getting-started.md">Install</a> ·
+  <a href="docs/deployment.md">Deploy on the Internet</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="https://github.com/albertsdk/hsync">HSYNC ecosystem</a>
+</p>
 
 <p align="center">
   <a href="https://github.com/albertsdk/hsync-server/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/albertsdk/hsync-server/ci.yml?branch=main&amp;label=CI&amp;logo=github" alt="CI build status"></a>
@@ -37,14 +20,33 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 
 ---
 
-## What you can do with HSYNC Server
+**HSYNC Server keeps a central copy of your shared folders and tells every
+device the moment something changes.** Each shared folder is a **bucket**: a
+plain directory on the server. Devices sync with it through the
+[HSYNC Client](https://github.com/albertsdk/hsync-client) or
+[HSYNC Desktop](https://github.com/albertsdk/hsync-desktop); the server is the
+storage and coordination hub, from a NAS on a small LAN to a VPS serving
+several offices.
 
-* **Keep every device in sync through one hub** — office desktops, laptops and servers meet on the server, each with its own local folder.
-* **Keep a central, always-available copy** — the current state of every bucket lives on your disk as plain directories, ready for your usual backup tools.
-* **Share folders with a team** — accounts with roles across two scopes (`admin`, server-wide; `owner` and `member`, per bucket) let different people access different folders on the same server.
-* **Serve devices across networks** — everything rides HTTP/HTTPS, so clients reach the hub through firewalls and reverse proxies.
-* **Publish read-only data** — deliver updates to branch or kiosk devices that only download.
-* **Operate it your way** — Docker Compose for a private LAN, the deployment guide for Internet-facing setups, Prometheus metrics and structured logs for monitoring.
+> [!TIP]
+> **Do you need a server?** If all your devices share one local network, start
+> with the client's [p2p mode](https://github.com/albertsdk/hsync-client/blob/main/docs/p2p-mode.md)
+> instead. Run HSYNC Server when you want a central copy, devices that are not
+> online together, or many accounts.
+
+## What makes HSYNC Server different
+
+| | Feature | What it means for you |
+| --- | --- | --- |
+| 🔄 | **Real-time by default** | Connected clients receive a WebSocket event as soon as a bucket changes, instead of waiting for a polling interval. |
+| 📂 | **Plain storage** | A bucket is a directory: files keep their original format, symbolic links stay links, and your usual backup tools work unchanged. |
+| 👥 | **Accounts and roles** | `admin` server-wide, `owner` and `member` per bucket, with per-account tokens you can rotate, expire, or disable. |
+| 🕰️ | **Version history** | Overwritten and deleted files are kept as snapshots you can inspect, restore, or prune with `hsync-server admin history`. |
+| 🪦 | **No resurrected files** | Deletion tombstones and causal versions stop a device that was offline from bringing a deleted file back. |
+| 🚀 | **Efficient transfers** | rsync-style delta transfer, zstd compression, and resumable uploads. |
+| 🛡️ | **Guard rails** | SHA-256 verification, upload size limits, per-account storage quotas, and per-IP rate limiting. |
+| 🔐 | **HTTPS you control** | Built-in TLS with a certificate clients pin by fingerprint, or TLS at your reverse proxy. The server binds to loopback until you choose to expose it. |
+| 📊 | **Observable** | Prometheus metrics and structured logs. No vendor account, no telemetry. |
 
 ## Getting started
 
@@ -53,24 +55,14 @@ It scales with your setup — from a laptop or NAS on a small LAN to a VPS servi
 | Install with Docker on a host that has Docker | [Installer script](docs/getting-started-script.md) or [Docker / Compose](docs/getting-started-docker.md) |
 | Install on Debian / Ubuntu | [Debian package](docs/getting-started-deb.md) |
 | Install on Fedora / RHEL / Rocky / Alma | [RPM package](docs/getting-started-rpm.md) |
+| Install with `pipx` or `uv` | [PyPI package](docs/getting-started-pypi.md) |
 | Run from a clone for development | [From source](docs/getting-started-source.md) |
 | Connect the first client | [Getting Started](docs/getting-started.md) |
 | Expose the server to the Internet | [Production deployment](docs/deployment.md) |
 
-HSYNC Server installs on a host with Docker, as a Debian/Ubuntu package, or
-directly from a clone. Pick one method and follow it end to end:
-
-- [Installer script](docs/getting-started-script.md) — one `curl` command and the
-  released container image (least setup on a host with Docker);
-- [Docker / Compose](docs/getting-started-docker.md) — manual container setup;
-- [Debian package](docs/getting-started-deb.md) — `.deb` with a systemd unit;
-- [RPM package](docs/getting-started-rpm.md) — `.rpm` for RHEL/Rocky/Alma/Fedora;
-- [From source](docs/getting-started-source.md) — clone and run.
-
 The [Getting Started](docs/getting-started.md) chooser compares the methods;
 [Roles and Permissions](docs/roles-and-permissions.md) covers accounts, roles
-and keys; and the [Production Deployment Guide](docs/deployment.md) covers
-Internet-facing setups.
+and keys.
 
 ## Architecture Overview
 
@@ -103,49 +95,6 @@ flowchart TB
     style BUCKET fill:#f3e5f5,stroke:#7b1fa2,color:#7b1fa2
 ```
 
-## Features
-
-- 🚀 REST API server for file upload/download
-- 📁 Bucket management for file organization
-- 🔄 WebSocket for real-time synchronization
-- 🔐 Account token authentication (`hs_<id>_<secret>`; Bearer token for REST, first-frame for WebSocket)
-- ✅ SHA-256-based file integrity verification
-- 📊 Integrated Prometheus metrics
-- 🐳 Docker-ready deployment
-- 🛡️ Rate limiting to prevent API abuse
-- 🔗 Symbolic link synchronization support (preserves links as-is)
-- 📦 Per-bucket connection management for scalability
-- ⏩ Resumable uploads (offset-based, with `upload-status` checks)
-- 🪦 Deletion tombstones to prevent resurrecting files deleted on another peer
-- ⏱️ Clock-synchronization endpoint for NTP-like client offset correction
-- 🧩 Delta transfer (rsync-style block sync for large files)
-- 🗜️ Zstandard (zstd) transfer compression
-- 🕰️ Server-side version history (preserved overwrite snapshots, restorable/prunable via the `admin history` group)
-- 🌐 Configurable CORS and trusted reverse-proxy (`X-Forwarded-For`) handling
-
-## Why HSYNC Server?
-
-HSYNC Server stores buckets as plain directories and uses only HTTP/HTTPS for its
-sync protocol, including the WebSocket event channel. That keeps it usable on
-networks where those are the allowed transports and leaves the storage
-inspectable with ordinary tools.
-
-- **HTTP/HTTPS-native.** REST uploads/downloads plus WSS push events; no custom
-  transport or VPN is required.
-- **Real-time by default.** Connected clients receive an event as soon as a
-  bucket changes, instead of waiting for a polling interval.
-- **Plain storage.** A bucket is a directory; files keep their original format
-  and can be backed up or inspected directly.
-- **Hub or direct.** Use Server Mode for a central copy and devices that are not
-  online together; use the client's p2p mode when no hub is needed.
-
-## Privacy, security & openness
-
-- 🏠 **Private** — self-hosted by design: no vendor account and no third-party service in the data path; buckets are plain directories and access is per-account with roles.
-- 🧾 **Encrypted** — HTTPS/WSS with a server certificate you can pin (`hsync-server admin tls fingerprint`); no plaintext payload path.
-- 📖 **Open** — the REST and WebSocket API is documented end to end and built on the shared, versioned protocol (see the [API Reference](docs/api.md) and the [protocol](https://github.com/albertsdk/hsync-common/blob/main/docs/protocol.md)).
-- 📡 **No telemetry** — the server sends no usage data or analytics anywhere.
-
 ## Command Line Options
 
 ```text
@@ -155,14 +104,14 @@ hsync-server [options]
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--env-file PATH` | Load environment variables from file | - |
-| `--host HOST[:PORT]` | Address to bind (`HOST[:PORT]`, e.g. `0.0.0.0:9753` or `[::1]:9753`; the port is mutually exclusive with `-p/--port`) | `0.0.0.0` |
+| `--host HOST[:PORT]` | Address to bind (`HOST[:PORT]`, e.g. `0.0.0.0:9753` or `[::1]:9753`; the port is mutually exclusive with `-p/--port`) | `127.0.0.1` (loopback) |
 | `-p, --port PORT` | Server port | `9753` |
 | `--log-level LEVEL` | Log level (debug, info, warning, error, critical) | `info` |
 | `--color MODE` | Colorize log output: `auto` (terminal only, honors `NO_COLOR`), `always`, `never` | `auto` |
 | `--ssl` | Enable HTTPS/WSS (auto-generates certs if not provided) | disabled |
 | `--ssl-cert FILE` | Path to SSL certificate (PEM format) | auto-generated |
 | `--ssl-key FILE` | Path to SSL private key (PEM format) | auto-generated |
-| `--ssl-cert-dir DIR` | Directory for auto-generated certificates | `{project_dir}/certs` |
+| `--ssl-cert-dir DIR` | Directory for auto-generated certificates | `./certs` |
 | `-V, --version` | Show version | - |
 
 These are the global options. The `admin` command group (`hsync-server admin …`)
@@ -192,6 +141,7 @@ Key variables:
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `HSYNC_ADMIN_KEY` | Built-in admin secret (64 hex chars). If unset, the server generates one and prints the admin account token once at startup | auto-generated |
+| `HSYNC_HOST` | Bind address; set `0.0.0.0` to serve the network | `127.0.0.1` |
 | `HSYNC_PORT` | Server port | `9753` |
 | `HSYNC_LOG_LEVEL` | Log level | `info` |
 | `HSYNC_BUCKETS` | Directory for bucket data storage | `<app>/buckets` from source, `./buckets` in a packaged binary (absolute, resolved at startup) |
@@ -208,7 +158,7 @@ Key variables:
 | Document | What it covers |
 | -------- | -------------- |
 | [Documentation Index](docs/README.md) | System requirements, env vars, upgrade, client examples |
-| [Getting Started](docs/getting-started.md) | Chooser for the four install methods and first connection |
+| [Getting Started](docs/getting-started.md) | Chooser for the install methods and first connection |
 | [Roles and Permissions](docs/roles-and-permissions.md) | Accounts, roles, keys, bucket membership and CLI tools |
 | [Deployment Guide](docs/deployment.md) | Docker Compose, reverse proxy, systemd, troubleshooting |
 | [Reverse Proxy](docs/reverse-proxy.md) | nginx and Traefik reverse-proxy examples |
@@ -233,7 +183,7 @@ The other components of the HSYNC ecosystem:
 - [HSYNC Client](https://github.com/albertsdk/hsync-client/blob/main/README.md) — Reference client agent: the `hsync` CLI and its sync engine.
 - [HSYNC Rendezvous](https://github.com/albertsdk/hsync-rendezvous/blob/main/README.md) — Optional Internet rendezvous node for P2P.
 - [HSYNC Common](https://github.com/albertsdk/hsync-common/blob/main/README.md) — Shared library: data models, protocol, delta transfer, hashing.
-- [HSYNC Android](https://github.com/albertsdk/hsync-android/blob/main/README.md) — Android client app. *(in development)*
+- HSYNC Android — Android client app. *(in development; repository not yet public)*
 
 ## Security & Vulnerability Reporting
 
@@ -244,25 +194,27 @@ To report a vulnerability, please use GitHub's **Private Vulnerability Reporting
 See our [Security Policy](SECURITY.md) for supported versions and hardening
 recommendations.
 
-## 🙋‍♂️ A note from the maintainer
+## A note from the maintainer
 
-This project was born out of the need for a system capable of replicating the contents of a folder from a PC or Android device to a NAS, primarily for backup purposes. Several solutions were already available, but I couldn't find one that met all my requirements. This led to the somewhat questionable decision to develop one from scratch, while also providing an opportunity to gain a deeper understanding of programming languages, algorithms, frameworks, and related technologies.
+HSYNC started from a personal need: replicating a folder from a PC or an Android
+device to a NAS, mainly for backup. None of the tools I tried met all my
+requirements, so I built one, and used it to learn the languages, algorithms,
+and frameworks involved along the way. What began as a hobby has grown into a
+complete ecosystem under continuous development.
 
-Originally conceived as a hobby project, HSYNC has been under continuous development ever since. I believe it has now evolved to the point where its capabilities are comparable to those of commercial solutions, while also offering some distinctive features. As a result, it may also be suitable for deployment in certain production environments.
+HSYNC is developed in spare time. Please keep that in mind when you open an
+issue or a pull request: we are all doing our best to build something useful
+together.
 
-HSYNC is a passion project that I primarily develop and maintain in my spare time. Please keep this in mind when interacting with the project: we're all doing our best to build something great together, but this is not a paid, full-time job for any of us.
-
-## Disclaimer
-
-> [!WARNING]
-> **HSYNC manipulates files and directories** — it creates, overwrites, moves, and deletes data.
-> Misconfiguration, software defects, or other unforeseen conditions may lead to **data loss or
-> corruption**. **Use at your own risk and always keep verified, independent backups.**
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. Although the author has implemented reasonable safety measures, IN NO EVENT SHALL THE AUTHOR OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY — including, without limitation, any direct, indirect, incidental, special, exemplary, or consequential damages, loss of data, or business interruption — WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-This disclaimer supplements, and does not replace, the warranty disclaimer and limitation of liability provisions of the [BSD 3-Clause License](LICENSE), which govern this software.
-
-## License
+## License & disclaimer
 
 Distributed under the [BSD 3-Clause License](LICENSE).
+
+> [!WARNING]
+> HSYNC can create, overwrite, move, and delete files. Misconfiguration, software
+> defects, or unexpected conditions may result in data loss or corruption. Test
+> with non-critical data first and always maintain verified, independent backups.
+
+This disclaimer supplements, and does not replace, the warranty disclaimer and
+limitation of liability of the [BSD 3-Clause License](LICENSE): the software is
+provided "as is", without warranty of any kind.
