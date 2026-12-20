@@ -125,7 +125,7 @@ def capture_file(
     if not stat_module.S_ISREG(info.st_mode):
         return None
     src_file = LocalFile.get(abs_path)
-    if src_file is None:
+    if src_file is None or src_file.sha256sum is None:
         return None
     entry_id = _mint_entry_id()
     directory: Path | None = None

@@ -74,7 +74,7 @@ class TestFileModel:
             tmp_path = tmp.name
 
         try:
-            f = File().get(tmp_path)
+            f = File.get(tmp_path)
             assert f is not None
             assert f.filepath == tmp_path
             assert f.size == 12
@@ -83,7 +83,7 @@ class TestFileModel:
 
     def test_get_nonexistent_file(self):
         """Get File from non-existent path returns None."""
-        f = File().get("/nonexistent/path/file.txt")
+        f = File.get("/nonexistent/path/file.txt")
         assert f is None
 
 

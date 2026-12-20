@@ -82,7 +82,6 @@ async def _broadcast_rename(
     bucket: str,
     local_bucket: str,
     origin_cid: str,
-    is_dir: bool,
     src_path: str,
     dst_model: File | Dir,
 ) -> None:
@@ -93,7 +92,7 @@ async def _broadcast_rename(
     definition of a move.
     """
     src_model = deepcopy(dst_model)
-    if is_dir:
+    if isinstance(src_model, Dir):
         src_model.path = src_path
     else:
         src_model.filepath = src_path
@@ -303,7 +302,7 @@ async def rename_file(
 
     content: dict = {"info": "Renamed successfully"}
     if dst_model is not None:
-        if is_dir:
+        if isinstance(dst_model, Dir):
             content["file"] = {
                 "path": relpath_in_bucket(dst_model.path or "", local_bucket) or "",
                 "permissions": dst_model.permissions,
@@ -323,7 +322,6 @@ async def rename_file(
             bucket=bucket,
             local_bucket=local_bucket,
             origin_cid=origin_cid,
-            is_dir=is_dir,
             src_path=src_path,
             dst_model=dst_model,
         )
