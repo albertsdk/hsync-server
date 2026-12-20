@@ -186,7 +186,7 @@ def main(
         str | None,
         typer.Option(
             "--log-level",
-            help="Log level: debug, info, warning, error (default: info).",
+            help=f"Log level: {', '.join(VALID_LOG_LEVELS)} (default: info).",
             metavar="LEVEL",
             callback=_validate_log_level,
             rich_help_panel="Server",
