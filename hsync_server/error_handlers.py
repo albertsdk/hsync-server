@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .exceptions import (
     AuthenticationError,
+    AuthRateLimitedError,
     BucketQuotaExceededError,
     ConflictError,
     ConflictLostError,
@@ -30,6 +31,7 @@ from .exceptions import (
     KdfBudgetExceeded,
     MissingApiKeyError,
     ResourceNotFoundError,
+    StorageQuotaExceededError,
     SupersededError,
     ValidationError,
 )
@@ -42,12 +44,14 @@ EXCEPTION_STATUS_CODES: dict[type, int] = {
     MissingApiKeyError: status.HTTP_403_FORBIDDEN,
     ForbiddenError: status.HTTP_403_FORBIDDEN,
     BucketQuotaExceededError: status.HTTP_403_FORBIDDEN,
+    StorageQuotaExceededError: status.HTTP_403_FORBIDDEN,
     ConflictError: status.HTTP_409_CONFLICT,
     AuthenticationError: status.HTTP_401_UNAUTHORIZED,
     SupersededError: status.HTTP_409_CONFLICT,
     ConflictLostError: status.HTTP_409_CONFLICT,
     InsufficientStorageError: status.HTTP_507_INSUFFICIENT_STORAGE,
     KdfBudgetExceeded: status.HTTP_503_SERVICE_UNAVAILABLE,
+    AuthRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     FileOperationError: status.HTTP_500_INTERNAL_SERVER_ERROR,
     HSyncError: status.HTTP_500_INTERNAL_SERVER_ERROR,
 }
@@ -98,7 +102,18 @@ async def hsync_exception_handler(_request: Request, exc: HSyncError) -> JSONRes
     return JSONResponse(
         status_code=status_code,
         content=exc.to_dict(),
+        headers=retry_after_headers(exc),
     )
+
+
+def retry_after_headers(exc: HSyncError) -> dict[str, str]:
+    """``Retry-After`` for a retryable admission refusal, else no header.
+
+    Shared by the exception handler and the pre-body gate, which answers on the
+    raw ASGI channel before FastAPI is involved.
+    """
+    retry_after = getattr(exc, "retry_after_s", None)
+    return {"Retry-After": str(retry_after)} if retry_after else {}
 
 
 async def validation_exception_handler(

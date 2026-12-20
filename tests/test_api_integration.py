@@ -274,3 +274,118 @@ class TestBucketQuotaEnforcement:
         assert body["error"] == "HSYNC-3005"
         assert body["details"] == {"bucket": "uploadquota2", "max_buckets_per_account": 1}
         assert not os.path.isdir(os.path.join(temp_buckets_dir, "uploadquota2"))
+
+
+class TestStorageQuotaEnforcement:
+    """``HSYNC_MAX_STORAGE_PER_ACCOUNT`` caps what a tenant's buckets may hold."""
+
+    @staticmethod
+    def _upload_form(content: bytes, name: str = "f.bin") -> dict:
+        return {
+            "files": {"file": (name, io.BytesIO(content), "application/octet-stream")},
+            "data": {
+                "cid": "TestClientX1234567890",
+                "path": "",
+                "permissions": "644",
+                "sha256sum": hashlib.sha256(content).hexdigest(),
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_client_upload_past_the_quota_is_refused(
+        self, client: AsyncClient, temp_buckets_dir: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        from hsync_server import storage_quota
+        from hsync_server.auth_store import get_auth_store
+
+        monkeypatch.setenv("HSYNC_MAX_STORAGE_PER_ACCOUNT", "1KB")
+        server_config.get_settings.cache_clear()
+        storage_quota.reset_cache()
+        _account_id, token = get_auth_store().create_account("quotatenant")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        first = await client.post(
+            "/api/v1/buckets/tenantq/files", headers=headers, **self._upload_form(b"a" * 600)
+        )
+        assert first.status_code == 201, first.text
+
+        second = await client.post(
+            "/api/v1/buckets/tenantq/files",
+            headers=headers,
+            **self._upload_form(b"b" * 600, "g.bin"),
+        )
+
+        assert second.status_code == 403, second.text
+        assert second.json()["error"] == "HSYNC-3006"
+        assert sorted(os.listdir(os.path.join(temp_buckets_dir, "tenantq"))) == ["f.bin"]
+
+    @pytest.mark.asyncio
+    async def test_a_staging_looking_name_still_counts_against_the_quota(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from hsync_server import storage_quota
+        from hsync_server.auth_store import get_auth_store
+
+        monkeypatch.setenv("HSYNC_MAX_STORAGE_PER_ACCOUNT", "1KB")
+        server_config.get_settings.cache_clear()
+        storage_quota.reset_cache()
+        _account_id, token = get_auth_store().create_account("quotahider")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        first = await client.post(
+            "/api/v1/buckets/tenanth/files",
+            headers=headers,
+            **self._upload_form(b"a" * 600, "x.delta.part.bin"),
+        )
+        assert first.status_code == 201, first.text
+        storage_quota.reset_cache()  # force a fresh walk of the bucket
+
+        second = await client.post(
+            "/api/v1/buckets/tenanth/files",
+            headers=headers,
+            **self._upload_form(b"b" * 600, "y.bin"),
+        )
+
+        assert second.status_code == 403, second.text
+
+    @pytest.mark.asyncio
+    async def test_admin_owned_buckets_are_not_limited(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        from hsync_server import storage_quota
+
+        monkeypatch.setenv("HSYNC_MAX_STORAGE_PER_ACCOUNT", "1KB")
+        server_config.get_settings.cache_clear()
+        storage_quota.reset_cache()
+
+        response = await client.post(
+            "/api/v1/buckets/adminq/files", **self._upload_form(b"c" * 2048)
+        )
+
+        assert response.status_code == 201, response.text
+
+
+class TestAdminNetworkAllowlist:
+    """``HSYNC_ADMIN_ALLOWED_NETWORKS`` confines where an admin token is accepted."""
+
+    @pytest.mark.asyncio
+    async def test_admin_token_outside_the_allowlist_is_refused(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("HSYNC_ADMIN_ALLOWED_NETWORKS", "10.0.0.0/8")
+        server_config.get_settings.cache_clear()
+
+        response = await client.get("/api/v1/buckets/anybucket/files")
+
+        assert response.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_admin_token_inside_the_allowlist_is_accepted(
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("HSYNC_ADMIN_ALLOWED_NETWORKS", "10.0.0.0/8, 127.0.0.0/8")
+        server_config.get_settings.cache_clear()
+
+        response = await client.post("/api/v1/buckets", params={"bucket": "allowlisted"})
+
+        assert response.status_code == 201, response.text

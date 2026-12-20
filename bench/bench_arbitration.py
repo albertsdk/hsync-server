@@ -45,10 +45,11 @@ from common import (
 # Point the version store (state DB + .hsyncnodeid) at a temp state dir.
 isolate_server_state()
 
+from hsync_common.models.arbitration import conflicted_copy_name
+
 from hsync_server.arbitration import (
     ArbitrationOutcome,
     arbitrate_upload,
-    conflicted_copy_name,
 )
 from hsync_server.versions import get_version_store, reset_cache
 

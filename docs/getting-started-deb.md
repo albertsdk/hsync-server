@@ -145,7 +145,8 @@ a public CA.
 ```bash
 hsync trust server add SERVER_HOST:443 sha256:FINGERPRINT
 export HSYNC_API_KEY="hs_ACCOUNT_ID_ACCOUNT_SECRET"
-hsync server SERVER_HOST:443 -b BUCKET -p /path/to/dir
+hsync server --server-url SERVER_HOST:443 \
+  -b BUCKET -p /path/to/dir
 ```
 
 `FINGERPRINT` is the `sha256:<hex>` value printed by

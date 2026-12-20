@@ -19,6 +19,7 @@ from typing import Annotated
 import typer
 import uvicorn
 from cryptography import x509
+from hsync_common.constants import WS_MAX_MESSAGE_BYTES
 from hsync_common.endpoint import parse_host_port
 from hsync_common.net import is_loopback_host
 from hsync_common.runtime import ColorMode, runtime_summary
@@ -185,7 +186,7 @@ def main(
         str | None,
         typer.Option(
             "--log-level",
-            help="Log level: debug, info, warning, error (default: info).",
+            help=f"Log level: {', '.join(VALID_LOG_LEVELS)} (default: info).",
             metavar="LEVEL",
             callback=_validate_log_level,
             rich_help_panel="Server",
@@ -455,6 +456,10 @@ def main(
         # No ``Server: uvicorn``: the header identifies the stack to every probe
         # and is consumed by no client.
         server_header=False,
+        # The shared frame ceiling (the clients enforce the same one): uvicorn's
+        # 16 MiB default would let an unauthenticated socket make the server
+        # buffer and parse a giant auth frame.
+        ws_max_size=WS_MAX_MESSAGE_BYTES,
         **ssl_config,
     )
 

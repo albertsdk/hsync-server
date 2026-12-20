@@ -64,7 +64,11 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   WS getters (`hsync_server/config.py::get_ws_auth_timeout` / `::get_ws_heartbeat_interval` /
   `::get_ws_heartbeat_timeout` / `::get_ws_max_connections` / `::get_ws_max_connections_per_ip`),
   rate-limit getters (`hsync_server/config.py::get_rate_limit_default` / `::get_rate_limit_upload` /
-  `::get_rate_limit_download` / `::get_rate_limit_ws_messages` / `::get_rate_limit_admin` / `::get_rate_limit_delta`),
+  `::get_rate_limit_download` / `::get_rate_limit_ws_messages` / `::get_rate_limit_admin` / `::get_rate_limit_delta`
+  / `::get_rate_limit_auth`), `get_max_storage_per_account` (`hsync_server/config.py::get_max_storage_per_account`;
+  same size grammar as the free-disk reserve through `hsync_server/config.py::_size_setting`),
+  `get_admin_networks` (`hsync_server/config.py::get_admin_networks`, parsed CIDR list,
+  validated at load so a typo never opens the admin API),
   `get_tombstone_ttl_days` (`hsync_server/config.py::get_tombstone_ttl_days`), delta getters (`hsync_server/config.py::get_delta_enabled`,
   `hsync_server/config.py::get_delta_token_ttl` only — worthwhileness is client-side
   (`hsync_common` constants), so the server has no min-file-size / change-ratio
@@ -83,7 +87,9 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   → `HSYNC_EXPOSE_VERSION_HEADERS`, default `false`) gates the
   `X-Server-Version`/`X-Protocol-Version` headers in `VersionMiddleware`; protocol
   enforcement does not depend on it. The uvicorn banner is disabled
-  (`server_header=False`, `hsync_server/__main__.py::main`), and enabling
+  (`server_header=False`, `hsync_server/__main__.py::main`; the same call caps a
+  WS frame at `hsync_common.constants::WS_MAX_MESSAGE_BYTES` through `ws_max_size`,
+  so an oversized frame is refused by the transport before it is buffered), and enabling
   `enable_docs` on a non-loopback bind logs a warning
   (`hsync_common/net.py::is_loopback_host`).
 - Delta transfer config that **takes effect**: `delta_enabled` (default
@@ -100,7 +106,19 @@ fingerprint: a later rotation replaces the prior secret, so the entry stops
 matching and falls through to a full verify — a rotated-out key cannot survive
 the next grace window, while repeated requests within one grace window still
 skip scrypt. `key_prefix` (8 hex) is logged instead of the secret. Wired as a
-router-level dependency on `auth_router`; `require_admin` (`hsync_server/auth.py::require_admin`) gates `admin_router`.
+router-level dependency on `auth_router`; `require_admin` (`hsync_server/auth.py::require_admin`) gates `admin_router`
+and the `/metrics` route.
+- Every full verify is charged first to the per-client-network budget
+  `auth_attempt_limiter` (`hsync_server/rate_limiter.py::auth_attempt_limiter`,
+  via `hsync_server/auth.py::_charge_attempt`); a malformed token is charged too,
+  since it still runs a dummy scrypt. A cache hit is free. `verify_token`
+  (`hsync_server/auth.py::verify_token`) takes `client_key` and `kdf_wait_s` and is
+  shared by `verify_api_key`, `PreAuthBodyMiddleware` and the WS handshake, so all
+  three apply the same budget and the same bounded KDF wait
+  (`hsync_server/config.py::get_preauth_kdf_wait_seconds`).
+- An admin token used from an address outside `get_admin_networks` is refused
+  (`hsync_server/auth.py::admin_network_allowed`): 403 in `verify_api_key`,
+  close 4003 in the WS handshake. `client` tokens are not affected.
 Bucket membership is enforced by `check_bucket_access` (`hsync_server/api/authz.py::check_bucket_access`).
 Every bucket directory path is built by the one validated helper `bucket_path`
 (`hsync_server/api/authz.py::bucket_path`, no existence check; `bucket_or_404`
@@ -113,6 +131,12 @@ is addressed.
 
 - slowapi `limiter` + `rate_limit_exceeded_handler` (`hsync_server/rate_limiter.py::rate_limit_exceeded_handler`), wired in
   `hsync_server/main.py::app`.
+- Budget key: `client_budget_key` (`hsync_server/rate_limiter.py::client_budget_key`)
+  maps an IPv6 address to its `/64` (`hsync_server/rate_limiter.py::IPV6_BUDGET_PREFIX`)
+  and keeps an IPv4 address as is: a host owns a whole `/64`, so per-address keys
+  would be free to rotate. Every per-IP limit (slowapi, auth, in-flight bodies, WS
+  slots, health probe) uses it; `get_request_address` / `resolve_client_address`
+  return the real address for the admin network check.
 - Client IP resolution honoring trusted proxies: `get_client_ip` (`hsync_server/rate_limiter.py::get_client_ip`)
   and `resolve_client_ip` (`hsync_server/rate_limiter.py::resolve_client_ip`, WebSocket slots) use the
   rightmost untrusted `X-Forwarded-For` hop (`hsync_server/rate_limiter.py::_rightmost_untrusted_hop`), so a
@@ -120,6 +144,14 @@ is addressed.
   ← `config.get_trusted_proxies` `hsync_server/config.py::get_trusted_proxies`).
 - Limits: `hsync_server/config.py::get_rate_limit_default` / `::get_rate_limit_upload` /
   `::get_rate_limit_download` / `::get_rate_limit_ws_messages`.
+- Auth budget: `AuthAttemptLimiter` (`hsync_server/rate_limiter.py::AuthAttemptLimiter`)
+  wraps `hsync_common.ratelimit.TokenBucketLimiter` with a lock (called from
+  worker threads and the event loop), keyed by `client_budget_key`, rate from
+  `hsync_server/config.py::get_rate_limit_auth`, plus an aggregate per IPv6 `/48`
+  (`hsync_server/rate_limiter.py::IPV6_AGGREGATE_PREFIX`, `::IPV6_AGGREGATE_BUDGETS`
+  times the per-key budget; the `/64` is charged first, so a refused attempt never
+  drains the `/48`); exhausted → `AuthRateLimitedError`
+  (`hsync_server/exceptions.py::AuthRateLimitedError`, 429 + `Retry-After`).
 - WS message budget: `TokenBucket` (`hsync_server/rate_limiter.py::TokenBucket`), `create_ws_message_bucket` (`hsync_server/rate_limiter.py::create_ws_message_bucket`),
   parsed from `WS_MESSAGES_DEFAULT` via `_parse_ws_rate` (`hsync_server/rate_limiter.py::_parse_ws_rate`).
 
@@ -231,7 +263,7 @@ Delta transfer operations expose Prometheus metrics for monitoring:
 
 Metrics are recorded in the delta endpoints (`signatures.py`, `apply.py`, `data.py`,
 `tokens.py`) and exposed via the authenticated `/metrics` route
-(`hsync_server/metrics.py::metrics_endpoint` — any valid account token, not public). Helper functions: `record_delta_transfer` (`hsync_server/metrics.py::record_delta_transfer`), `record_bytes_saved`
+(`hsync_server/metrics.py::metrics_endpoint` — admin role only: the exposition aggregates every tenant). Helper functions: `record_delta_transfer` (`hsync_server/metrics.py::record_delta_transfer`), `record_bytes_saved`
 (`hsync_server/metrics.py::record_bytes_saved`), `record_transfer_duration` (`hsync_server/metrics.py::record_transfer_duration`), `record_change_ratio`
 (`hsync_server/metrics.py::record_change_ratio`), `update_active_tokens` (`hsync_server/metrics.py::update_active_tokens`), `update_temp_storage`
 (`hsync_server/metrics.py::update_temp_storage`).
@@ -326,7 +358,9 @@ a `large_json_suffixes` path) and answers exactly what the dependency would —
 byte; the endpoint still verifies afterwards (a cache hit, so no second scrypt).
 A saturated scrypt budget waits at most `get_preauth_kdf_wait_seconds`
 (`hsync_server/config.py::get_preauth_kdf_wait_seconds`) in a worker thread, then
-answers `503` `HSYNC-1010` with `Retry-After` instead of queueing.
+answers `503` `HSYNC-1010` with `Retry-After` instead of queueing; an exhausted
+auth budget answers `429` `HSYNC-1011`. Both carry `Retry-After` from
+`hsync_server/error_handlers.py::retry_after_headers`.
 
 `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) caps every HTTP request body *before*
 FastAPI parses/spools it. Two caps are applied by content type: a
@@ -372,6 +406,31 @@ confinement goes through `resolve_within_bucket` (`hsync_server/api/paths.py::re
 endpoints use its raising variant `hsync_server/api/paths.py::require_within_bucket`, which turns an
 unsafe path into `InvalidPathError` (400) carrying the client-supplied path.
 
+## Per-account storage quota (`storage_quota.py`)
+
+- `enforce_storage_quota(bucket, growth)` (`hsync_server/storage_quota.py::enforce_storage_quota`)
+  raises `StorageQuotaExceededError` (`hsync_server/exceptions.py::StorageQuotaExceededError`,
+  403 — the client does not retry 4xx) when the bucket owner's owned buckets
+  (`hsync_server/auth_store/membership.py::get_owned_buckets`) plus `growth`
+  would exceed `hsync_server/config.py::get_max_storage_per_account`. The owner is
+  charged whichever member writes. No-op when the quota is 0, the growth is not
+  positive, or the owner is an admin.
+- Bucket sizes are a TTL cache (`hsync_server/storage_quota.py::BUCKET_SIZE_TTL_S`)
+  over an lstat walk (`hsync_server/storage_quota.py::_walk_size`) that skips
+  only reserved engine names (`hsync_common.path_validation.is_internal_name`:
+  `.part` staging, including the upload temp, which carries the `.part` suffix),
+  so an upload is never charged twice and no client-uploadable name escapes the
+  count; a hard-linked inode counts once. `record_growth` keeps the
+  cache current after a publish; concurrent writers can still overshoot by at
+  most one TTL window (a policy cap, not a hard disk guard — that stays
+  `ensure_disk_space`).
+- Callers check the declared size early, then settle the charge inside the
+  arbitration critical section with
+  `hsync_server/api/files/_conflicts.py::arbitrated_growth`: a conflict that keeps
+  both versions charges the full size, a superseded write nothing, an overwrite
+  the difference (upload `_arbitrate_publish_upload`, delta apply after
+  `_arbitrate_delta`).
+
 ## File lock manager (`file_lock_manager.py`)
 
 Singleton manager for per-file `asyncio.Lock` instances used to serialize
@@ -408,7 +467,7 @@ uploads for the same file are ordered (ADR-0022).
   `server_version_info` (`hsync_server/versions.py::server_version_info`) produces the wire `VersionInfo` for listings.
   `get_server_cid` (`hsync_server/versions.py::get_server_cid`) mints and persists a reserved 21-char server node id next
   to the DB for out-of-band edits (ADR-0022 §3.4.7); minting is shared with
-  `auth_store.mint_account_id` via `constants.mint_alnum_id` (`hsync_server/constants.py::mint_alnum_id`; unbiased
+  `auth_store.mint_account_id` via `hsync-common/hsync_common/ids.py::mint_cid` (unbiased
   `secrets.choice`, validated on read with `is_valid_cid`).
 - `arbitration.py` exposes `arbitrate_upload` (`hsync_server/arbitration.py::arbitrate_upload`) — the causal gate
   used by both the REST upload and the delta apply endpoint (DRY). The whole
@@ -421,7 +480,8 @@ uploads for the same file are ordered (ADR-0022).
   incoming `corrected_mtime` with the stored one (an unknown value is `0`) and
   falls back to SHA-256 on a missing value, a tie or a difference inside the
   fixed one-second guard; the receiver's own clock trust never gates it.
-  `conflicted_copy_name` (`hsync_server/arbitration.py::conflicted_copy_name`) builds the canonical `_conflicted_copy_` path.
+  The canonical, length-bounded `_conflicted_copy_` path comes from the shared
+  `hsync-common/hsync_common/models/arbitration.py::conflicted_copy_name`.
 - `plan_conflict_rejection` (`hsync_server/api/files/_conflicts.py::plan_conflict_rejection`) — the shared
   rejection plan for a lost upload: `superseded` (discard the incoming bytes,
   no copy) or `conflict_lost` (preserve them as the canonical conflicted copy),
@@ -469,8 +529,10 @@ tombstone) and the upload publish path
 - `entries()` / `buckets()` / `storage_bytes()` read the store; a damaged record
   is skipped rather than listed.
 - `prune()` (`hsync_server/history.py::prune`) applies the age bound
-  (`HISTORY_RETENTION_DAYS_DEFAULT`) and then the size bound, evicting the oldest
-  entries first and counting the recorded payload size, not the record. An
+  (`HISTORY_RETENTION_DAYS_DEFAULT`) and then the size bound
+  (`hsync_server/history.py::_evict_over_budget`): the oldest entry of the bucket
+  holding the most bytes goes first, so one tenant's churn cannot evict another
+  tenant's history. Sizes count the recorded payload size, not the record. An
   unparsable entry cannot be restored, so it is charged its directory size and
   reclaimed first. `dry_run` reports the same counts without deleting.
 

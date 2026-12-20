@@ -133,22 +133,25 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_MAX_CONCURRENT_KDF` | `1` | Concurrent scrypt verifications. Each allocates ~128 MB at the production parameters, so `1` bounds the memory a burst of authentication attempts can pin |
 | `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
 | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` | `120` | Seconds without a body byte before a receive is abandoned with `408` (`0` disables the deadline) |
-| `HSYNC_PREAUTH_KDF_WAIT_SECONDS` | `2` | Longest the pre-body gate waits for a free scrypt slot before answering `503` (`0` refuses immediately) |
+| `HSYNC_PREAUTH_KDF_WAIT_SECONDS` | `2` | Longest an authentication (REST request or WebSocket handshake) waits for a free scrypt slot before it is refused — `503` over REST, close `1013` over WebSocket (`0` refuses immediately) |
 | `HSYNC_MAX_BUCKETS_PER_ACCOUNT` | `100` | Maximum buckets a single account may own (`0` = unlimited); exceeded → `403` on `POST /buckets` and on an upload that would create a new bucket |
+| `HSYNC_MAX_STORAGE_PER_ACCOUNT` | `0` | Total size the buckets one account owns may hold, as a size with a unit (`50GB`; `0` = unlimited). An upload or delta that would cross it is refused with `403`. Admin-owned buckets are exempt; the per-bucket sizes are cached for up to 30 s |
 | `HSYNC_MIN_FREE_DISK_SPACE` | `500MB` | Minimum free disk before rejecting uploads, as a size with an explicit unit (`500MB`, `2GB`; a bare number is rejected; `0` = disabled) |
 | `HSYNC_CORS_ENABLED` | `false` | Enable CORS headers (requires a non-empty `HSYNC_CORS_ORIGINS`; credentials are never combined with a wildcard) |
 | `HSYNC_CORS_ORIGINS` | — | Explicit allowed CORS origins (comma-separated); required when CORS is enabled |
-| `HSYNC_RATE_LIMIT_DEFAULT` | `500/minute` | Default per-IP rate limit |
+| `HSYNC_RATE_LIMIT_DEFAULT` | `500/minute` | Default rate limit per client network (IPv4 address or IPv6 `/64`) |
 | `HSYNC_RATE_LIMIT_UPLOAD` | `200/minute` | Upload endpoint rate limit |
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |
 | `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Admin endpoint rate limit |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
+| `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Full token verifications (scrypt) per client network — an IPv4 address or an IPv6 `/64` — over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A token already verified and cached costs nothing; past the budget REST answers `429` with `Retry-After` and WebSocket closes `1013` (`0/minute` = unlimited) |
+| `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network |
 | `HSYNC_TRUSTED_PROXIES` | — | Comma-separated reverse-proxy IPs; `X-Forwarded-For` uses the rightmost untrusted hop |
 | `HSYNC_WS_HEARTBEAT_INTERVAL` | `30` | WebSocket heartbeat interval (seconds) |
 | `HSYNC_WS_HEARTBEAT_TIMEOUT` | `10` | WebSocket heartbeat timeout (seconds) |
 | `HSYNC_WS_AUTH_TIMEOUT` | `10` | WebSocket authentication timeout (seconds) |
 | `HSYNC_WS_MAX_CONNECTIONS` | `1000` | Maximum total WebSocket connections |
-| `HSYNC_WS_MAX_CONNECTIONS_PER_IP` | `10` | Maximum WebSocket connections per IP |
+| `HSYNC_WS_MAX_CONNECTIONS_PER_IP` | `10` | Maximum WebSocket connections per client network (IPv4 address or IPv6 `/64`). The same two caps also bound handshakes still authenticating (close `1013`) |
 | `HSYNC_TOMBSTONE_TTL_DAYS` | `90` | Deletion marker retention (days; `0` = forever). Markers only; not a recycle bin |
 | `HSYNC_SSL_ENABLED` | `false` (app default) | Enable HTTPS/WSS with auto-generated self-signed certs. The shipped `dev.env.example` and `prod.env.example` profiles set it to `true`, so the Docker quickstart serves **https** on this port |
 | `HSYNC_SSL_CERTFILE` | — | Custom SSL certificate path (auto-generated if not set) |

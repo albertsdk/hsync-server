@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `HSYNC_RATE_LIMIT_AUTH` (default `30/minute`) budgets full token verifications per client network over REST and WebSocket (`429` `HSYNC-1011` / close `1013`).
+- `HSYNC_MAX_STORAGE_PER_ACCOUNT` caps the total size of an account's owned buckets (`403` `HSYNC-3006`; off by default).
+- `HSYNC_ADMIN_ALLOWED_NETWORKS` restricts admin tokens to the listed CIDR networks.
+
+### Changed
+
+- `/metrics` requires an admin token.
+- Per-client limits key IPv6 clients by `/64`; token verifications are also budgeted per IPv6 `/48`.
+- Every authentication entry point waits at most `HSYNC_PREAUTH_KDF_WAIT_SECONDS` for a scrypt slot; pending WebSocket handshakes hold a capped slot pool.
+- History pruning evicts from the bucket holding the most history first.
+- Delta download tokens are capped per account; past the share the server answers the `delta_budget_exhausted` refusal.
+- `GET /health?size=` probes are limited per client network (`429`).
+- WebSocket frames are capped at the shared 2 MiB limit.
+
+### Security
+
+- Symlink targets with `..` after a name are refused, and renames that would rebase a link outside the bucket are rejected (cross-bucket escape).
+
+### Fixed
+
+- `dev.env.example` / `prod.env.example` set `HSYNC_MIN_FREE_DISK_SPACE` with a unit, so the server starts with them.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

@@ -172,6 +172,23 @@ the server-local choices not big enough for an ADR.
   "never installs Docker / never runs sudo" contract holds; it is duplicated in
   `hsync-rendezvous/install.sh` because each `install.sh` ships as a standalone
   release asset (`tests/test_install_script.py` covers it).
+- **External-surface hardening (2026-12).**
+  - Symlink confinement is decided per target *shape*, not only by the target's
+    current resolution: `..` after a name component is refused, because a check
+    passed now can be escaped later by swapping an intermediate directory for a
+    link. Renames check the links they rebase (`links_stay_confined`).
+  - Every scrypt verify is budgeted per client network before it runs
+    (`HSYNC_RATE_LIMIT_AUTH`), and waits for the KDF gate only boundedly. Pending
+    WS handshakes hold their own slot pool.
+  - Per-IP keys collapse IPv6 to its `/64`.
+  - Tenant isolation of shared resources: an optional per-account storage quota
+    (403, not 507, because the client retries 5xx); history eviction from the
+    largest bucket first; per-account delta token shares (a refusal body, not a
+    5xx, so the client falls back instead of retrying).
+  - `/metrics` is admin-only. Admin tokens can be restricted to CIDR networks.
+  - The global bucket-name namespace still lets `POST /buckets` (409) reveal that
+    a name exists. This is accepted: names are not secrets, and making the
+    namespace per-account would change the contract.
 
 ## House rules (from `AGENTS.md`)
 

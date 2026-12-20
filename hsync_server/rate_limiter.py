@@ -27,10 +27,12 @@ Examples: "100/minute", "1000/hour", "10/second"
 
 import ipaddress
 import re
+import threading
 
 from fastapi import Request
 from hsync_common.net import normalize_peer_ip
 from hsync_common.ratelimit import TokenBucket as _SharedTokenBucket
+from hsync_common.ratelimit import TokenBucketLimiter
 from loguru import logger as log
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -39,6 +41,7 @@ from starlette.responses import JSONResponse
 
 from hsync_server.config import (
     get_rate_limit_admin,
+    get_rate_limit_auth,
     get_rate_limit_default,
     get_rate_limit_delta,
     get_rate_limit_download,
@@ -92,14 +95,37 @@ def _rightmost_untrusted_hop(forwarded_for: str, trusted: frozenset[str]) -> str
     return None
 
 
-def resolve_client_ip(peer: str | None, forwarded_for: str | None) -> str:
-    """Resolve a client IP when there is no Starlette ``Request`` (WebSocket).
+# An IPv6 end site is normally delegated at least a /64, so one subscriber can
+# rotate through 2**64 source addresses. Per-address budgets would then never
+# bind; the /64 is the smallest unit an attacker cannot multiply for free.
+IPV6_BUDGET_PREFIX = 64
 
-    Applies the same trusted-proxy rule as :func:`get_client_ip`: the header is
-    only consulted when the direct peer is a configured proxy, and the
-    rightmost untrusted hop is used. The result is normalized so a dual-stack
-    listener's IPv4-mapped peer (``::ffff:a.b.c.d``) keys the same budget as the
-    plain form.
+
+def client_budget_key(address: str) -> str:
+    """The key per-client budgets are charged to: the address, or its IPv6 /64.
+
+    IPv4 (including an IPv4-mapped IPv6 peer, normalized first) is keyed per
+    address; IPv6 per /64 network. A value that is not an IP (``"unknown"``, a
+    test hostname) passes through unchanged.
+    """
+    normalized = normalize_peer_ip(address)
+    try:
+        parsed = ipaddress.ip_address(normalized.split("%", 1)[0])
+    except ValueError:
+        return normalized
+    if parsed.version == 6:
+        return str(ipaddress.ip_network(f"{parsed}/{IPV6_BUDGET_PREFIX}", strict=False))
+    return normalized
+
+
+def resolve_client_address(peer: str | None, forwarded_for: str | None) -> str:
+    """The client's own address (``"unknown"`` without a peer).
+
+    ``X-Forwarded-For`` is consulted only when the direct peer is a configured
+    trusted proxy, and its rightmost untrusted hop is used. A dual-stack
+    listener's IPv4-mapped peer (``::ffff:a.b.c.d``) is normalized to the plain
+    form. Used where the exact address matters (the admin network allowlist);
+    budgets use :func:`resolve_client_ip`.
     """
     if peer and peer in TRUSTED_PROXIES and forwarded_for:
         hop = _rightmost_untrusted_hop(forwarded_for, TRUSTED_PROXIES)
@@ -108,9 +134,27 @@ def resolve_client_ip(peer: str | None, forwarded_for: str | None) -> str:
     return normalize_peer_ip(peer or "unknown")
 
 
+def resolve_client_ip(peer: str | None, forwarded_for: str | None) -> str:
+    """The budget key of a client when there is no Starlette ``Request`` (WebSocket).
+
+    :func:`resolve_client_address` mapped through :func:`client_budget_key`, so
+    every per-client budget (rate limits, WebSocket and in-flight slots, token
+    verifications) charges an IPv6 /64 as one client.
+    """
+    return client_budget_key(resolve_client_address(peer, forwarded_for))
+
+
+def get_request_address(request: Request) -> str:
+    """:func:`resolve_client_address` for an HTTP request."""
+    client_host = request.client.host if request.client else None
+    return resolve_client_address(
+        client_host or get_remote_address(request), request.headers.get("X-Forwarded-For")
+    )
+
+
 def get_client_ip(request: Request) -> str:
     """
-    Extract client IP address from request.
+    Extract the client's budget key from a request.
 
     X-Forwarded-For is only honoured when the request arrives directly from a
     trusted reverse proxy (HSYNC_TRUSTED_PROXIES); otherwise an attacker could
@@ -121,19 +165,10 @@ def get_client_ip(request: Request) -> str:
         request: The incoming FastAPI request.
 
     Returns:
-        Client IP address as string.
+        The client's budget key (:func:`client_budget_key`): the IPv4 address
+        or the IPv6 /64 network.
     """
-    # Only trust X-Forwarded-For when the direct peer is a configured proxy
-    client_host = request.client.host if request.client else None
-    if client_host and client_host in TRUSTED_PROXIES:
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            hop = _rightmost_untrusted_hop(forwarded_for, TRUSTED_PROXIES)
-            if hop is not None:
-                return normalize_peer_ip(hop)
-
-    # Fall back to direct client address
-    return normalize_peer_ip(client_host or get_remote_address(request))
+    return client_budget_key(get_request_address(request))
 
 
 limiter = Limiter(
@@ -269,3 +304,90 @@ def create_ws_message_bucket() -> TokenBucket:
 
 
 log.info(f"WS message rate limit configured: {WS_MESSAGES_DEFAULT}")
+
+
+# -----------------------------------------------------------------------------
+# Full token verification budget (scrypt) per client network
+# -----------------------------------------------------------------------------
+
+_RATE_PERIOD_S: dict[str, float] = {"second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0}
+
+# Tracked client keys; past it the least-recently-charged key is evicted, so a
+# scan from many networks cannot grow the registry without bound.
+_AUTH_MAX_KEYS = 10_000
+
+# A site or a hosting customer commonly holds a /48 (65,536 /64s), so the
+# per-/64 budget alone multiplies by the prefixes an attacker rotates through.
+# Every IPv6 /64 is also charged to its /48, which may spend this many /64
+# budgets in total: a LAN of several networks is served, a rotation is not.
+IPV6_AGGREGATE_PREFIX = 48
+IPV6_AGGREGATE_BUDGETS = 16
+
+
+class AuthAttemptLimiter:
+    """Per-client budget of full token verifications (one scrypt each).
+
+    Charged **before** the KDF runs, so an unauthenticated flood is refused for
+    the price of a dictionary lookup instead of ~128 MB of scrypt work, and it
+    applies to every entry point (REST dependency, pre-body gate, WS handshake)
+    regardless of middleware order. A cached valid token never reaches it.
+    The burst equals the configured count, so a NAT of clients reconnecting
+    after a restart is served at once and only a sustained stream is refused.
+    Verifications run on worker threads, hence the lock around the shared map.
+    """
+
+    def __init__(self, rate: str) -> None:
+        count, period = rate.split("/", 1)
+        self._count = int(count)
+        self._period_s = _RATE_PERIOD_S[period]
+        self._lock = threading.Lock()
+        self._limiter = self._new_limiter(self._count)
+        self._aggregate = self._new_limiter(self._count * IPV6_AGGREGATE_BUDGETS)
+
+    def _new_limiter(self, count: int) -> TokenBucketLimiter | None:
+        if count <= 0:
+            return None
+        return TokenBucketLimiter(count, count, self._period_s, max_keys=_AUTH_MAX_KEYS)
+
+    def allow(self, key: str) -> bool:
+        """Charge one verification to *key* (and its IPv6 /48); False when exhausted."""
+        if self._limiter is None or self._aggregate is None:
+            return True
+        aggregate = _ipv6_aggregate_key(key)
+        with self._lock:
+            # The /64 first: an attempt it refuses never drains the /48 shared
+            # with the neighbouring networks.
+            if not self._limiter.allow(key):
+                return False
+            return aggregate is None or self._aggregate.allow(aggregate)
+
+    def retry_after(self, key: str) -> int:
+        """Seconds until *key* may verify again (>= 1)."""
+        if self._limiter is None or self._aggregate is None:
+            return 1
+        aggregate = _ipv6_aggregate_key(key)
+        with self._lock:
+            wait = self._limiter.retry_after(key)
+            if aggregate is not None:
+                wait = max(wait, self._aggregate.retry_after(aggregate))
+            return max(1, wait)
+
+    def reset(self) -> None:
+        """Forget every budget (tests)."""
+        with self._lock:
+            self._limiter = self._new_limiter(self._count)
+            self._aggregate = self._new_limiter(self._count * IPV6_AGGREGATE_BUDGETS)
+
+
+def _ipv6_aggregate_key(key: str) -> str | None:
+    """The IPv6 /48 a ``client_budget_key`` belongs to (None for IPv4 or non-IP keys)."""
+    try:
+        network = ipaddress.ip_network(key, strict=False)
+    except ValueError:
+        return None
+    if network.version != 6 or network.prefixlen < IPV6_AGGREGATE_PREFIX:
+        return None
+    return str(network.supernet(new_prefix=IPV6_AGGREGATE_PREFIX))
+
+
+auth_attempt_limiter = AuthAttemptLimiter(get_rate_limit_auth())

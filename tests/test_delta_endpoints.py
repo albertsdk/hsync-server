@@ -149,6 +149,34 @@ class TestPostSignatures:
         assert body["delta"] is False
         assert body["reason"] == "too_many_changed_blocks"
 
+    async def test_exhausted_account_budget_refuses_with_fallback(
+        self, client, bucket_dir, tmp_path, monkeypatch
+    ):
+        """A full per-account payload budget is a refusal (full download), not a 5xx."""
+        from hsync_common.delta import TokenStoreFull
+
+        from hsync_server.api.files.delta import signatures as sig_module
+
+        def _full(**_kwargs):
+            raise TokenStoreFull("Too many active delta tokens for this account")
+
+        monkeypatch.setattr(sig_module.delta_token_store, "issue_from_file", _full)
+        base = _base_bytes()
+        new = bytearray(base)
+        new[100:164] = b"Z" * 64
+        rel = _write_base(bucket_dir, bytes(new))
+        resp = await client.post(
+            "/api/v1/buckets/bucket1/files/delta/signatures",
+            json={
+                "path": rel,
+                "block_size": BLOCK,
+                "signatures": _client_sigs(tmp_path, base, BLOCK),
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"delta": False, "reason": "delta_budget_exhausted"}
+        assert not any(p.name.startswith("delta_literals") for p in tmp_path.rglob("*"))
+
     async def test_apply_is_idempotent_when_current_matches_new(self, client, bucket_dir, tmp_path):
         base = _base_bytes()
         new = bytearray(base)

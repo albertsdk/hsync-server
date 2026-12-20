@@ -340,6 +340,25 @@ class TestRenameDirectory:
         markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()
         assert tombstone_key("tree/one.bin") not in markers
 
+    @pytest.mark.asyncio
+    async def test_a_move_that_rebases_a_link_outside_the_bucket_is_refused(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ):
+        """Regression: ``d/e/g -> ../../f`` would point beside the bucket from ``e2/g``."""
+        bucket = "renamelinkescape"
+        bucket_path = Path(temp_buckets_dir, bucket)
+        await _upload(client, bucket, "d/e/one.bin", b"one")
+        os.symlink("../../f", bucket_path / "d" / "e" / "g")
+
+        response = await client.patch(
+            f"/api/v1/buckets/{bucket}/files",
+            params={"src": "d/e", "dst": "e2"},
+        )
+
+        assert response.status_code == 400, response.text
+        assert (bucket_path / "d" / "e" / "one.bin").read_bytes() == b"one"
+        assert not (bucket_path / "e2").exists()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("moved", [False, True])

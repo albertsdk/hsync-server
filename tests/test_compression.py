@@ -8,7 +8,6 @@ import pytest
 from hsync_common.compression import (
     MIN_SIZE_FOR_COMPRESSION,
     compress_data,
-    compress_file,
     decompress_data,
 )
 
@@ -68,20 +67,6 @@ class TestCompression:
         with pytest.raises(zstd.ZstdError):
             list(compression.decompress_stream(io.BytesIO(compressed), max_output_size=100))
 
-    def test_compress_file(self, tmp_path):
-        """Test file compression round-trip."""
-        test_file = tmp_path / "test.txt"
-        # Use larger content to benefit from compression
-        test_content = b"Test content for compression " * 50
-        test_file.write_bytes(test_content)
-
-        compressed = compress_file(str(test_file))
-        assert compressed != test_content
-        assert len(compressed) < len(test_content)
-        # Verify round-trip: decompress must restore original content
-        decompressed = decompress_data(compressed)
-        assert decompressed == test_content
-
     def test_async_compress_file(self, tmp_path):
         """Test async streaming file compression produces single decompressible frame."""
         import asyncio
@@ -110,7 +95,7 @@ class TestCompression:
         test_content = b"Match test data " * 8000  # ~128KB
         test_file.write_bytes(test_content)
 
-        sync_compressed = compress_file(str(test_file))
+        sync_compressed = compress_data(test_file.read_bytes())
 
         async def run_test():
             return await _compress_whole(str(test_file))

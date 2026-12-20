@@ -12,6 +12,8 @@ from hsync_server.rate_limiter import (
     RATE_LIMIT_DEFAULT,
     RATE_LIMIT_DOWNLOAD,
     RATE_LIMIT_UPLOAD,
+    AuthAttemptLimiter,
+    client_budget_key,
     get_client_ip,
     limiter,
     rate_limit_exceeded_handler,
@@ -151,6 +153,77 @@ class TestResolveClientIp:
     def test_ipv4_mapped_forwarded_hop_is_normalized(self, monkeypatch):
         monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset({"192.168.1.1"}))
         assert resolve_client_ip("192.168.1.1", "::ffff:10.0.0.9") == "10.0.0.9"
+
+
+class TestClientBudgetKey:
+    """IPv6 budgets are charged per /64: one subscriber holds 2**64 addresses."""
+
+    def test_ipv4_is_keyed_per_address(self):
+        assert client_budget_key("203.0.113.7") == "203.0.113.7"
+
+    def test_ipv6_addresses_of_one_slash64_share_a_key(self):
+        a = client_budget_key("2001:db8:1:2::1")
+        b = client_budget_key("2001:db8:1:2:ffff:ffff:ffff:ffff")
+        assert a == b == "2001:db8:1:2::/64"
+        assert client_budget_key("2001:db8:1:3::1") != a
+
+    def test_resolved_ipv6_peer_uses_the_network_key(self, monkeypatch):
+        monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset())
+        assert resolve_client_ip("2001:db8::abcd", None) == "2001:db8::/64"
+
+    def test_non_ip_passes_through(self):
+        assert client_budget_key("unknown") == "unknown"
+
+
+class TestAuthAttemptLimiter:
+    def test_budget_is_per_key_and_reports_retry_after(self):
+        limiter = AuthAttemptLimiter("2/minute")
+        assert limiter.allow("a") and limiter.allow("a")
+        assert not limiter.allow("a")
+        assert limiter.retry_after("a") >= 1
+        assert limiter.allow("b")
+
+    def test_zero_count_is_unlimited(self):
+        limiter = AuthAttemptLimiter("0/minute")
+        assert all(limiter.allow("a") for _ in range(100))
+
+    def test_rotating_ipv6_64s_inside_one_48_shares_an_aggregate_budget(self):
+        from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
+
+        limiter = AuthAttemptLimiter("1/minute")
+        granted = sum(
+            limiter.allow(f"2001:db8:0:{n:x}::/64") for n in range(IPV6_AGGREGATE_BUDGETS + 5)
+        )
+
+        assert granted == IPV6_AGGREGATE_BUDGETS
+        assert limiter.allow("2001:db8:1::/64")  # another /48 is unaffected
+        assert limiter.allow("198.51.100.7")  # IPv4 has no aggregate
+
+    def test_an_exhausted_64_does_not_drain_its_48(self):
+        from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
+
+        limiter = AuthAttemptLimiter("1/minute")
+        for _ in range(IPV6_AGGREGATE_BUDGETS * 3):
+            limiter.allow("2001:db8::/64")
+
+        assert limiter.allow("2001:db8:0:1::/64")
+
+    def test_verify_token_refuses_before_any_kdf_work(self, monkeypatch):
+        import hsync_server.auth as auth_module
+        from hsync_server.exceptions import AuthRateLimitedError, InvalidApiKeyError
+
+        limiter = AuthAttemptLimiter("1/minute")
+        monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
+        kdf_runs = []
+        monkeypatch.setattr(auth_module, "_dummy_verify", lambda *_a: kdf_runs.append(1))
+
+        with pytest.raises(InvalidApiKeyError):
+            auth_module.verify_token("garbage", MagicMock(), client_key="198.51.100.1")
+        with pytest.raises(AuthRateLimitedError) as exc:
+            auth_module.verify_token("garbage", MagicMock(), client_key="198.51.100.1")
+
+        assert kdf_runs == [1]
+        assert exc.value.retry_after_s >= 1
 
 
 class TestRateLimitExceededHandler:

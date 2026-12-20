@@ -24,18 +24,11 @@ per path by the caller via :class:`hsync_server.file_lock_manager.FileLockManage
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from hsync_common.hashing import sha256_hex
 from hsync_common.models.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
     arbitrate_upload_for_store,
 )
-from hsync_common.models.arbitration import (
-    conflicted_copy_name as canonical_copy_name,
-)
-from hsync_common.transfer_paths import needs_compact_name
 
 from hsync_server.versions import get_server_cid, get_version_store
 
@@ -43,21 +36,7 @@ __all__ = [
     "ArbitrationOutcome",
     "ArbitrationResult",
     "arbitrate_upload",
-    "conflicted_copy_name",
 ]
-
-
-def conflicted_copy_name(file_location: str, cid: str | None, ts: str) -> str:
-    """Keep the shared conflict marker when the original stem leaves too little room."""
-    proposed = canonical_copy_name(file_location, cid, ts)
-    if not needs_compact_name(Path(proposed).name):
-        return proposed
-    path = Path(file_location)
-    digest = sha256_hex(path.name)
-    compact = canonical_copy_name(str(path.with_name(digest)), cid, ts)
-    if needs_compact_name(Path(compact).name, path.suffix):
-        return compact
-    return compact + path.suffix
 
 
 def arbitrate_upload(

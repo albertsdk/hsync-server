@@ -37,6 +37,8 @@ from hsync_common.constants import (
 )
 from hsync_common.delta import (
     DeltaDownloadRefusal,
+    TokenStoreFull,
+    TokenStoreStorageFull,
     compute_signatures,
     optimal_block_size,
     plan_delta_download,
@@ -300,6 +302,15 @@ async def post_delta_signatures(
             compressed=compressed,
             account_id=ctx.id,
         )
+    except (TokenStoreFull, TokenStoreStorageFull) as exc:
+        # The parked-payload budget (global or this account's share) is full:
+        # refuse like an unworthwhile delta so the peer falls back to a full
+        # download now, instead of retrying a 5xx against a budget it cannot free.
+        payload_path.unlink(missing_ok=True)
+        log.info(f"Delta refused for {body.path}: {exc}")
+        record_delta_transfer("download", "rejected")
+        refusal = DeltaDownloadRefusal("delta_budget_exhausted")
+        return JSONResponse(status_code=200, content=refusal.payload())
     except Exception:
         payload_path.unlink(missing_ok=True)
         raise

@@ -16,7 +16,7 @@ from hsync_server.cli.common import _fail, _require_valid_bucket
 
 history_app = typer.Typer(
     name="history",
-    help="Inspect or prune the bytes kept for overwritten and deleted paths (ADR-0057).",
+    help="Inspect, restore, or prune the bytes kept for overwritten and deleted paths (ADR-0057).",
 )
 
 

@@ -22,7 +22,7 @@ from hsync_common.constants import (  # noqa: F401
     HSYNCKEEP_FILENAME,
     is_valid_client_name,
 )
-from hsync_common.ids import CID_ALPHABET, CID_LENGTH, mint_cid
+from hsync_common.ids import CID_ALPHABET, CID_LENGTH
 from hsync_common.labels import ActionLabel  # noqa: F401
 from hsync_common.protocol.handshake import PROTOCOL_VERSION_REST  # noqa: F401
 
@@ -57,6 +57,12 @@ DEFAULT_FILE_PERMISSIONS = "664"
 # file to ``<name>.backup`` so readers keep seeing the complete original.
 BACKUP_SUFFIX = ".backup"
 
+# Prefix of the in-flight upload temp beside its destination (dot-prefixed, so
+# never listed). The temp also carries the reserved ``.part`` suffix, a name no
+# client can upload, so the storage quota can skip staging by name without
+# letting a tenant hide real files behind it.
+UPLOAD_TEMP_PREFIX = ".hsync-upload-"
+
 
 # =============================================================================
 # Alphanumeric IDs
@@ -68,15 +74,6 @@ BACKUP_SUFFIX = ".backup"
 # diverge.
 ACCOUNT_ID_ALPHABET = CID_ALPHABET
 ACCOUNT_ID_LEN = CID_LENGTH
-
-
-def mint_alnum_id(length: int = ACCOUNT_ID_LEN) -> str:
-    """Mint a cryptographically random alphanumeric id of *length* characters.
-
-    Delegates to the shared :func:`hsync_common.ids.mint_cid` (unbiased
-    ``secrets.choice`` over the canonical 62-character alphabet).
-    """
-    return mint_cid(length)
 
 
 # =============================================================================

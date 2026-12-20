@@ -259,6 +259,8 @@ def deletion_marker_snapshot(
     lookup (under the registry lock) is local.
     """
     relpath = relpath_in_bucket(abs_path, bucket_dir)
+    if not relpath:
+        return None
 
     def _lookup(rel: str):
         with _registry.lock(bucket):

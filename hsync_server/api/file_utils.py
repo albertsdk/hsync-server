@@ -77,8 +77,7 @@ def update_file_timestamp(file_location: str, mtime: str | None = None) -> None:
     clamped = clamp_incoming_raw_mtime(float(_mtime))
     if clamped != _mtime:
         log.warning(f"Clamping far-future mtime ({_mtime} -> {clamped}): {file_location}")
-        _mtime = clamped
 
     log.debug(f"Update timestamp: {file_location} (mtime={mtime})")
     # Set both access and modification time to mtime; ctime is not preservable.
-    utime(file_location, (_mtime, _mtime))
+    utime(file_location, (clamped, clamped))

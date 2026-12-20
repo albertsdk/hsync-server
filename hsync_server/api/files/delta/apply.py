@@ -47,6 +47,7 @@ from hsync_common.delta import (
 )
 from hsync_common.format import format_duration
 from hsync_common.ids import is_valid_cid
+from hsync_common.models.arbitration import conflicted_copy_name
 from hsync_common.models.delta import (
     DeltaApplyInstructions,
     DeltaMetadataField,
@@ -65,7 +66,11 @@ from loguru import logger as log
 
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import update_file_timestamp
-from hsync_server.api.files._conflicts import plan_conflict_rejection
+from hsync_server.api.files._conflicts import (
+    ConflictRejection,
+    arbitrated_growth,
+    plan_conflict_rejection,
+)
 from hsync_server.api.files.delta._util import delta_preflight
 from hsync_server.api.files.upload import _flush_to_disk
 from hsync_server.api.files.version_publish import record_published_version
@@ -76,7 +81,6 @@ from hsync_server.arbitration import (
     ArbitrationOutcome,
     ArbitrationResult,
     arbitrate_upload,
-    conflicted_copy_name,
 )
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.compression import decompress_file_to_file
@@ -88,6 +92,7 @@ from hsync_server.exceptions import (
     InsufficientStorageError,
     InvalidBucketNameError,
     InvalidPathError,
+    StorageQuotaExceededError,
     SupersededError,
     UploadError,
     ValidationError,
@@ -105,6 +110,7 @@ from hsync_server.metrics import (
 )
 from hsync_server.rate_limiter import RATE_LIMIT_DELTA, limiter
 from hsync_server.routers import auth_router
+from hsync_server.storage_quota import enforce_storage_quota, existing_size, record_growth
 from hsync_server.tombstones import (
     MarkerSnapshot,
     deletion_marker_snapshot,
@@ -372,20 +378,12 @@ def _arbitrate_delta(
     )
 
 
-def _raise_on_delta_conflict(
-    delta_result: ArbitrationResult, file_location: str, part_path: str, rebuilt_sha256: str
-) -> None:
+def _raise_on_delta_conflict(rejection: ConflictRejection | None, part_path: str) -> None:
     """Raise the conflict error for a rejected delta, parking/removing the artifact.
 
     The caller's cleanup is guarded by an existence check, so the ``.delta.part``
     path it holds need not be reset here.
     """
-    rejection = plan_conflict_rejection(
-        delta_result,
-        kind="Delta upload",
-        final_path=file_location,
-        sha_prefix=rebuilt_sha256[:12],
-    )
     if rejection is None:
         return
     if rejection.conflicted_path is not None:
@@ -498,6 +496,11 @@ async def delta_apply(
         # amplify a small request into a disk-exhausting write.
         enforce_size_cap(instructions.new_size, get_max_upload_size(), label="Delta result")
         ensure_disk_space(instructions.new_size)
+        # Early refusal before the rebuild; the charge is settled after the
+        # arbitration, which decides how many versions stay on disk.
+        await asyncio.to_thread(
+            enforce_storage_quota, bucket, instructions.new_size - existing_size(file_location)
+        )
 
         # The per-file lock serializes concurrent applies on one file (they would
         # otherwise share the .delta.part sibling).
@@ -542,8 +545,24 @@ async def delta_apply(
             rebuild_duration = time.time() - rebuild_start
 
             delta_result = _arbitrate_delta(bucket, target, delta, rebuilt_sha256)
-            _raise_on_delta_conflict(delta_result, file_location, part_path, rebuilt_sha256)
-            return await _publish_delta(
+            rejection = plan_conflict_rejection(
+                delta_result,
+                kind="Delta upload",
+                final_path=file_location,
+                sha_prefix=rebuilt_sha256[:12],
+            )
+            growth = arbitrated_growth(
+                rejection,
+                instructions.new_size,
+                file_location,
+                keeps_previous=delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
+                and Path(file_location).exists(),
+            )
+            await asyncio.to_thread(enforce_storage_quota, bucket, growth)
+            if rejection is not None and rejection.conflicted_path is not None:
+                record_growth(bucket, growth)
+            _raise_on_delta_conflict(rejection, part_path)
+            published = await _publish_delta(
                 bucket=bucket,
                 path=path,
                 target=target,
@@ -555,6 +574,9 @@ async def delta_apply(
                 rebuild_duration=rebuild_duration,
                 start_time=start_time,
             )
+            if published.status_code < 300:  # not the destination-changed 409
+                record_growth(bucket, growth)
+            return published
     except (
         InvalidBucketNameError,
         InvalidPathError,
@@ -562,6 +584,7 @@ async def delta_apply(
         SupersededError,
         ConflictLostError,
         InsufficientStorageError,
+        StorageQuotaExceededError,
         ValidationError,
     ):
         _record_delta_upload(start_time, "failure")

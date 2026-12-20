@@ -120,7 +120,8 @@ Then, on each device:
 
 ```bash
 export HSYNC_API_KEY="hs_ACCOUNT_ID_ACCOUNT_SECRET"
-hsync server server.example.com -b photos -p /path/to/dir \
+hsync server --server-url server.example.com \
+  -b photos -p /path/to/dir \
   --ca-cert certs/server.crt
 ```
 

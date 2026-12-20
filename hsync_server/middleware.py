@@ -35,8 +35,8 @@ from .constants import (
     PROTOCOL_VERSION_REST,
     is_valid_client_name,
 )
-from .error_handlers import get_status_code_for_exception
-from .exceptions import HSyncError, KdfBudgetExceeded
+from .error_handlers import get_status_code_for_exception, retry_after_headers
+from .exceptions import HSyncError
 from .logger import set_request_id
 from .rate_limiter import resolve_client_ip
 
@@ -207,7 +207,8 @@ class PreAuthBodyMiddleware:
     fully received before the endpoint could reject it. This gate looks at the
     ``Authorization`` header first and answers the same status and body the
     dependency would (401 for a missing/other/empty Bearer, 401 for an invalid
-    token, 503 when the scrypt admission budget stays saturated) without
+    token, 429 when the client network exhausted its verification budget, 503
+    when the scrypt admission budget stays saturated) without
     consuming a single body byte. The endpoint still verifies afterwards.
 
     It is fail-closed for every transfer-carrying body; only authenticated
@@ -252,15 +253,22 @@ class PreAuthBodyMiddleware:
                 {"WWW-Authenticate": "Bearer"},
             )
             return
+        client = scope.get("client")
+        client_key = _resolve_scope_client_ip(
+            client[0] if client else None, scope.get("headers", [])
+        )
         try:
             await asyncio.to_thread(
-                verify_token, token, get_auth_store(), kdf_wait_s=self._kdf_wait_s
+                verify_token,
+                token,
+                get_auth_store(),
+                kdf_wait_s=self._kdf_wait_s,
+                client_key=client_key,
             )
-        except KdfBudgetExceeded as exc:
-            await _send_json(send, 503, exc.to_dict(), {"Retry-After": "1"})
-            return
         except HSyncError as exc:
-            await _send_json(send, get_status_code_for_exception(exc), exc.to_dict())
+            await _send_json(
+                send, get_status_code_for_exception(exc), exc.to_dict(), retry_after_headers(exc)
+            )
             return
         await self._app(scope, receive, send)
 

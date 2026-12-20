@@ -845,7 +845,7 @@ class TestPreAuthBodyMiddleware:
 
         seen: list[str] = []
 
-        def fake_verify(token, store, *, kdf_wait_s=None):
+        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
             seen.append(token)
 
         monkeypatch.setattr(mw, "verify_token", fake_verify)
@@ -884,7 +884,7 @@ class TestPreAuthBodyMiddleware:
         import hsync_server.middleware as mw
         from hsync_server.exceptions import InvalidApiKeyError
 
-        def fake_verify(token, store, *, kdf_wait_s=None):
+        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
             raise InvalidApiKeyError
 
         monkeypatch.setattr(mw, "verify_token", fake_verify)
@@ -919,7 +919,7 @@ class TestPreAuthBodyMiddleware:
         import hsync_server.middleware as mw
         from hsync_server.exceptions import KdfBudgetExceeded
 
-        def fake_verify(token, store, *, kdf_wait_s=None):
+        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
             raise KdfBudgetExceeded
 
         monkeypatch.setattr(mw, "verify_token", fake_verify)

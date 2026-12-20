@@ -182,7 +182,7 @@ async def download_file(
         stream.close()
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
 
-    checksum_header = {HEADER_CHECKSUM_SHA256: sha256sum} if sha256sum else {}
+    checksum_header: dict[str, str] = {HEADER_CHECKSUM_SHA256: sha256sum} if sha256sum else {}
 
     range_header = request.headers.get("range")
     byte_range = parse_range_header(range_header, file_size)

@@ -752,6 +752,21 @@ class TestHandleSymlinkEvent:
         assert result is None
 
     @pytest.mark.asyncio
+    async def test_late_binding_target_cannot_reach_a_sibling_bucket(self, tmp_path):
+        """Regression: ``a -> s/x/..`` plus a later ``s/x -> ..`` swap escaped the bucket.
+
+        The recursive delete of ``a/victim`` then removed the sibling bucket.
+        """
+        buckets = tmp_path / "buckets"
+        bucket_dir = str(buckets / "attacker")
+        (buckets / "attacker" / "s" / "x").mkdir(parents=True)
+        (buckets / "victim" / "data").mkdir(parents=True)
+        src = {"type": "symlink", "filepath": "a", "target": "s/x/.."}
+        assert await handle_symlink_event(src, bucket_dir, "attacker", "cid") is None
+        assert not os.path.lexists(f"{bucket_dir}/a")
+        assert (buckets / "victim" / "data").is_dir()
+
+    @pytest.mark.asyncio
     async def test_symlink_target_traversal_rejected(self, tmp_path):
         """Path traversal in symlink target is rejected."""
         bucket_dir = str(tmp_path / "bucket")

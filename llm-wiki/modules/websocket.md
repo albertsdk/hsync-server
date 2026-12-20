@@ -95,7 +95,11 @@ rename never reads as "Renamed" in the log.
 - `is_path_within_bucket` (`hsync_server/api/events_handlers/validation.py::is_path_within_bucket`) — containment guard for every
   write/delete target.
 - Symlink targets are checked with `is_safe_symlink_target` (SSOT in
-  `hsync_common.path_validation`) — blocks symlink escapes outside the bucket.
+  `hsync_common.path_validation`) — blocks symlink escapes outside the bucket,
+  including late-binding targets (`hsync-common/hsync_common/path_validation.py::has_late_binding_parent_ref`)
+  that a later swap of an intermediate directory would re-aim.
+- `renamed` refuses a move that would carry a relative link outside the bucket
+  (`hsync-common/hsync_common/path_validation.py::links_stay_confined`), logged as `[SECURITY]`.
 - Wire-path gate in `events.py` (`hsync_server/api/events.py::_event_paths_safe`): every `src`/`dst`
   `filepath`/`path` is validated with `validate_remote_relpath` before dispatch
   (traversal, absolute paths, backslashes, internal engine artifacts rejected);
@@ -116,7 +120,16 @@ rename never reads as "Renamed" in the log.
   (`BucketConnectionManager.try_acquire_slot`,
   `hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_slot`),
   so unauthenticated sockets cannot exhaust the allowance of the addresses
-  behind a proxy.
+  behind a proxy. Handshakes still authenticating hold a slot from a separate
+  pool with the same caps (`hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_handshake`,
+  `_SlotPool`), released in a `finally`; past it the socket closes `1013`.
+- Admission refusals during auth close `1013` ("Try again later"): an exhausted
+  per-network auth budget (`AuthRateLimitedError`) or a scrypt gate busy past
+  `get_preauth_kdf_wait_seconds` (`KdfBudgetExceeded`). An admin token from
+  outside `HSYNC_ADMIN_ALLOWED_NETWORKS` closes `4003`.
+- Slot and budget keys are `client_budget_key` values (IPv6 `/64`).
+- Frame size: uvicorn's `ws_max_size` is `hsync_common.constants::WS_MAX_MESSAGE_BYTES`
+  (`hsync_server/__main__.py::main`).
 - Message budget before parsing: `_process_one_message`
   (`hsync_server/api/events.py::_process_one_message`) consumes the
   `TokenBucket` **before** `json.loads`, and never logs the frame body — a

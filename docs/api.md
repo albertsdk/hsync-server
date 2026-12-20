@@ -35,7 +35,7 @@ graph LR
         end
 
         subgraph Monitoring["⑥ Monitoring"]
-            MET["GET /metrics (any account with a valid token)"]
+            MET["GET /metrics (admin token)"]
         end
     end
 ```
@@ -196,8 +196,9 @@ Query parameters:
 Responses: `200` with `{info, file, version}` (the destination entry and the
 causal version the caller must record as its new merge base), `404` when the
 source is missing, `409` when the destination exists or the checksum guard
-fails, `400` for an unsafe path or a symlink (links replicate as links, not by
-move), `500` when the filesystem refuses the move — the source is left intact
+fails, `400` for an unsafe path, a symlink (links replicate as links, not by
+move), or a directory holding a relative link that would point outside the
+bucket from its new location, `500` when the filesystem refuses the move — the source is left intact
 with its deletion history untouched, so a failed move never advertises the
 source as deleted.
 
@@ -284,8 +285,8 @@ per-operation:
 
 | Method | Endpoint | Description | Auth |
 |--------|----------|-------------|------|
-| `GET` | `/health` | Health check (empty `200 OK`) | No |
-| `GET` | `/metrics` | Prometheus metrics | Yes (any account) |
+| `GET` | `/health` | Health check (empty `200 OK`). `?size=N` returns N bytes (at most 256 KB) for a throughput probe; such probes are limited to 10 per minute per client network, then `429` | No |
+| `GET` | `/metrics` | Prometheus metrics | Yes (admin) |
 | `GET` | `/api/v1/time` | The server's clock anchor for group-wide clock sync (see [Clock sync](#clock-sync)) | No |
 
 ### Clock sync
@@ -591,14 +592,14 @@ use the intersection for transfer gating.
 |--------|-------------|
 | 400 | Bad Request - Invalid parameters or validation error |
 | 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated **before** the body is read, so an unauthenticated upload is refused without being spooled |
-| 403 | Forbidden - Insufficient permissions (non-admin on `/admin`, member on an administrative operation) |
+| 403 | Forbidden - Insufficient permissions (non-admin on `/admin` or `/metrics`, an admin token from outside `HSYNC_ADMIN_ALLOWED_NETWORKS`, member on an administrative operation), or the owner's storage quota `HSYNC_MAX_STORAGE_PER_ACCOUNT` would be exceeded (`HSYNC-3006`) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
 | 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
 | 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body); rejected before buffering, after the pre-body authentication of transfer bodies |
 | 503 | Service Unavailable - The transfer, download or authentication budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`, `HSYNC_MAX_CONCURRENT_KDF`) is exhausted; retry after the `Retry-After` delay |
 | 422 | Unprocessable Entity - Request body validation failed |
-| 429 | Too Many Requests - Rate limit exceeded |
+| 429 | Too Many Requests - Rate limit exceeded, including the token-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
 | 500 | Internal Server Error |
 | 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply |
 
@@ -652,12 +653,14 @@ Errors are categorized by prefix:
 
 #### Transport-level responses
 
-Written by the ASGI middleware before routing (not exception classes):
+Admission refusals, written by the ASGI middleware before routing or by the
+authentication dependency:
 
 | Code | Status | Description |
 |------|--------|-------------|
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
 | `HSYNC-1010` | 503 | The scrypt admission budget stayed busy for `HSYNC_PREAUTH_KDF_WAIT_SECONDS`; retry after `Retry-After` |
+| `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` token verifications; retry after `Retry-After` |
 
 The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 `HSYNC-1007` respectively.
@@ -681,6 +684,7 @@ The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 | `HSYNC-3003` | ForbiddenError | Authenticated but not permitted |
 | `HSYNC-3004` | ConflictError | Auth conflict (name taken, last admin, self-target, target already owner/member) |
 | `HSYNC-3005` | BucketQuotaExceededError | The account already owns its maximum number of buckets |
+| `HSYNC-3006` | StorageQuotaExceededError | The write would take the bucket owner's buckets past `HSYNC_MAX_STORAGE_PER_ACCOUNT` |
 
 #### File Operation Errors (4XXX)
 

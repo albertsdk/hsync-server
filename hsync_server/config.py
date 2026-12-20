@@ -9,6 +9,8 @@ All configuration values are loaded from environment variables with sensible
 defaults. Environment variables can be set via dev.env or prod.env files.
 """
 
+import ipaddress
+import re
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -207,6 +209,13 @@ class Settings(BaseSettings):
         ge=0,
         description=("Maximum number of buckets a single account may own (0 = unlimited)"),
     )
+    max_storage_per_account: int = Field(
+        default=0,
+        description=(
+            "Bytes the buckets an account owns may hold in total, as a size with a "
+            "unit such as '50GB' (0 = unlimited)"
+        ),
+    )
 
     # Storage Configuration
     # Named ``buckets`` so the env prefix yields the documented ``HSYNC_BUCKETS``.
@@ -283,6 +292,19 @@ class Settings(BaseSettings):
         default="20/minute",
         description="Rate limit for admin account creation and key rotation",
     )
+    rate_limit_auth: str = Field(
+        default="30/minute",
+        description=(
+            "Full token verifications (scrypt) per client network; a cached valid "
+            "token costs nothing"
+        ),
+    )
+    admin_allowed_networks: str = Field(
+        default="",
+        description=(
+            "Comma-separated CIDR networks allowed to call the admin API (empty = every network)"
+        ),
+    )
     trusted_proxies: str = Field(
         default="",
         description="Comma-separated trusted reverse-proxy IPs for X-Forwarded-For",
@@ -350,22 +372,35 @@ class Settings(BaseSettings):
         """Accept a size string (``"500MB"``) or a plain byte count.
 
         The stored value is always bytes — the unit ``shutil.disk_usage``
-        reports and ``ensure_disk_space`` compares. A non-zero value without a
-        unit is rejected: ``HSYNC_MIN_FREE_DISK_SPACE=500`` must not be read as
-        500 bytes when the operator meant 500 MB. An empty value means
+        reports and ``ensure_disk_space`` compares. An empty value means
         "unset" and falls back to the shared default.
         """
-        if isinstance(v, bool):
-            raise ValueError("HSYNC_MIN_FREE_DISK_SPACE: expected a size such as '500MB'")
-        if isinstance(v, int):
-            return v
-        text = str(v).strip()
-        if not text:
-            return MIN_FREE_DISK_SPACE_DEFAULT
-        try:
-            return parse_size(text, require_unit=True)
-        except ValueError as exc:
-            raise ValueError(f"HSYNC_MIN_FREE_DISK_SPACE: {exc}") from exc
+        return _size_setting("HSYNC_MIN_FREE_DISK_SPACE", v, MIN_FREE_DISK_SPACE_DEFAULT)
+
+    @field_validator("max_storage_per_account", mode="before")
+    @classmethod
+    def validate_max_storage_per_account(cls, v: object) -> int:
+        """Same size grammar as ``HSYNC_MIN_FREE_DISK_SPACE``; empty means unlimited."""
+        return _size_setting("HSYNC_MAX_STORAGE_PER_ACCOUNT", v, 0)
+
+    @field_validator("rate_limit_auth", mode="after")
+    @classmethod
+    def validate_rate_limit_auth(cls, v: str) -> str:
+        """Reject a malformed rate at load time instead of on the first login."""
+        if not _RATE_RE.fullmatch(v.strip()):
+            raise ValueError("HSYNC_RATE_LIMIT_AUTH: expected '<count>/<second|minute|hour|day>'")
+        return v.strip()
+
+    @field_validator("admin_allowed_networks", mode="after")
+    @classmethod
+    def validate_admin_allowed_networks(cls, v: str) -> str:
+        """Every entry must be an IP network, so a typo never opens the API."""
+        for item in _csv(v):
+            try:
+                ipaddress.ip_network(item, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"HSYNC_ADMIN_ALLOWED_NETWORKS: {exc}") from exc
+        return v
 
     @field_validator("host", mode="before")
     @classmethod
@@ -454,7 +489,41 @@ class Settings(BaseSettings):
     @property
     def trusted_proxies_set(self) -> frozenset[str]:
         """Parse comma-separated trusted reverse-proxy IPs into a set."""
-        return frozenset(ip.strip() for ip in self.trusted_proxies.split(",") if ip.strip())
+        return frozenset(_csv(self.trusted_proxies))
+
+    @property
+    def admin_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Parsed ``admin_allowed_networks`` (empty tuple = no restriction)."""
+        return tuple(
+            ipaddress.ip_network(item, strict=False) for item in _csv(self.admin_allowed_networks)
+        )
+
+
+_RATE_RE = re.compile(r"^\d+/(second|minute|hour|day)$")
+
+
+def _csv(value: str) -> list[str]:
+    """Non-empty, stripped items of a comma-separated setting."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _size_setting(name: str, v: object, empty_default: int) -> int:
+    """Parse a byte-size setting: a size with an explicit unit, or ``0``.
+
+    A non-zero value without a unit is rejected: ``500`` must not be read as
+    500 bytes when the operator meant 500 MB.
+    """
+    if isinstance(v, bool):
+        raise ValueError(f"{name}: expected a size such as '500MB'")
+    if isinstance(v, int):
+        return v
+    text = str(v).strip()
+    if not text:
+        return empty_default
+    try:
+        return parse_size(text, require_unit=True)
+    except ValueError as exc:
+        raise ValueError(f"{name}: {exc}") from exc
 
 
 @lru_cache
@@ -591,6 +660,21 @@ def get_max_upload_size() -> int:
 def get_max_buckets_per_account() -> int:
     """Maximum buckets a single account may own (0 = unlimited; late binding)."""
     return get_settings().max_buckets_per_account
+
+
+def get_max_storage_per_account() -> int:
+    """Bytes an account's owned buckets may hold in total (0 = unlimited; late binding)."""
+    return get_settings().max_storage_per_account
+
+
+def get_rate_limit_auth() -> str:
+    """Full token verifications allowed per client network (late binding)."""
+    return get_settings().rate_limit_auth
+
+
+def get_admin_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Networks allowed to call the admin API; empty = unrestricted (late binding)."""
+    return get_settings().admin_networks
 
 
 def get_max_request_body_size() -> int:
