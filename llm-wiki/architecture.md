@@ -1,164 +1,70 @@
-# HSYNC Server — Architecture (agent view)
+# HSYNC Server — Architecture
 
-Single FastAPI process. REST for file transfer + bucket management; WebSocket for
-real-time event fan-out. Bucket **bytes** are directories on disk; causal
-versions, tombstones, and accounts live in SQLite: one DB per bucket
-(`server/<bucket>.db`) plus a global `_auth.db` (ADR-0025).
+Single FastAPI process: REST for file transfer and bucket management, WebSocket
+for event fan-out. Bucket **bytes** are directories on disk; causal versions,
+tombstones and accounts live in SQLite (one DB per bucket plus a global auth DB,
+ADR-0025). Diagrams: `../docs/internal/architecture.md`.
 
-## Admin bootstrap (`main.py`)
+## Map
 
-`app = FastAPI(...)` (`hsync_server/main.py::app`) with a `lifespan` (`hsync_server/main.py::lifespan`) that
-first takes the single-process instance lock
-(`hsync_server/instance_lock.py::acquire_instance_lock`; a second serving
-process on the same state directory fails here), then runs
-`hsync_server/main.py::_serve`: it creates the built-in admin account (via
-`auth_store.bootstrap_admin`) and preloads the SHA-256 cache via
-`set_sha256_hashes` (`hsync_server/main.py::_serve` → `hsync_server/hashes.py::set_sha256_hashes`).
-Without `HSYNC_ADMIN_KEY`, `hsync_server/auth_store/accounts.py::AuthStore.bootstrap_admin`
-delivers the generated token on stderr only for a TTY; otherwise it writes
-`<state_dir>/builtin_admin_token` (mode 0600), so it never reaches a captured
-log stream. Entry points: `main` Typer CLI (`hsync_server/__main__.py::main`) and `run`
-(`hsync_server/__main__.py::run`); console invocation goes through `__main__.py`.
+| Component | Entry points | Role |
+| --- | --- | --- |
+| App assembly | `hsync_server/main.py::app`, `hsync_server/main.py::lifespan`, `hsync_server/main.py::_serve` | middleware, routers, metrics; lifespan takes the instance lock, then bootstraps admin, preloads the hash cache, starts maintenance tasks |
+| CLI / process | `hsync_server/__main__.py::main`, `hsync_server/__main__.py::run`, `hsync_server/cli/registry.py::app` | serve command + `admin` groups; frozen app exposes the same CLI |
+| Routers | `hsync_server/routers.py::auth_router`, `hsync_server/api/admin.py::admin_router`, `hsync_server/routers.py::public_router` | account token / admin role / no auth (health, time, WS) |
+| Endpoints | `hsync_server/api/` | attach to a router by decorator in their own module; `main.py` only imports and includes |
+| Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/api/authz.py::check_bucket_access` | token verify + membership gate |
+| Errors | `hsync_server/error_handlers.py::register_exception_handlers` | `HSyncError` → HTTP code via `EXCEPTION_STATUS_CODES`, uniform envelope |
+| Broadcast | `hsync_server/api/connection_manager.py::bucket_manager` | REST writes and WS handlers fan events out to bucket subscribers |
 
-## Middleware stack (outermost → innermost)
+## Middleware order (outermost → innermost)
 
-Added in `main.py` (order matters — last added runs first):
+Added in `hsync_server/main.py::app`; the last added runs first.
 
-| Order | Middleware | Location | Role |
-| ----- | ---------- | -------- | ---- |
-| 1 | `VersionMiddleware` | `hsync_server/middleware.py::VersionMiddleware` | hard-fail 426 on REST protocol mismatch (the body echoes only the caller's own value); rejects a malformed `X-Client-Name` with 400 (shared `is_valid_client_name` SSOT); stamps `X-Server-Version`/`X-Protocol-Version` only with `HSYNC_EXPOSE_VERSION_HEADERS` (`hsync_server/config.py::get_expose_version_headers`) |
-| 2 | `RequestIdMiddleware` | `hsync_server/middleware.py::RequestIdMiddleware` | per-request id for tracing (`hsync_server/logger.py::get_request_id` context) |
-| 3 | `CORSMiddleware` (optional) | `hsync_server/main.py::configure_cors` | only with a non-empty explicit origin list (`hsync_server/config.py::get_cors_origins`); never wildcard + credentials (`allow_credentials=False`) |
-| 4 | `MaxRequestSizeMiddleware` | `hsync_server/middleware.py::MaxRequestSizeMiddleware` | 413 at the ASGI boundary on any HTTP body over `get_max_request_body_size()`, before parsing and before auth |
-| 5 | `TransferAwareGZipMiddleware` | `hsync_server/middleware.py::TransferAwareGZipMiddleware` | gzip on responses > 1000 B, **except** the transfer payload paths (`…/files/download`, `…/files/delta/data/{token}`), whose coding is the sync protocol's own (identity \| zstd) and must reach clients byte-identical |
-| 6 | `SlowAPIMiddleware` | `hsync_server/main.py::app` | global rate limiting (`rate_limiter.py`) |
+1. `VersionMiddleware` (`hsync_server/middleware.py::VersionMiddleware`) — hard-fail 426 on REST protocol mismatch (body echoes only the caller's own value), 400 on a malformed `X-Client-Name`; version headers only with `HSYNC_EXPOSE_VERSION_HEADERS`.
+2. `RequestIdMiddleware` (`hsync_server/middleware.py::RequestIdMiddleware`) — tracing id.
+3. CORS (`hsync_server/main.py::configure_cors`) — only with an explicit origin list; never wildcard + credentials.
+4. `MaxRequestSizeMiddleware` — 413 at the ASGI boundary, before parsing and before auth.
+5. `TransferAwareGZipMiddleware` — gzip, **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
+6. `SlowAPIMiddleware` — global rate limiting.
 
-Prometheus metrics are served by the authenticated `/metrics` route
-(`hsync_server/metrics.py::metrics_endpoint`) and instrumented via `Instrumentator`
-(`hsync_server/main.py::app`).
-
-## Routers (`routers.py`)
-
-| Router | Auth | Location |
-| ------ | ---- | -------- |
-| `auth_router` | account token via `Depends(verify_api_key)` | `hsync_server/routers.py::auth_router` |
-| `admin_router` | account token + `admin` role | `hsync_server/api/admin.py::admin_router` |
-| `public_router` | none (health, time, WS) | `hsync_server/routers.py::public_router` |
-
-`verify_api_key` (`auth.py`) extracts the Bearer token and verifies it against
-the account store (`auth_store/`): scrypt hash check with a KDF cache, then a
-per-request DB re-check of status/generation/expiry. Failures raise
-`MissingApiKeyError`/`InvalidApiKeyError`; authorization failures raise
-`ForbiddenError`/`ConflictError` (`exceptions.py`). Bucket-scoped endpoints
-enforce membership via `check_bucket_access` (`api/authz.py`). Endpoints attach
-to a router by decorator in their own modules (buckets, files, events, admin,
-members, health), so `main.py` only imports the modules and includes the routers.
+`PreAuthBodyMiddleware` (auth before a transfer body is read) is described in
+[modules/infrastructure.md](modules/infrastructure.md). `/metrics` is
+admin-only (`hsync_server/metrics.py::metrics_endpoint`).
 
 ## Layering
 
 ```
 config / constants / exceptions / logger            (leaf)
-        │
-hashes / compression / ssl_utils / rate_limiter / path_validation
-        │
-auth_store / auth / error_handlers / middleware / routers   (app plumbing)
-        │
+hashes / compression / ssl_utils / rate_limiter
+auth_store / auth / error_handlers / middleware / routers
 api/  (buckets, files/*, events + events_handlers/*, admin, members, authz, health)
-        │
 main.py  (assembles app, lifespan, middleware, routers, metrics)
 ```
 
 Higher layers import lower ones. `api/*` reuses `hsync_common.models` and
-`hsync_common.protocol.*` rather than redefining wire types.
+`hsync_common.protocol.*`; the server never redefines wire types.
 
-## Request lifecycles
+## Invariants & gotchas
 
-| Flow | Path | Anchor |
-| ---- | ---- | ------ |
-| Upload | `POST /api/v1/buckets/{bucket}/files` | `hsync_server/api/files/upload.py::upload_file` |
-| Download | `GET /api/v1/buckets/{bucket}/files/download` | `hsync_server/api/files/download.py::download_file` |
-| List | `GET /api/v1/buckets/{bucket}/files` | `hsync_server/api/files/list.py::get_files` |
-| Delete | `DELETE /api/v1/buckets/{bucket}/files` | `hsync_server/api/files/delete.py::delete_file` |
-| WS events | `WS /api/v1/buckets/{bucket}/events/{cid}` | `hsync_server/api/events.py::ws_events` |
-
-REST upload writes to disk, updates the hash cache, records/clears tombstones, and
-broadcasts the resulting event to WS subscribers of the bucket via `bucket_manager`
-(`hsync_server/api/connection_manager.py::bucket_manager`). See [modules/rest-api.md](modules/rest-api.md) and
-[modules/websocket.md](modules/websocket.md).
-
-## Error handling
-
-`register_exception_handlers` (`hsync_server/error_handlers.py::register_exception_handlers`) maps `HSyncError`
-subclasses to HTTP codes through `EXCEPTION_STATUS_CODES` (`hsync_server/error_handlers.py::EXCEPTION_STATUS_CODES`),
-plus a request-validation handler (`hsync_server/error_handlers.py::validation_exception_handler`)
-and a catch-all (`hsync_server/error_handlers.py::global_exception_handler`). Handlers emit a
-uniform JSON error envelope (`hsync_server/error_handlers.py::hsync_exception_handler`).
-
-## Storage model
-
-Buckets live under `get_buckets_path()` (`hsync_server/config.py::get_buckets_path`), one directory per
-bucket. Empty dirs are kept alive by a sentinel file (`hsync_server/api/file_utils.py::ensure_sentinel_in_dir`),
-partial uploads use the `.part` suffix (common `constants.py`), and deletions leave
-tombstones (`tombstones.py`). Causal versions/tombstones live in per-bucket DBs
-`get_state_dir()/server/<bucket>.db` (ADR-0025); accounts and bucket membership
-live in the global `server/_auth.db` via the server-only `clients`/`bucket_members` tables
-(`auth_store/`). The SHA-256 cache is an in-memory bounded LRU, rebuilt at startup.
+- **Admin bootstrap token never reaches a captured log**: without `HSYNC_ADMIN_KEY` the generated token goes to stderr only on a TTY, else to a `0600` file in the state dir (`hsync_server/auth_store/accounts.py::AccountsMixin.bootstrap_admin`).
+- **Lifespan order**: the instance lock comes first, so a second serving process fails before touching state (`hsync_server/instance_lock.py::acquire_instance_lock`).
+- **Storage model**: empty dirs are kept by a sentinel file (`hsync_server/api/file_utils.py::ensure_sentinel_in_dir`); partial uploads use the `.part` suffix; deletions leave tombstones; no marker is written into served buckets. Layout in [data-models.md](data-models.md).
+- A REST write updates disk and hash cache, records/clears tombstones, then broadcasts to WS subscribers (see [modules/rest-api.md](modules/rest-api.md), [modules/websocket.md](modules/websocket.md)).
+- **Frozen builds** read `SYSTEM_CONFIG_FILE` themselves and default storage roots to the CWD because the PyInstaller bundle is read-only (`hsync_server/__main__.py::_load_system_env_file`, `hsync_server/config.py::_STORAGE_ROOT`); `main` rejects a missing buckets root before uvicorn starts.
 
 ## Build & packaging
 
-Workflow credentials and release permissions are documented in the
-[contributor guide](../CONTRIBUTING.md#github-actions-credentials).
+`compile.sh` (option surface shared by every HSYNC repo, see `agents/build.md`)
+freezes the server with PyInstaller. Targets are listed by `compile.sh --help`:
+`native`, `rpi` (onefile), `deb`/`deb-all`, `rpm`/`rpm-all` (onedir payload,
+staged from `packaging/deb/` and `packaging/rpm/`).
 
-`compile.sh` freezes the server into a standalone executable with PyInstaller.
-Six targets:
+- Onefile and onedir flag sets are `_onefile_pyi_flags` / `_onedir_pyi_flags` in `compile.sh`; hidden imports for `hsync_server`/`hsync_common` submodules and uvicorn/websockets dynamic imports are pinned there.
+- Packages install under `/usr/lib/hsync-server`, run as a dedicated `_hsync-server` user, grant the unit `CAP_NET_BIND_SERVICE`, register but do not enable the unit; an RPM erase keeps data and user.
+- Cross-build targets (`deb-all`, `rpm-all`, `rpi`) need Docker with `qemu-user-static`; builder images pin their inputs (digest-pinned binfmt image, verified `rustup-init`).
+- Releases (image, packages, binaries) are built by `.github/workflows/release.yml`; PyPI by `.github/workflows/publish-pypi.yml`. Credentials and permissions: `../CONTRIBUTING.md`.
 
-| Target | Output | Toolchain |
-| ------ | ------ | --------- |
-| `native` (default) | `dist/<os>-<arch>/hsync-server` | host `.venv` + Poetry `build` group (`pyinstaller`) |
-| `deb` | `dist/deb/hsync-server_<ver>_<arch>.deb` | host `.venv` + `dpkg-deb`, onedir freeze staged under `/usr/lib/hsync-server` |
-| `deb-all` | `dist/deb/hsync-server_<ver>_{amd64,arm64,armhf}.deb` | Docker cross-build from `packaging/deb/Dockerfile.builder` under `qemu-user` binfmt |
-| `rpm` | `dist/rpm/hsync-server-<ver>-1.<dist>.<arch>.rpm` | host `.venv` + `rpmbuild`, same onedir payload staged for `/usr/lib/hsync-server` |
-| `rpm-all` | `dist/rpm/hsync-server-<ver>-1.el9.{x86_64,aarch64}.rpm` | Docker cross-build from `packaging/rpm/Dockerfile.builder` (Rocky Linux 9) under `qemu-user` binfmt |
-| `rpi` | `dist/rpi/{armhf,arm64}/hsync-server` | Docker cross-build from `packaging/rpi/Dockerfile.builder` (Debian bookworm, Python 3.14.9, Poetry, Rust) under `qemu-user` binfmt |
+## See also
 
-The `native`/`rpi` targets share `_onefile_pyi_flags` (`compile.sh`), a onefile
-flag set that collects the `hsync_server`/`hsync_common` submodules and pins the
-uvicorn and websockets dynamic import points the ASGI app needs at runtime. The
-`deb`/`deb-all` targets share `_onedir_pyi_flags` (`--onedir` variant) and stage
-`packaging/deb/` (DEBIAN control + maintainer scripts, `hsync-server.service`,
-`/etc/hsync-server/hsync-server.conf` conffile, man page) with
-`_finalize_deb_stage` (`compile.sh`). `_semver_to_debian` maps a SemVer
-prerelease to the Debian form (`-`→`~`), `_arch_to_deb` maps `uname -m`, and
-`_inject_shlib_depends` runs `dpkg-shlibdeps` so `libc6`/`zlib1g` land in
-`Depends`. The package installs under `/usr/lib/hsync-server` with a
-`/usr/bin/hsync-server` symlink and a dedicated `_hsync-server` user, grants the
-unit `CAP_NET_BIND_SERVICE` (so `HSYNC_PORT=443` works unprivileged), and its
-unit is registered but not enabled. The `rpm`/`rpm-all` targets reuse the same
-onedir payload and `packaging/rpm/` (`.spec`, Rocky Linux 9 builder);
-`_semver_to_rpm`/`_arch_to_rpm` mirror the deb helpers, the man page and
-conffile are packaged from the deb payload, and an RPM erase keeps the data and
-the `_hsync-server` user (there is no `purge` equivalent). `ENTRY_POINT` is
-`hsync_server/__main__.py`; the console entry point is `run()`
-(`hsync_server/__main__.py::run`), and the command tree lives in
-`hsync_server/cli/` (`hsync_server/cli/registry.py::app`, one module per command group). The
-frozen app exposes the same CLI as `python -m hsync_server`.
-
-`deb-all`, `rpm-all` and `rpi` need Docker with `qemu-user-static` binfmt
-handlers; `deb`/`rpm` need only `dpkg-deb`/`rpmbuild`, and `native` does not
-touch Docker. The server ships as the multi-arch container image **and** as
-`.deb`/`.rpm` assets, all built by `.github/workflows/release.yml`. The Python
-package is published separately by `.github/workflows/publish-pypi.yml` (sdist +
-wheel via Trusted Publishing).
-
-A frozen process resolves configuration and storage differently from a checkout:
-it loads the packaged conffile itself (`hsync_server/__main__.py::_load_system_env_file`,
-path SSOT `hsync_server/constants.py::SYSTEM_CONFIG_FILE`) so a manual start and
-the `admin` CLI see the same settings as the systemd unit, and its storage
-defaults are CWD-relative (`hsync_server/config.py::_STORAGE_ROOT`) because the
-PyInstaller `_internal` bundle is read-only. `main()` rejects a missing buckets
-root before uvicorn starts (`hsync_server/__main__.py::main`).
-
-> Human-oriented diagrams (system overview, upload/WS sequences):
-> `../docs/internal/architecture.md`.
-> Decision rationale: [decisions.md](decisions.md) →
-> `../../hsync-common/docs/internal/adr/`.
+[decisions.md](decisions.md), `../docs/internal/architecture.md`.

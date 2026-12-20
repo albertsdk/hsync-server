@@ -1,166 +1,62 @@
 # HSYNC Server — Data & state
 
-The server owns **no** sync data types — those come from `hsync_common.models`
-(see [common data-models](../../hsync-common/llm-wiki/data-models.md)). It only adds
-process-local state and the installation SQLite store.
+The server owns **no** sync data types: models come from `hsync_common.models`
+(`hsync-common/llm-wiki/data-models.md`). It adds process-local caches, the
+SQLite stores and the history store.
 
-## Reused common models
+## Map
 
-| Type | Used by | Source |
-| ---- | ------- | ------ |
-| `File` / `FileDict` | list, upload, download responses | `hsync_common.models.file` |
-| `Dir` | event handlers (`Dir.from_dict`), list (`Dir.get`) | `hsync_common.models.dir` |
-| `Symlink` | symlink event handler | `hsync_common.models.symlink` |
-| `Event` / `EventName` | WS broadcast + handlers | `hsync_common.models.event` |
-| `TombstoneStore` / `TombstoneEntry` | deletion tracking | `hsync_common.models.tombstone` |
-
-## Server-local state
-
-| State | Location | Lifetime | Persistence |
-| ----- | -------- | -------- | ----------- |
-| SHA-256 cache `FILE_HASHES` | `hashes.py` | process memory (bounded LRU, `hsync_server/hashes.py::FILE_HASHES_MAX_SIZE`) | rebuilt at startup from disk (`set_sha256_hashes`); LRU-evicted past the cap; installed as hsync-common's `File.get` provider so listings share it |
-| Delta signature cache `_signature_cache` | `api/files/delta/signatures.py` | process memory (TTL 300 s, FIFO cap 64, `Lock`-guarded) | none (recomputed on demand) |
-| Delta literal-payload tokens `delta_token_store` | `api/files/delta/tokens.py` | process memory (`RLock`-guarded) + payload temp files | none (TTL-reaped) |
-| Per-bucket WS pools | `hsync_server/api/connection_manager.py::bucket_manager` | process memory | none (live connections) |
-| Tombstone stores (per bucket) | `tombstones.py` cache | process memory + SQLite | per-bucket DB `server/<bucket>.db` (`tombstones` table) |
-| Version stores (per bucket) | `versions.py` cache | process memory + SQLite | per-bucket DB `server/<bucket>.db` (`versions` table) |
-| Accounts + membership | `auth_store/` | SQLite | global `server/_auth.db` (`clients`, `bucket_members` tables) |
-
-The SHA-256 cache maps `sha256(filepath) -> (file_sha256, *content_identity)`: a
-cached digest is served only while the file's current identity
-(`hsync_common.fs_identity.content_identity`) matches the captured one, otherwise
-the entry is dropped and callers recompute (see
-[modules/infrastructure.md](modules/infrastructure.md) — Hash cache).
-
-## Accounts and membership (`auth_store/`)
-
-Server-only tables on the global auth DB `server/_auth.db` (not part of the
-common `sqlstore` schema):
-
-- **`clients`** — `id` (PK, 21-alnum), `name` (UNIQUE, immutable), `role`
-  (`admin`/`client`), `status` (`active`/`disabled`), `key_hash` (PHC scrypt),
-  `key_prefix` (8 hex for logs), `key_generation`, `key_expires_at`,
-  `prior_key_hash`/`prior_expires_at` (grace rotation), `created_at`,
-  `last_used_at`.
-- **`bucket_members`** — PK `(bucket, client_id)`, `role` (`owner`/`member`);
-  partial UNIQUE index enforces exactly one owner per bucket;
-  `idx_bucket_members_client` serves the per-account lookups (owned-bucket
-  quota, account deletion and its `ON DELETE CASCADE`). Deleting a bucket
-  removes these rows here and its sync state from the per-bucket DB
-  (`hsync_server/bucket_state.py::purge_bucket_state`).
-
-Two in-memory views carry the authentication result:
-
-- **`AuthContext`** (`hsync_server/auth.py::AuthContext`) — frozen identity put on
-  `request.state.auth` and passed to the WS loop: `id`, `name`, `role`,
-  `key_generation`, plus `key_kind` (`active`/`prior`) and `prior_expires_at`.
-  The last two exist because a long-lived session must re-check the rotation
-  grace deadline itself (`hsync_server/auth.py::session_is_live`), which the
-  account row no longer expresses once the window lapses.
-- **`ConnectionEntry`** (`hsync_server/api/connection_manager.py::ConnectionEntry`) —
-  the registered socket plus its `ctx` and `bucket`; `account_id` and
-  `key_generation` are read-only projections of the context.
-
-A disabled target is refused without a membership and without a distinct
-answer (`grant_member` returns `False`), so the grant endpoint stays uniform.
-
-`AuthStore` (`hsync_server/auth_store/store.py::AuthStore`) is the single source of truth for account CRUD,
-membership, transfer/reclaim, cascade delete, and the last-admin invariant.
-Single-statement writes run in autocommit; every explicit transaction uses `hsync-common` `hsync-common/hsync_common/models/sqlstore.py::sqlite_transaction`
-(`BEGIN IMMEDIATE`, rollback on any exception): the store shares one connection, so a
-transaction left open by a failed write would break every later write.
-Every read that decides a write (target existence, status, role, last-admin
-count) runs inside that write's transaction, so a concurrent admin CLI process
-cannot change the decision between the check and the write.
-
-The built-in admin's id (`hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`)
-is persisted in `clients.id`, embedded in its token and referenced by
-`bucket_members.client_id`; it is never minted by
-`hsync_server/auth_store/credentials.py::mint_account_id`. Renaming it orphans an existing store:
-`hsync_server/auth_store/accounts.py::AccountsMixin.bootstrap_admin` then reports "accounts but no
-built-in admin" and `hsync_server/cli/buckets.py::bucket_create` cannot resolve the owner.
-
-## Tombstones (`tombstones.py`)
-
-Server-side façade over the common `TombstoneStore`:
-
-| Function | Location | Role |
-| -------- | -------- | ---- |
-| `get_tombstone_store` | `hsync_server/tombstones.py::get_tombstone_store` | load/cache the per-bucket store (`buckets` table → folder UUID) |
-| `record_deletion` | `hsync_server/tombstones.py::record_deletion` | add a tombstone on delete/`deleted` event |
-| `clear_deletion` | `hsync_server/tombstones.py::clear_deletion` | drop a tombstone when the path is re-uploaded |
-| `deletion_marker_snapshot` | `hsync_server/tombstones.py::deletion_marker_snapshot` | opaque `(version_id, vclock)` snapshot of a path's marker (`None` when absent); changes on every mint/clear |
-| `destination_mutation_since` | `hsync_server/tombstones.py::destination_mutation_since` | commit gate: true when *abs_path* was removed or replaced since a snapshot — presence check for delete/rename-away, marker comparison for delete-and-recreate |
-| `reset_cache` | `hsync_server/tombstones.py::reset_cache` | test/lifecycle hook |
-
-TTL bound: `get_tombstone_ttl_days()` (`hsync_server/config.py::get_tombstone_ttl_days`) → store `prune()`. Causal
-merge semantics (vector-clock dominance + content tie-break) and hashed keys are
-defined in the common model, not here.
-
-The two helpers above implement the **pre-commit destination re-validation**
-shared with the client's P2P master: `hsync_server/api/files/upload.py::upload_file` and
-`hsync_server/api/files/delta/apply.py::delta_apply` snapshot the destination
-(`existed_at_start` + marker) before the body streams and re-check it right
-before the atomic `replace`. A destination deleted, renamed away or
-deleted-and-recreated while the body ran is answered `409 destination_changed`
-and the temp artifact is discarded — the commit can never resurrect a removed
-name or clobber a recreated file.
-
-## History store (`history.py`, ADR-0057)
-
-The server keeps one blob per path, so the content an overwrite replaces or a
-delete removes would be lost. `hsync_server/history.py` preserves those bytes per
-bucket under `<state dir>/history`, outside every served bucket — no peer sees
-them, the wire protocol is unchanged.
-
-| Symbol | Role |
-| --- | --- |
-| `capture_file` | link-or-copy a regular file into a new entry (`reason` = `overwrite` \| `delete`), write `entry.json` through the shared envelope (`hsync-common/hsync_common/fs.py::write_json_record`, atomic, 0640), return the entry id (or `None` on any failure — a recovery copy never aborts the operation) |
-| `entry` | one entry by id (`HistoryItem`: the record plus its verified payload path), or `None` when absent or unreadable |
-| `entries` | the bucket's entries, newest first, skipping a damaged record |
-| `prune` | retention by age (`retention_days`) then the oldest over `max_bytes`; the byte budget counts the recorded payload, not the record |
-
-Restore is not a store operation: `hsync_server/maintenance.py::restore_entry`
-publishes a payload back into the bucket and returns
-`hsync_server/maintenance.py::RestoreOutcome`, because the resulting path must be a
-live, causally newer version (`RestoreStatus`), not another entry.
-
-Contract and helpers live in `hsync-common`:
-`hsync-common/hsync_common/models/history.py::HistoryEntry`,
-`::parse_history_entry`, `hsync-common/hsync_common/models/history.py::history_entry_dir`.
-Bounded by `HISTORY_RETENTION_DAYS_DEFAULT` / `HISTORY_QUOTA_PERCENT_DEFAULT` /
-`HISTORY_QUOTA_FLOOR_MB_DEFAULT`
-(`hsync-common/hsync_common/defaults.py`).
-
-Capture is hooked into `hsync_server/maintenance.py::delete_path_state` (before the
-tombstone and the unlink) and into both publish paths
-(`hsync_server/api/files/upload.py`, `hsync_server/api/files/delta/apply.py`,
-before the atomic `replace`), so an overwrite and a deletion both leave a
-recoverable copy.
-
-The store root is `hsync_server/history.py::_root` (`<state dir>/history`), and the
-state dir of a source checkout is `<repo>/state`. The suite therefore isolates the
-accessors (`tests/conftest.py::_isolate_config_accessors`) and
-`tests/test_state_isolation.py` fails if any loaded module resolves the repository
-root again.
+| State | Owner | Lifetime / persistence |
+| --- | --- | --- |
+| SHA-256 cache | `hsync_server/hashes.py::FILE_HASHES` | memory, bounded LRU, rebuilt at startup; installed as hsync-common's `File.get` provider (see [modules/infrastructure.md](modules/infrastructure.md)) |
+| Delta signature cache | `hsync_server/api/files/delta/signatures.py::_signature_cache` | memory, lock-guarded, recomputed on demand |
+| Delta literal tokens | `hsync_server/api/files/delta/tokens.py::delta_token_store` | memory + payload temp files, TTL-reaped |
+| WS pools | `hsync_server/api/connection_manager.py::bucket_manager` | memory (live connections) |
+| Tombstones (per bucket) | `hsync_server/tombstones.py::get_tombstone_store` | cached + `tombstones` table of `server/<bucket>.db` |
+| Versions (per bucket) | `hsync_server/versions.py::server_version_info` | cached + `versions` table of `server/<bucket>.db` |
+| Accounts + membership | `hsync_server/auth_store/store.py::AuthStore` | global `server/_auth.db` (`clients`, `bucket_members`) |
+| History | `hsync_server/history.py` | files under `<state dir>/history`, outside every served bucket |
 
 ## On-disk layout
 
 ```
-<buckets_path>/<bucket>/...            # real files (relative paths preserved)
-<buckets_path>/<bucket>/.hsynckeep     # sentinel keeping empty dirs alive
-<state_dir>/server/<bucket>.db      # versions + tombstones, one per bucket (ADR-0025)
-<state_dir>/server/_auth.db         # accounts + membership (global)
-<state_dir>/server/.server.lock     # single-process instance lock (hsync_server/instance_lock.py)
-<state_dir>/.hsyncnodeid               # reserved server node cid
-<state_dir>/history/<bucket>/<id>/...   # preserved bytes, ADR-0057
-<name>.part                            # in-progress resumable upload
+<buckets_path>/<bucket>/...          real files; .hsynckeep keeps empty dirs alive
+<state_dir>/server/<bucket>.db       versions + tombstones (ADR-0025)
+<state_dir>/server/_auth.db          accounts + membership
+<state_dir>/server/.server.lock      single-process instance lock
+<state_dir>/.hsyncnodeid             reserved server node cid
+<state_dir>/history/<bucket>/<id>/   preserved bytes (ADR-0057)
+<name>.part                          in-progress resumable upload
 ```
 
-Sentinel + cleanup logic: `api/file_utils.py` (`is_sentinel_file`
-`hsync-common/hsync_common/models/sentinel.py::is_sentinel_file`, `ensure_sentinel_in_dir`
-`hsync_server/api/file_utils.py::ensure_sentinel_in_dir`, `cleanup_empty_dir`
-`hsync_server/api/file_utils.py::cleanup_empty_dir`). No `.hsyncfolder` marker
-is written into served buckets; the `buckets` table maps name → folder UUID.
+No `.hsyncfolder` marker is written into served buckets; the `buckets` table maps
+name → folder UUID. Sentinel helpers: `hsync_server/api/file_utils.py::ensure_sentinel_in_dir`,
+`hsync_server/api/file_utils.py::cleanup_empty_dir`.
 
-> Field-level attribute tables: [common data-models](../../hsync-common/llm-wiki/data-models.md).
+## Invariants & gotchas
+
+**Hash cache**
+- `sha256(path) -> (digest, *content_identity)`; a digest is served only while the file's current identity (`hsync-common/hsync_common/fs_identity.py::content_identity`) matches, else the entry is dropped and callers recompute.
+
+**Accounts and membership (`hsync_server/auth_store/`)**
+- Server-only tables, not part of the common `sqlstore` schema. `clients.name` is unique and immutable; a partial UNIQUE index enforces exactly one owner per bucket. Deleting a bucket removes its rows here and its state from the per-bucket DB (`hsync_server/bucket_state.py::purge_bucket_state`).
+- `AuthContext` (`hsync_server/auth.py::AuthContext`) is the frozen identity on `request.state.auth` and in the WS loop; it carries `key_kind`/`prior_expires_at` because a long-lived session must re-check the rotation grace deadline itself (`hsync_server/auth.py::session_is_live`).
+- A disabled grant target is refused without a membership and without a distinct answer (`grant_member` returns `False`) — the endpoint stays uniform.
+- `AuthStore` is the single source of truth for account CRUD, membership, transfer/reclaim, cascade delete and the last-admin invariant. Explicit transactions use `hsync-common/hsync_common/models/sqlstore.py::sqlite_transaction` (`BEGIN IMMEDIATE`, rollback on any exception): the store shares one connection, so a transaction left open by a failed write would break every later write. Every read that decides a write runs inside that write's transaction, so a concurrent admin CLI process cannot change the decision in between.
+- The built-in admin id (`hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`) is persisted in `clients.id`, embedded in its token and referenced by `bucket_members`; renaming it orphans an existing store (`bootstrap_admin` then reports accounts without a built-in admin, and `hsync_server/cli/buckets.py::bucket_create` cannot resolve the owner).
+
+**Tombstones (`hsync_server/tombstones.py`)**
+- Façade over the common `TombstoneStore`; causal merge (vector-clock dominance + content tie-break) and hashed keys are defined in the common model. TTL via `get_tombstone_ttl_days` → store `prune()`.
+- **Pre-commit destination re-validation**, shared with the client's P2P master: `hsync_server/tombstones.py::deletion_marker_snapshot` and `::destination_mutation_since`. Upload and delta apply snapshot the destination before the body streams and re-check before the atomic `replace`; a destination deleted, renamed away or recreated meanwhile gets `409 destination_changed` and the temp artifact is discarded, so a commit never resurrects a removed name or clobbers a recreated file.
+
+**History store (`hsync_server/history.py`, ADR-0057)**
+- The server keeps one blob per path, so replaced/deleted content would be lost; history preserves it per bucket outside every served bucket (no peer sees it, wire protocol unchanged).
+- `capture_file` returns `None` on any failure: a recovery copy must never abort the operation it protects. `prune` applies retention by age, then the oldest entries over the byte budget (counting recorded payload, not the record).
+- Capture is hooked into `hsync_server/maintenance.py::delete_path_state` (before tombstone and unlink) and both publish paths (`hsync_server/api/files/upload.py`, `hsync_server/api/files/delta/apply.py`, before the atomic `replace`).
+- Restore is not a store operation: `hsync_server/maintenance.py::restore_entry` republishes as a live, causally newer version (`hsync_server/maintenance.py::RestoreOutcome`).
+- Contract lives in `hsync-common/hsync_common/models/history.py::HistoryEntry`; bounds are the `HISTORY_*_DEFAULT` constants in `hsync-common/hsync_common/defaults.py`.
+- Tests isolate the state dir (`tests/conftest.py::_isolate_config_accessors`); `tests/test_state_isolation.py` fails if a loaded module resolves the repository root again.
+
+## See also
+
+`hsync-common/llm-wiki/data-models.md`, [modules/infrastructure.md](modules/infrastructure.md).
