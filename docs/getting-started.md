@@ -3,9 +3,8 @@
 HSYNC Server is a file-sync hub: clients upload/download buckets, and changes
 propagate to every connected client in real time.
 
-Pick **one** installation method below, follow it to a running server, then
-connect your clients. The methods are ordered from the simplest and most
-immediate to the most involved.
+Pick **one** installation method, follow it to a running server, then connect
+your clients. The methods are ordered from simplest to most involved.
 
 | # | Method | Platform | Best for | Guide |
 | - | ------ | -------- | -------- | ----- |
@@ -16,9 +15,9 @@ immediate to the most involved.
 | 5 | **From source** (clone and run) |  | Development, or a host where you control the toolchain | [Run from source](getting-started-source.md) |
 | 6 | **PyPI package** (`hsync-server`) | <img src="assets/os/linux.svg" alt="Linux" width="16" height="16"> <img src="assets/os/apple.svg" alt="macOS" width="16" height="16"> | You already run Python 3.12–3.14 and prefer `pipx`/`uv` | [PyPI package](getting-started-pypi.md) |
 
-All methods result in a server on `https://<server-ip>:9753` with a self-signed
-certificate; only the toolchain differs. The installer script and the manual
-Docker path use the same released container image.
+Every method ends with a server on port 9753. The installer script and Docker
+serve HTTPS with a self-signed certificate out of the box; with the packages,
+PyPI and source you turn TLS on as their page shows.
 
 > For a public Internet-facing server, complete a method first and then follow
 > the [Production Deployment Guide](deployment.md).
@@ -26,11 +25,9 @@ Docker path use the same released container image.
 ## What's next after the server is running
 
 - **Connect your clients** — every client authenticates with an account token
-  (`hs_<id>_<secret>`) via its `HSYNC_API_KEY` variable. The method you chose
-  shows the exact commands to create the account, create the bucket, and grant
-  access.
-- **Administrate** — accounts and buckets via the local CLI; the full command
-  reference (and how to invoke it per installation type) is in
+  (`hs_<id>_<secret>`) in its `HSYNC_API_KEY`. Your method's page shows how to
+  create the account and bucket and grant access.
+- **Administrate** — accounts and buckets via the local CLI, documented in
   [Roles and Permissions](roles-and-permissions.md).
 - **Operate** — backup, restore, upgrade and monitoring in the
   [Operations Guide](operations.md).

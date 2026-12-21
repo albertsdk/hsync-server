@@ -43,13 +43,10 @@ The server has three core responsibilities:
 2. **Broadcast events** — relay change notifications to connected clients
 3. **Track deletions** — maintain tombstones so offline peers don't resurrect deleted files
 
-The server does **not**:
-- Decide which files to sync (the client decides)
-- Decide conflicts by role (uploads are arbitrated **causally** against the
-  stored version with a deterministic SHA-256 tie-break on true divergence,
-  ADR-0022/ADR-0003 — never by wall clock)
-- Queue or retry events (the client retries on disconnect)
-- Watch the filesystem (the client watches its local directory)
+Clients decide what to sync, retry on disconnect and watch their local
+directory. Upload conflicts are arbitrated **causally** against the stored
+version, with a deterministic SHA-256 tie-break on true divergence — never by
+wall clock.
 
 ## File upload flow
 
@@ -77,10 +74,6 @@ sequenceDiagram
         API-->>C: ⑩ 201 Created
     end
 ```
-
-> The SHA-256 verified in ④/⑦ is computed **while the upload body is
-> copied** to its temp file (no separate re-read of the file afterwards);
-> compressed uploads hash the finalized decompressed content instead.
 
 ## File download flow
 
@@ -122,8 +115,7 @@ sequenceDiagram
     BCM-->>C3: ⑤ Broadcast event
 ```
 
-The server does **not** echo the event back to the originating client (the
-originating client already knows about its own change).
+The originating client does not receive its own event back.
 
 ## Tombstone flow
 
@@ -169,30 +161,26 @@ sequenceDiagram
 
 ### How it works
 
-1. **Before upload**, the client checks the upload status endpoint. The server
-   returns a JSON object with a `status` field: `"resumable"` with the byte
-   `offset` already received, `"new"` when no usable partial exists (`offset`:
-   0), or `"complete"` when the file already exists with the same checksum.
-
+1. **Before upload**, the client checks the upload status endpoint. The
+   `status` field is `"resumable"` (with the byte `offset` already received),
+   `"new"` when no usable partial exists (`offset`: 0), or `"complete"` when the
+   file already exists with the same checksum.
 2. **During upload**, the server writes incoming bytes to a partial file
-   (`.part` suffix) alongside the target path. If the connection drops,
-   the partial file preserves the received bytes.
-
+   (`.part` suffix) next to the target path, so a dropped connection keeps the
+   received bytes.
 3. **On completion**, the partial file is atomically renamed to the target
-   filename. The SHA-256 hash is computed and stored in the cache.
-
-4. **Cleanup**: Partial files left behind after a server restart are removed
-   during the next bucket scan. The client also cleans up its own partial
-   downloads at the start of each sync cycle.
+   filename.
+4. **Cleanup**: a partial file survives a server restart. One at or beyond the
+   expected size is discarded when the client probes the upload status.
 
 ### Resumable vs. restart
 
-- An upload is **resumable** if the partial file still exists on the server
-  and the client's `Content-Range` header matches the stored offset.
+- An upload **resumes** if the partial file still exists and the `offset` the
+  client sends matches the stored size (otherwise the server answers `202` with
+  the true offset).
 - An upload **restarts** if the file was deleted on the server, the partial
   file was cleaned up, or the client's local file hash changed since the
   partial upload began.
-
 
 ## Health and monitoring
 
@@ -207,5 +195,5 @@ The server exposes two unauthenticated endpoints for operational monitoring:
 ## See also
 
 - [API Reference](api.md) — complete REST + WebSocket contract.
-- [Architecture](internal/architecture.md) — server components and module structure.
+- [Architecture](internal/architecture.md) — server components.
 - [FAQ](faq.md) — frequently asked questions.

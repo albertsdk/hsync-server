@@ -237,6 +237,21 @@ class TestFrozenStorageDefaults:
         assert settings.state_dir == str((tmp_path / "state").resolve())
         assert "_internal" not in settings.ssl_cert_dir
 
+    def test_a_source_checkout_keeps_its_repository_root(self, tmp_path):
+        """``run.sh``/Poetry keep ``buckets/`` and ``state/`` next to ``pyproject.toml``."""
+        (tmp_path / "pyproject.toml").write_text("")
+        assert config._default_storage_root(str(tmp_path), frozen=False) == str(tmp_path)
+
+    def test_a_wheel_install_follows_the_cwd(self, tmp_path):
+        """A pip/pipx install must never default its data into ``site-packages``."""
+        site_packages = tmp_path / "site-packages"
+        site_packages.mkdir()
+        assert config._default_storage_root(str(site_packages), frozen=False) == "."
+
+    def test_a_frozen_build_follows_the_cwd_even_beside_a_pyproject(self, tmp_path):
+        (tmp_path / "pyproject.toml").write_text("")
+        assert config._default_storage_root(str(tmp_path), frozen=True) == "."
+
 
 class TestAdminKeyValidator:
     """Tests for the admin_key field_validator (fail-fast at config load)."""

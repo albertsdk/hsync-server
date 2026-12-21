@@ -25,8 +25,7 @@ device the moment something changes.** Each shared folder is a **bucket**: a
 plain directory on the server. Devices sync with it through the
 [HSYNC Client](https://github.com/albertsdk/hsync-client) or
 [HSYNC Desktop](https://github.com/albertsdk/hsync-desktop); the server is the
-storage and coordination hub, from a NAS on a small LAN to a VPS serving
-several offices.
+hub, from a NAS on a small LAN to a VPS serving several offices.
 
 > [!TIP]
 > **Do you need a server?** If all your devices share one local network, start
@@ -38,15 +37,15 @@ several offices.
 
 | | Feature | What it means for you |
 | --- | --- | --- |
-| 🔄 | **Real-time by default** | Connected clients receive a WebSocket event as soon as a bucket changes, instead of waiting for a polling interval. |
-| 📂 | **Plain storage** | A bucket is a directory: files keep their original format, symbolic links stay links, and your usual backup tools work unchanged. |
+| 🔄 | **Real-time by default** | Connected clients get a WebSocket event as soon as a bucket changes. |
+| 📂 | **Plain storage** | A bucket is a directory: files keep their format and your usual backup tools work unchanged. |
 | 👥 | **Accounts and roles** | `admin` server-wide, `owner` and `member` per bucket, with per-account tokens you can rotate, expire, or disable. |
 | 🕰️ | **Version history** | Overwritten and deleted files are kept as snapshots you can inspect, restore, or prune with `hsync-server admin history`. |
-| 🪦 | **No resurrected files** | Deletion tombstones and causal versions stop a device that was offline from bringing a deleted file back. |
+| 🪦 | **No resurrected files** | Deletion tombstones stop a device that was offline from bringing a deleted file back. |
 | 🚀 | **Efficient transfers** | rsync-style delta transfer, zstd compression, and resumable uploads. |
 | 🛡️ | **Guard rails** | SHA-256 verification, upload size limits, per-account storage quotas, and per-IP rate limiting. |
 | 🔐 | **HTTPS you control** | Built-in TLS with a certificate clients pin by fingerprint, or TLS at your reverse proxy. The server binds to loopback until you choose to expose it. |
-| 📊 | **Observable** | Prometheus metrics and structured logs. No vendor account, no telemetry. |
+| 📊 | **Observable** | Prometheus metrics and structured logs. No telemetry. |
 
 ## Getting started
 
@@ -114,65 +113,46 @@ hsync-server [options]
 | `--ssl-cert-dir DIR` | Directory for auto-generated certificates | `./certs` |
 | `-V, --version` | Show version | - |
 
-These are the global options. The `admin` command group (`hsync-server admin …`)
-manages accounts, buckets, TLS certificates, and storage maintenance (pruning
-conflicted copies, overwrite snapshots and preserved versions) — see
+The `admin` command group (`hsync-server admin …`) manages accounts, buckets,
+TLS certificates and storage maintenance: see
 [Roles and Permissions → CLI tools](docs/roles-and-permissions.md#cli-tools).
 
 ## Building a Standalone Binary
 
-`./compile.sh` freezes the server into a self-contained executable (no Python
-required). Targets, outputs and cross-build notes are in
-[From source → Standalone binary](docs/getting-started-source.md#standalone-binary-no-python-on-the-target)
-and [Contributing](CONTRIBUTING.md).
+`./compile.sh` builds a self-contained executable (no Python required); see
+[From source → Standalone binary](docs/getting-started-source.md#standalone-binary-no-python-on-the-target).
 
 ## Configuration
 
-The server is configured entirely through `HSYNC_*` environment variables.
-See the [Environment Variables table](docs/README.md#environment-variables) in
-the documentation for the complete list with defaults and descriptions.
+The server is configured entirely through `HSYNC_*` environment variables: see
+the [Environment Variables table](docs/README.md#environment-variables) for the
+complete list with defaults. Clients authenticate with per-account tokens
+(`hs_<id>_<secret>`); see [Authentication](docs/authentication.md).
 
-Clients authenticate with per-account tokens (`hs_<id>_<secret>`); see
-[Authentication](docs/authentication.md) for the auth flow and the built-in
-admin account.
-
-Key variables:
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `HSYNC_ADMIN_KEY` | Built-in admin secret (64 hex chars). If unset, the server generates one and prints the admin account token once at startup | auto-generated |
-| `HSYNC_HOST` | Bind address; set `0.0.0.0` to serve the network | `127.0.0.1` |
-| `HSYNC_PORT` | Server port | `9753` |
-| `HSYNC_LOG_LEVEL` | Log level | `info` |
-| `HSYNC_BUCKETS` | Directory for bucket data storage | `<app>/buckets` from source, `./buckets` in a packaged binary (absolute, resolved at startup) |
-| `HSYNC_STATE_DIR` | Directory for the per-bucket state DBs and the global auth DB (causal versions, tombstones, accounts) | `<app>/state` from source, `./state` in a packaged binary (absolute, resolved at startup) |
-| `HSYNC_MAX_UPLOAD_SIZE` | Maximum upload size in bytes | `10737418240` (10 GiB) |
-
-> **Note**: The server runs as one process per state directory. It uses
-> asynchronous I/O (FastAPI + asyncio), so that process serves many clients at
-> once. A second server started on the same `HSYNC_STATE_DIR` refuses to start
-> (see [Operations → One process per state directory](docs/operations.md#one-process-per-state-directory)).
+> **Note**: Run one server process per state directory; a second one on the
+> same `HSYNC_STATE_DIR` refuses to start (see
+> [Operations → One process per state directory](docs/operations.md#one-process-per-state-directory)).
 
 ## Documentation
 
 | Document | What it covers |
 | -------- | -------------- |
-| [Documentation Index](docs/README.md) | System requirements, env vars, upgrade, client examples |
+| [Documentation Index](docs/README.md) | System requirements, environment variables |
 | [Getting Started](docs/getting-started.md) | Chooser for the install methods and first connection |
-| [Roles and Permissions](docs/roles-and-permissions.md) | Accounts, roles, keys, bucket membership and CLI tools |
-| [Deployment Guide](docs/deployment.md) | Docker Compose, reverse proxy, systemd, troubleshooting |
-| [Reverse Proxy](docs/reverse-proxy.md) | nginx and Traefik reverse-proxy examples |
-| [Operations Guide](docs/operations.md) | Backup/restore, upgrade, monitoring, performance |
+| [Roles and Permissions](docs/roles-and-permissions.md) | Accounts, roles, keys and the admin CLI |
+| [Deployment Guide](docs/deployment.md) | Production setup on the Internet |
+| [Reverse Proxy](docs/reverse-proxy.md) | nginx and Traefik examples |
+| [Operations Guide](docs/operations.md) | Backup, upgrade, monitoring |
 | [Security Best Practices](docs/security-best-practices.md) | Hardening checklist for Internet-facing servers |
-| [API Reference](docs/api.md) | Complete REST + WebSocket API reference |
-| [Authentication](docs/authentication.md) | Account tokens, WebSocket handshake, CID registration |
-| [Architecture](docs/internal/architecture.md) | Server components and module structure |
-| [Sync Flow](docs/sync-flow.md) | Server-side sync flow: storage, events, tombstones |
-| [FAQ](docs/faq.md) | Frequently asked questions and troubleshooting |
-| [Contributing](CONTRIBUTING.md) | Development setup and contribution guidelines |
+| [API Reference](docs/api.md) | REST + WebSocket reference |
+| [Authentication](docs/authentication.md) | Account tokens and the auth flow |
+| [Architecture](docs/internal/architecture.md) | Server components |
+| [Sync Flow](docs/sync-flow.md) | How a change reaches every device |
+| [FAQ](docs/faq.md) | Questions and troubleshooting |
+| [Contributing](CONTRIBUTING.md) | Development setup |
 | [Contributors](CONTRIBUTORS.md) | People who contribute to HSYNC |
-| [Report an issue](https://github.com/albertsdk/hsync-server/issues) | Open development and bug tracking |
-| [Security Policy](SECURITY.md) | Supported versions and how to report vulnerabilities |
+| [Report an issue](https://github.com/albertsdk/hsync-server/issues) | Bugs and requests |
+| [Security Policy](SECURITY.md) | Reporting vulnerabilities |
 
 ## Associated Ecosystem Components
 
@@ -191,8 +171,7 @@ To report a vulnerability, please use GitHub's **Private Vulnerability Reporting
 
 👉 **[Report a vulnerability](https://github.com/albertsdk/hsync-server/security/advisories/new)**
 
-See our [Security Policy](SECURITY.md) for supported versions and hardening
-recommendations.
+See our [Security Policy](SECURITY.md) for supported versions.
 
 ## A note from the maintainer
 

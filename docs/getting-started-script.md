@@ -1,9 +1,9 @@
-# Getting Started — Method 1: Installer script
+# Getting Started — Installer script
 
-The `install.sh` installer is the recommended way to get a privately-hosted
-server running: it downloads the released container image, generates the
-required secrets, persists bucket data and certificates in a plain host
-directory, and verifies that the server becomes healthy.
+The `install.sh` installer is the recommended way to get a private server
+running: it downloads the released container image, generates the secrets,
+keeps bucket data and certificates in a plain host directory, and checks that
+the server becomes healthy.
 
 > This profile uses a persistent self-signed certificate: suitable for a
 > trusted private LAN, not for exposing HSYNC directly to the Internet. For a
@@ -16,26 +16,22 @@ directory, and verifies that the server becomes healthy.
 - OpenSSL
 - `curl` and `sha256sum` for the verified download shown below
 - `cosign` on `PATH` — the installer verifies the container image's Sigstore
-  signature before starting the server. When it is missing, the installer prints
+  signature before starting the server. If it is missing, the installer prints
   the install command for your platform and stops before writing any file; see
   [Install cosign](#install-cosign). `--no-verify` skips the check.
 
-Docker must already be installed. If it is missing — or the Compose v2 plugin is
-missing, or the daemon is not running — the installer stops before writing anything
-and prints the install commands for your platform together with the official Docker
-docs. It never installs Docker and never invokes `sudo`; it only prints the commands
-for you to run. See the
-[FAQ](faq.md#installer-fails-with-required-command-not-found-docker).
+Docker must already be installed. If Docker, the Compose v2 plugin or the daemon
+is missing, the installer stops before writing anything and prints the install
+commands for your platform. It never installs Docker and never invokes `sudo`.
+See the [FAQ](faq.md#installer-fails-with-required-command-not-found-docker).
 
 ### Docker installed as a snap
 
-The snap-packaged `docker` is confined: its `home` interface denies hidden paths
-under `$HOME`, so it cannot read `.env` in the default install directory
-`~/.local/share/hsync-server`. When it detects a snap `docker` and an install
-directory under a hidden path, the installer falls back to a non-hidden default
-(`$HOME/hsync-server`) automatically. If you passed `--install-dir` explicitly,
-it stops before writing anything and tells you to re-run with a non-hidden
-directory:
+The snap-packaged `docker` cannot read hidden paths under `$HOME`, such as the
+default install directory `~/.local/share/hsync-server`. With a snap `docker`,
+the installer automatically falls back to `$HOME/hsync-server`. If you passed
+`--install-dir` explicitly, it stops before writing anything and asks you to
+re-run with a non-hidden directory:
 
 ```bash
 curl -fsSL https://github.com/albertsdk/hsync-server/releases/latest/download/install.sh \
@@ -43,7 +39,7 @@ curl -fsSL https://github.com/albertsdk/hsync-server/releases/latest/download/in
 ```
 
 Installing Docker Engine (<https://docs.docker.com/engine/install/>) instead of
-the snap avoids the constraint entirely.
+the snap avoids the problem.
 
 ## Install
 
@@ -53,9 +49,8 @@ the snap avoids the constraint entirely.
 curl -fsSL https://github.com/albertsdk/hsync-server/releases/latest/download/install.sh | bash
 ```
 
-This downloads and runs the installer in one step. The default installation
-listens on `localhost` only — see [LAN setup](#lan-setup) below to bind a
-concrete LAN address.
+The default installation listens on `localhost` only — see
+[LAN setup](#lan-setup) below to bind a LAN address.
 
 ### Verified install (checksum)
 
@@ -85,16 +80,13 @@ The default installation:
 ### Verify the container image
 
 Before starting the server, the installer verifies the released image's
-**Sigstore (cosign) signature** — keyless, signed by the release workflow — and
-refuses to start an image whose signature does not match. The check runs before
-any file is written, so a missing `cosign` leaves no partial installation
-behind. The verified reference is then resolved to the **manifest digest** that
-was signed and *that* is what the installer persists in `.env`: a tag repointed
-on the registry after the check can no longer reach the running container. The
-resolved digest is printed as `Pinned image digest: sha256:…`.
+**Sigstore (cosign) signature** and refuses an image whose signature does not
+match. The check runs before any file is written. The verified reference is
+resolved to the signed **manifest digest**, which is what the installer stores
+in `.env`, so a tag repointed on the registry later cannot reach the running
+container. The digest is printed as `Pinned image digest: sha256:…`.
 
-To pin a specific digest instead of the one the current tag resolves to, pass
-it — the validator expects exactly 64 lowercase hex characters:
+To pin a specific digest instead, pass exactly 64 lowercase hex characters:
 
 ```bash
 ./install.sh --image-digest "sha256:DIGEST_HEX64"
@@ -106,7 +98,7 @@ Releases are signed with the **cosign v3** bundle format: use the latest
 `cosign`, because a v2 binary reports that the image carries no signature.
 
 The official prebuilt binary works on any Linux distribution. The asset name
-ends with the CPU: `amd64` on x86-64, `arm64` on ARM64, `arm` on 32-bit ARM.
+ends with the CPU: `amd64`, `arm64` or `arm` (32-bit ARM).
 
 ```bash
 curl -fsSLo /tmp/cosign \
@@ -150,25 +142,23 @@ With a downloaded copy of the script, pass the flag directly:
 
 ### LAN setup
 
-To connect from other devices on a private LAN, provide the server's concrete
-LAN address on the **first installation**. The installer also uses this address
-as the container hostname so the generated certificate contains a matching IP
-Subject Alternative Name:
+To connect from other devices on a private LAN, provide the server's LAN address
+on the **first installation**; the generated certificate then contains a
+matching IP Subject Alternative Name:
 
 ```bash
 curl -fsSL https://github.com/albertsdk/hsync-server/releases/latest/download/install.sh \
   | bash -s -- --bind-address 192.168.1.20
 ```
 
-The installer refuses to change the address later because the persisted
-certificate identifies the original address. Moving the service to another IP
-requires an explicit certificate rotation or a separate installation.
+The installer refuses to change the address later because the certificate
+identifies the original one. Moving to another IP requires a certificate
+rotation or a separate installation.
 
-To install a **specific version** instead of the latest stable one, download the
-installer from that release (replace `latest/download` with `download/vX.Y.Z`)
-or pass the version explicitly: `./install.sh --version v1.0.0`. Conversely,
-`--version latest` resolves and pins the latest stable release automatically.
-Run `./install.sh --help` for version, port, install-directory and
+To install a **specific version**, download the installer from that release
+(replace `latest/download` with `download/vX.Y.Z`) or run
+`./install.sh --version v1.0.0`. `--version latest` pins the latest stable
+release. `./install.sh --help` lists the version, port, install-directory and
 image-verification options.
 
 ## Verify the server is healthy
@@ -246,10 +236,9 @@ docker compose down
 docker compose up -d --wait
 ```
 
-`docker compose down` does not delete the data directory. To update, download the
+`docker compose down` keeps the data directory. To update, download the
 installer from the target release, verify it, and run it again with the same
-installation directory: it updates the pinned image version while preserving
-secrets and data.
+installation directory: it updates the pinned image and keeps secrets and data.
 
 ```bash
 ./install.sh

@@ -51,7 +51,8 @@ Higher layers import lower ones. `api/*` reuses `hsync_common.models` and
 - **Lifespan order**: the instance lock comes first, so a second serving process fails before touching state (`hsync_server/instance_lock.py::acquire_instance_lock`).
 - **Storage model**: empty dirs are kept by a sentinel file (`hsync_server/api/file_utils.py::ensure_sentinel_in_dir`); partial uploads use the `.part` suffix; deletions leave tombstones; no marker is written into served buckets. Layout in [data-models.md](data-models.md).
 - A REST write updates disk and hash cache, records/clears tombstones, then broadcasts to WS subscribers (see [modules/rest-api.md](modules/rest-api.md), [modules/websocket.md](modules/websocket.md)).
-- **Frozen builds** read `SYSTEM_CONFIG_FILE` themselves and default storage roots to the CWD because the PyInstaller bundle is read-only (`hsync_server/__main__.py::_load_system_env_file`, `hsync_server/config.py::_STORAGE_ROOT`); `main` rejects a missing buckets root before uvicorn starts.
+- **Frozen builds** read `SYSTEM_CONFIG_FILE` themselves. Storage roots default to the repository root only in a source checkout, otherwise to the CWD (a PyInstaller bundle is read-only, a wheel lands in `site-packages`) (`hsync_server/__main__.py::_load_system_env_file`, `hsync_server/config.py::_default_storage_root`); `main` rejects a missing buckets root before uvicorn starts.
+- **Admin CLI as root** switches to the owner of the data directories after loading the conffile, so the files it creates stay readable by the packaged daemon (`hsync_server/cli/privileges.py::drop_root_privileges`).
 
 ## Build & packaging
 

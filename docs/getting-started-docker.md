@@ -1,9 +1,8 @@
-# Getting Started — Method 2: Docker / Compose (manual)
+# Getting Started — Docker / Compose (manual)
 
 Use this method when you already manage containers, want to run the released
 image with your own Compose setup, or want to build the image from source. For
-the one-command installer instead, see
-[Method 1: installer script](getting-started-script.md).
+the one-command installer, see [installer script](getting-started-script.md).
 
 > The quick start uses a persistent self-signed certificate: suitable for a
 > trusted private LAN, not for exposing HSYNC directly to the Internet. For a
@@ -33,10 +32,9 @@ HSYNC_ADMIN_KEY=ADMIN_SECRET_64_HEX
 HSYNC_SSL_ENABLED=true
 ```
 
-Protect and validate the configuration, then verify and start it. The verified
-tag is resolved to the manifest digest cosign signed, and **that** is the
-reference you must put in `.env`: a tag can be repointed after the check, a
-digest cannot.
+Protect the configuration, then verify and start it. The verified tag is
+resolved to the manifest digest cosign signed, and **that** digest must go in
+`.env`: a tag can be repointed after the check, a digest cannot.
 
 ```bash
 chmod 600 .env compose.yaml
@@ -59,20 +57,23 @@ notes.
 
 ### Quick container (diagnostic only)
 
-A temporary `docker run` is useful only for a short image or health-check
-diagnostic — it has no declarative lifecycle or persistent TLS identity:
+A temporary `docker run` for a short image or health-check diagnostic only: it
+has no persistent TLS identity:
 
 ```bash
 docker run --rm -d --name hsync-server-test \
   -p 127.0.0.1:9753:9753 \
   -e HSYNC_ADMIN_KEY="$(openssl rand -hex 32)" \
+  -e HSYNC_ALLOW_PLAINTEXT=true \
   ghcr.io/albertsdk/hsync-server:v1.0.0
 curl http://127.0.0.1:9753/health
 docker stop hsync-server-test
 ```
 
-The diagnostic endpoint is plaintext and bound to localhost. HSYNC clients
-refuse to send API keys over HTTP, so do not use this as a deployment.
+The endpoint is plaintext (the image binds `0.0.0.0` inside the container, so
+the server refuses to start without `HSYNC_ALLOW_PLAINTEXT=true`) and published
+on localhost only. HSYNC clients refuse to send API keys over HTTP, so do not
+use this as a deployment.
 
 ### Build the image from source
 
@@ -85,9 +86,8 @@ cp dev.env.example dev.env
 ./docker.sh start --env-file dev.env
 ```
 
-`docker.sh start` starts an image that has already been built; it does not pull
-the GHCR image or build automatically. `./docker.sh` also supports `stop`,
-`restart`, `status`, `logs -f`, `shell` and `clean`. See the
+`docker.sh start` only starts an already built image. `./docker.sh` also
+supports `stop`, `restart`, `status`, `logs -f`, `shell` and `clean`. See the
 [Developer Guide](internal/developer.md) for the repository setup.
 
 ## Verify the server is healthy
@@ -98,8 +98,10 @@ curl --insecure https://localhost:9753/health && echo "SERVER OK!"
 
 With the manual Compose setup, the certificate lives under
 `<data-dir>/certs/server.crt`; export it and connect clients exactly as in
-[Method 1 → Export the certificate](getting-started-script.md#export-the-certificate-for-clients).
-The admin CLI is `docker compose exec server …` in both Docker methods — see
+[Installer script → Export the certificate](getting-started-script.md#export-the-certificate-for-clients).
+The admin CLI is `docker compose exec server python -m hsync_server admin …` with
+Compose and `./docker.sh shell`, then `python -m hsync_server admin …` inside, for an image
+started by `docker.sh` — see
 [Roles and Permissions](roles-and-permissions.md).
 
 ## Manage and update
@@ -112,9 +114,9 @@ docker compose down
 docker compose up -d --wait
 ```
 
-`docker compose down` does not delete the data directory. To update, pull the
-new image tag (or rebuild with `./docker.sh build`) and bring the stack up
-again. Review the release notes and back up the data directory first. See
+`docker compose down` keeps the data directory. To update, pull the new image
+tag (or rebuild with `./docker.sh build`) and bring the stack up again. Review
+the release notes and back up the data directory first. See
 [Operations → Upgrade](operations.md#upgrade-guide).
 
 ## Next

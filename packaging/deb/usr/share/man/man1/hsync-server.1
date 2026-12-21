@@ -18,7 +18,10 @@ typically supplied through
 by the packaged systemd unit. A packaged (frozen) binary reads that conffile
 itself at startup, so a manual start and the
 .B admin
-commands resolve the same paths as the service. An explicit
+commands resolve the same paths as the service. Run as root, the
+.B admin
+commands then switch to the user that owns the data directories, so the files
+they create stay readable by the service. An explicit
 .B \-\-env-file
 replaces it.
 .SH OPTIONS
@@ -83,10 +86,10 @@ unit grants
 .TP
 .B HSYNC_BUCKETS
 Path to the buckets directory (default:
-.IR <app>/buckets
-in a checkout,
+.IR <repo>/buckets
+in a source checkout,
 .IR ./buckets
-in a packaged binary).
+otherwise).
 .TP
 .B HSYNC_STATE_DIR
 Path to the per-bucket state DB directory

@@ -1,7 +1,7 @@
 # HSYNC Server — Reverse Proxy Configuration
 
-The HSYNC Server does **not** include a built-in TLS terminator for production.
-Always run it behind a reverse proxy that terminates HTTPS. This page covers
+For an Internet-facing server, run HSYNC behind a reverse proxy that terminates
+HTTPS (the built-in TLS is meant for a trusted private LAN). This page covers
 Nginx and Traefik.
 
 > Caddy is the simplest option and is covered in the
@@ -25,10 +25,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/your-domain.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
 
-    # Do not advertise the proxy's own version.
     server_tokens off;
-    # Keeps the upstream build identifier out when HSYNC_EXPOSE_VERSION_HEADERS
-    # is enabled on the server.
     proxy_hide_header X-Server-Version;
 
     client_max_body_size 10g;
@@ -52,19 +49,15 @@ server {
 }
 ```
 
-> **Note**: The `proxy_read_timeout 86400s` (24 hours) is important for long-lived
-> WebSocket connections. Without it, nginx may close idle connections prematurely.
+> **Long timeout**: `proxy_read_timeout 86400s` (24 hours) keeps nginx from
+> closing idle WebSocket connections.
 
-> **Client IPs**: `$proxy_add_x_forwarded_for` appends the real peer, and the
-> server trusts only the rightmost hop that is not a configured proxy, so a
-> forged header prefix cannot spoof the address. Add this proxy's IP to
-> `HSYNC_TRUSTED_PROXIES` so per-IP rate limits and logs show the client IP.
+> **Client IPs**: add this proxy's IP to `HSYNC_TRUSTED_PROXIES` so per-IP rate
+> limits and logs show the client IP.
 
-> **Banner hygiene**: `server_tokens off` drops the nginx version from the
-> `Server` header and error pages. The server itself emits no `Server:` header
-> and omits `X-Server-Version`/`X-Protocol-Version` unless
-> `HSYNC_EXPOSE_VERSION_HEADERS=true`, so `proxy_hide_header` matters only when
-> that flag is enabled — keep it as defence in depth. See
+> **Banner hygiene**: `server_tokens off` hides the nginx version.
+> `proxy_hide_header` matters only when `HSYNC_EXPOSE_VERSION_HEADERS=true` is
+> set on the server. See
 > [Security Best Practices → Information Disclosure](security-best-practices.md#information-disclosure).
 
 ## Traefik
@@ -121,12 +114,11 @@ networks:
     driver: bridge
 ```
 
-> **Note**: the container answers on `0.0.0.0` inside its own network namespace
-> while Traefik terminates TLS, so `prod.env` must carry
-> `HSYNC_ALLOW_PLAINTEXT=true`: the server refuses a cleartext bind on a
-> routable interface otherwise. Never publish `9753` on the host.
+> **Plaintext behind the proxy**: `prod.env` must carry
+> `HSYNC_ALLOW_PLAINTEXT=true`, otherwise the server refuses to start with a
+> cleartext bind on a routable interface. Never publish `9753` on the host.
 
 ## See also
 
-- [Deployment Guide](deployment.md) — Docker Compose with Caddy, systemd service, and troubleshooting.
-- [Operations Guide](operations.md) — backup, upgrade, monitoring, performance.
+- [Deployment Guide](deployment.md) — Docker Compose with Caddy, systemd, troubleshooting.
+- [Operations Guide](operations.md) — backup, upgrade, monitoring.

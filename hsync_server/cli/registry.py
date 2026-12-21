@@ -11,6 +11,7 @@ from hsync_server.cli.accounts import client_app
 from hsync_server.cli.buckets import bucket_cli_app
 from hsync_server.cli.history import history_app
 from hsync_server.cli.maintenance import maintenance_app
+from hsync_server.cli.privileges import drop_root_privileges
 from hsync_server.cli.tls import tls_app
 
 app = typer.Typer(
@@ -26,6 +27,14 @@ admin_app = typer.Typer(
     add_completion=False,
     rich_markup_mode="rich",
 )
+
+
+@admin_app.callback()
+def _admin_callback() -> None:
+    """Run every admin command as the owner of the server's data (see privileges)."""
+    drop_root_privileges()
+
+
 app.add_typer(admin_app, name="admin")
 admin_app.add_typer(client_app, name="client")
 admin_app.add_typer(bucket_cli_app, name="bucket")

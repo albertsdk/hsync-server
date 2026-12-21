@@ -5,9 +5,8 @@ The `.rpm` installs a frozen server under `/usr/lib/hsync-server` (with
 unit, a dedicated `_hsync-server` system user, and a conffile at
 `/etc/hsync-server/hsync-server.conf`. No Docker and no Python are required.
 
-> The RPM binaries are built on a Rocky Linux 9 baseline (glibc 2.34), so they
-> run on RHEL/Rocky/Alma 9+, recent Fedora, and any distro with glibc ≥ 2.34.
-> Debian/Ubuntu is covered by the [Debian package](getting-started-deb.md).
+> The binaries run on any distro with glibc ≥ 2.34 (RHEL/Rocky/Alma 9+, recent
+> Fedora). For Debian/Ubuntu see the [Debian package](getting-started-deb.md).
 
 ## Prerequisites
 
@@ -30,8 +29,8 @@ To build from the checkout instead, follow the build steps in
 
 ## Configure and run
 
-The package behaves exactly like the Debian package: it never enables the
-service automatically. Follow the steps in
+The package behaves like the Debian package and does not enable the service
+automatically. Follow the steps in
 [Debian package → Configure before the first start](getting-started-deb.md#configure-before-the-first-start)
 through
 [→ Connect your clients](getting-started-deb.md#connect-your-clients), using

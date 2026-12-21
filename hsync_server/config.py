@@ -50,14 +50,24 @@ VALID_LOG_FORMATS: Final[tuple[str, ...]] = ("text", "json")
 # Application root path - resolved absolute path to the project directory
 _HSYNC_PATH: str = str(Path(__file__).parent.parent.resolve())
 
-# A frozen build (deb/rpm package or standalone binary) unpacks the package into
-# a read-only ``_internal`` directory, so ``_HSYNC_PATH`` there points inside the
-# bundle and cannot host the data directories. A frozen process therefore
-# defaults to the CWD (relative roots are canonicalised by
+# Data directories default to the repository root only in a source checkout
+# (``run.sh``/Poetry). Anywhere else ``_HSYNC_PATH`` is not a place for data: a
+# frozen build (deb/rpm package or standalone binary) unpacks into a read-only
+# ``_internal`` directory, and a wheel install lands in ``site-packages``. Those
+# default to the CWD (relative roots are canonicalised by
 # ``resolve_storage_paths``); packaged installs override it with the absolute
 # paths of their conffile.
 _FROZEN: bool = bool(getattr(sys, "frozen", False))
-_STORAGE_ROOT: str = "." if _FROZEN else _HSYNC_PATH
+
+
+def _default_storage_root(package_parent: str, frozen: bool) -> str:
+    """Return the repository root for a source checkout, else ``"."`` (the CWD)."""
+    if not frozen and (Path(package_parent) / "pyproject.toml").is_file():
+        return package_parent
+    return "."
+
+
+_STORAGE_ROOT: str = _default_storage_root(_HSYNC_PATH, _FROZEN)
 
 # Headroom added to ``max_upload_size`` when deriving the request-body cap:
 # multipart boundaries and the small text parts (metadata, vclock, cid) share

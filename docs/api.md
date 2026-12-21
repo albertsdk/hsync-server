@@ -1,6 +1,6 @@
 # HSYNC Server API Reference
 
-This document provides a complete reference for the HSYNC Server REST and WebSocket APIs.
+Reference for the HSYNC Server REST and WebSocket APIs.
 
 ## API Overview
 
@@ -56,7 +56,7 @@ require the `admin` role.
 
 ## REST API Endpoints
 
-> Rate limits are per-IP defaults and configurable via environment variables
+> Rate limits are per-IP defaults, configurable through environment variables
 > (see [README → Environment Variables](README.md#environment-variables)).
 
 ### Buckets
@@ -76,28 +76,24 @@ sync history (causal versions and deletion markers). A bucket created later
 under the same name starts with no history, so clients reconcile it from
 scratch.
 
-Bucket creation is explicit: only the **upload** endpoint creates a missing
-bucket on the fly (`ensure_bucket_access`), while the listing, download and
-delete endpoints answer `404` for a bucket that does not exist — the same answer
-they give when the caller has no membership, so existence is never leaked. A
-sync starts with the listing, so a bucket that does not exist must be created
+Only the **upload** endpoint creates a missing bucket on the fly; listing
+and download answer `404` for a missing bucket, the same answer as for a caller
+with no membership. Delete is admin-only (`403` for anyone else). A sync starts with the listing, so create the bucket
 first (`POST /buckets` or `hsync-server admin bucket create`).
 
-The **per-account cap covers both self-service paths**: `POST /buckets` and the
-upload that would create a bucket, which answers `403` without creating the
-directory. The admin CLI and `POST /api/v1/admin/buckets` provision for a tenant
-without the cap.
+The per-account cap covers both self-service paths: `POST /buckets` and an
+upload that would create a bucket (`403`). The admin CLI and
+`POST /api/v1/admin/buckets` are not capped.
 
 ### Membership and Ownership
 
 Membership endpoints are scoped to a bucket and enforce the owner/admin
 permissions described in [Roles and Permissions](roles-and-permissions.md).
 
-A non-admin caller may only grant or transfer to an immutable `client_id`;
-resolving a `name` is an administrator (mediated selection), so an owner cannot
-probe guessable account names. A disabled account is reported exactly like an
-unknown one: `POST /members` keeps its uniform accepted response and does not
-create a membership, and `POST /owner` answers the same `404` as an unknown id.
+A non-admin caller may only grant or transfer to a `client_id`; resolving a
+`name` is reserved to administrators, so an owner cannot probe account names. A
+disabled account is treated like an unknown one: `POST /members` answers as
+usual without creating a membership, and `POST /owner` answers `404`.
 
 | Method | Endpoint | Description | Rate Limit |
 |--------|----------|-------------|------------|
@@ -127,8 +123,7 @@ lifecycle.
 | `POST` | `/api/v1/admin/buckets/{bucket}/history/{entry_id}/restore` | Restore one preserved version | 20/min |
 
 The history endpoints are the remote form of `hsync-server admin history
-list|restore`, for a deployment run as a container or appliance with no shell
-(see [Operations → Preserved versions](operations.md#preserved-versions-history)):
+list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
 
 ```http
 GET /api/v1/admin/buckets/BUCKET_NAME/history
@@ -144,15 +139,14 @@ Authorization: Bearer ADMIN_TOKEN
  "storage_bytes": 11}
 ```
 
-Entries are listed newest first; no absolute server path is ever returned. The
-listing reads the store, not the bucket directory, so a bucket that was deleted
-still reports what it preserved (possibly nothing).
-`POST .../{entry_id}/restore` publishes the preserved bytes at the path the entry
-records and answers `200` with `status`, `path` and `size`, where `status` is
-`restored` or `unchanged`. An occupied path answers `409`: retry with the body
-`{"overwrite": true}`, which preserves the content being replaced first. A copy
-that no longer matches its recorded checksum also answers `409` and is never
-published. An unknown entry or bucket answers `404`, and a failed write `500`.
+Entries are listed newest first. A deleted bucket still reports what it
+preserved. `POST .../{entry_id}/restore` publishes the preserved bytes at the
+path the entry records and answers `200` with `status` (`restored` or
+`unchanged`), `path` and `size`. An occupied path answers `409`: retry with the
+body `{"overwrite": true}`, which preserves the content being replaced first. A
+copy that no longer matches its recorded checksum also answers `409` and is
+never published. An unknown entry or bucket answers `404`, a failed write
+`500`.
 
 ### Files
 
@@ -167,21 +161,15 @@ published. An unknown entry or bucket answers `404`, and a failed write `500`.
 | `GET` | `/api/v1/buckets/{bucket}/dirs` | List directory permissions in the bucket | 500/min |
 | `DELETE` | `/api/v1/buckets/{bucket}/files` | Delete a file or the symbolic link itself, including a dangling link | 500/min |
 
-> A download is always served with the file's exact bytes: either as-is, or
-> zstd-compressed (`Content-Encoding: zstd`) when the file is eligible. The body
-> is never gzip-compressed, so a client that advertises gzip still receives the
-> original bytes and length. A compressed body is streamed without a
-> `Content-Length` and carries `X-Uncompressed-Size` for progress/pre-allocation;
-> a `Range` request is always answered with raw bytes and `Accept-Ranges: bytes`,
-> so a byte-range resume is exact.
+> A download is served as-is, or zstd-compressed (`Content-Encoding: zstd`)
+> when the file is eligible; it is never gzip-compressed. A compressed body has
+> no `Content-Length` and carries `X-Uncompressed-Size`. A `Range` request is
+> always answered with raw bytes and `Accept-Ranges: bytes`.
 
 #### Moving a file (`PATCH …/files`)
 
-A peer that renamed a file while it was not connected to the server holds the
-old path in the server's listing and the new one locally, with the same content.
-This endpoint moves the server's copy instead of forcing a delete plus a full
-re-upload; it is the same contract the p2p master exposes, so one request shape
-serves both transports.
+Moves the server's copy of a file renamed offline, instead of a delete plus a
+full re-upload. The p2p master exposes the same contract.
 
 Query parameters:
 
@@ -196,22 +184,16 @@ Query parameters:
 Responses: `200` with `{info, file, version}` (the destination entry and the
 causal version the caller must record as its new merge base), `404` when the
 source is missing, `409` when the destination exists or the checksum guard
-fails, `400` for an unsafe path, a symlink (links replicate as links, not by
-move), or a directory holding a relative link that would point outside the
-bucket from its new location, `500` when the filesystem refuses the move — the source is left intact
-with its deletion history untouched, so a failed move never advertises the
-source as deleted.
+fails, `400` for an unsafe path, a symlink, or a directory holding a relative link
+that would point outside the bucket from its new location, `500` when the
+filesystem refuses the move (the source is left intact).
 
-The move is causal, not merely physical: the vacated path gets a deletion marker
-(so peers that were offline do not resurrect it), the destination's stale
-markers are dropped, and the stored version clock travels unchanged to the new
-path — a rename is not a content edit. Connected peers receive a `renamed` event
-and apply it as a local move.
-If the filesystem refuses the move, the source retains its contents and
-deletion history. After a server restart, HSYNC finishes the bookkeeping for
-a move that already reached disk before it serves the bucket.
-If both paths were changed externally and the server cannot identify the
-moved entry, inspect both paths before resuming service.
+The vacated path gets a deletion marker so offline peers do not resurrect it,
+and the version clock travels unchanged to the new path. Connected peers
+receive a `renamed` event and apply it as a local move. After a server restart,
+HSYNC finishes the bookkeeping for a move that already reached disk. If both
+paths were changed externally and the server cannot identify the moved entry,
+inspect both paths before resuming service.
 
 ### Presence
 
@@ -220,8 +202,7 @@ moved entry, inspect both paths before resuming service.
 | `GET` | `/api/v1/buckets/{bucket}/presence` | Group presence: `{connected, total}` clients (non-admin members, self included) | 500/min |
 
 The same pair is pushed to connected clients as a WebSocket `presence` frame
-on every join/leave; in p2p mode the master advertises its `connected` count
-via the mDNS TXT record.
+on every join and leave.
 
 ### Tombstones
 
@@ -235,10 +216,7 @@ files during a full reconciliation.
 
 ### Delta Transfer
 
-Delta transfer endpoints enable rsync-style block-level synchronization for
-efficient file updates. Instead of transferring entire files, only the changed
-blocks are sent, significantly reducing bandwidth usage for large files with
-small changes.
+Rsync-style block-level transfer: only the changed blocks of a file are sent.
 
 | Method | Endpoint | Description | Rate Limit |
 |--------|----------|-------------|------------|
@@ -247,39 +225,33 @@ small changes.
 | `POST` | `/api/v1/buckets/{bucket}/files/delta/apply` | Apply a computed delta to update a file | 100/min |
 | `GET` | `/api/v1/buckets/{bucket}/files/delta/data/{token}` | Download literal payload for a delta operation | 100/min |
 
-**Concurrency**: Delta apply operations on the same file are automatically
-serialized using per-file locks. If multiple clients attempt to apply deltas
-to the same file concurrently, they will be processed sequentially. The first
-operation to complete will succeed; subsequent operations will receive a 409
-Conflict response if the base file has changed, allowing them to retry with
-updated signatures.
+**Concurrency**: delta applies on the same file are serialized. A later apply
+receives `409` if the base file has changed, and retries with fresh signatures.
 
 See [Delta Transfer Guide](delta-transfer.md) for detailed usage examples and
 best practices.
 
 ### Symlinks
 
-Symlinks are **replicated structurally**: the pair (path, target) travels the
-sync channel and the receiving peer reconstructs the link itself (WS `symlink`
-event or `POST /symlinks`). On the REST surface the semantics are
-per-operation:
+Symlinks are replicated as links: the (path, target) pair travels the sync
+channel (WS `symlink` event or `POST /symlinks`) and the receiver recreates the
+link. Behaviour per operation:
 
 | Method | Endpoint | Description | Rate Limit |
 |--------|----------|-------------|------------|
 | `POST` | `/api/v1/buckets/{bucket}/symlinks?path={path}&target={target}&cid={cid}` | Create or update a symlink entry | 500/min |
 
-> The link is created from the structural pair: `path` is the bucket-relative
-> link location, `target` is what it points to. A target escaping the bucket
-> is rejected; an existing file/link at `path` is replaced (a non-empty
-> directory is refused).
+> `path` is the bucket-relative link location, `target` is what it points to.
+> A target escaping the bucket is rejected; an existing file or link at `path`
+> is replaced (a non-empty directory is refused).
 
 | Operation | Behaviour |
 |-----------|-----------|
-| List (`GET /files`) | A symlink whose target stays inside the bucket is listed; one whose target escapes the bucket is skipped (its metadata/hash never leak). |
-| Download (`GET /files/download`) | A symlink whose target stays inside the bucket is served transparently (static-server semantics); one whose target escapes the bucket is refused with `400`. |
-| Delete (`DELETE /files`) | Removes the **link** (the directory entry), never the target it points to — a dangling link included: the entry exists even when its target does not. The `deleted` WebSocket event follows the same rule, a directory-shaped event naming a link included. |
+| List (`GET /files`) | A symlink whose target stays inside the bucket is listed; one that escapes it is skipped. |
+| Download (`GET /files/download`) | A symlink whose target stays inside the bucket is served transparently; one that escapes it is refused with `400`. |
+| Delete (`DELETE /files`) | Removes the **link**, never its target, dangling links included. The `deleted` WebSocket event follows the same rule. |
 | Create/update (`POST /symlinks`, WS event) | Recreates the **link**; a target escaping the bucket is rejected. |
-| Delta apply (`POST /delta/apply`) | Refuses symlink paths with `400`: a delta patches file content and never turns a symlink into a regular file. |
+| Delta apply (`POST /delta/apply`) | Refuses symlink paths with `400`. |
 
 ### Monitoring & Sync
 
@@ -291,8 +263,8 @@ per-operation:
 
 ### Clock sync
 
-`GET /api/v1/time` answers the body shared by every HSYNC time authority — the
-sync server here, the elected p2p master in a LAN group:
+`GET /api/v1/time` answers the body shared by every HSYNC time authority (the
+sync server, or the elected p2p master in a LAN group):
 
 ```json
 {
@@ -303,22 +275,15 @@ sync server here, the elected p2p master in a LAN group:
 }
 ```
 
-`timestamp` is the answering node's clock basis (its wall clock adjusted by the
-anchor it reports; identity for `server`/`local`). `reference` names what anchors
-the *answering node's* clock (`server`, `local`, `ntp`, `rendezvous`, or `null`
-when it has none); `uncertainty_s` and `age_s` are the answering node's own
-measurement error and its age, present exactly for
-`ntp`/`rendezvous`. The server is the reference by definition, so it answers
-`server` with both fields `null`. A p2p master with no external anchor answers
-`local`: clients derive the offset from their own round trip (`t1` before the
-request, `t3` after it) and adopt that basis only when the measured offset is
-within the chronological tie-break resolution. They never trust this value
-alone.
+`timestamp` is the answering node's clock in Unix epoch seconds. `reference`
+names what anchors that clock (`server`, `local`, `ntp`, `rendezvous`, or `null`
+when it has none); `uncertainty_s` and `age_s` are the measurement error and its
+age, present only for `ntp` and `rendezvous`. The server is the reference by
+definition: it answers `server` with both fields `null`. A p2p master with no
+external anchor answers `local`. Clients estimate their offset from their own
+round trip and never trust this value alone.
 
-The response schema is published in the committed OpenAPI snapshot
-(`hsync-common/hsync_common/protocol/rest/openapi.json`) and generated from the
-shared model (`hsync_common.models.time.time_sync_reply_schema`), so the
-contract has one owner and the snapshot drift test pins it.
+The response schema is in `hsync-common/hsync_common/protocol/rest/openapi.json`.
 
 ## Request/Response Examples
 
@@ -341,22 +306,18 @@ version_id=a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6
 corrected_mtime=1737072000
 ```
 
-> `sha256sum` is **required**: the server verifies the received bytes against
-> it and rejects the upload (400) on mismatch. The resumable fields `offset`
-> and `size` default to `0` and must be non-negative integers (otherwise 422). Internal sync-engine filenames
-> (`.hsyncignore`, `.hsyncfolder`, leftover `.hsyncstate` / `.hsynctombstones`,
-> `*.part`) are rejected,
-> and `path`/`filename` must resolve inside the target bucket (no `..`,
-> absolute paths or backslashes) and be storable **identically on every supported
-> device**: a filename containing `< > : " / \ | ? *` or a control character, a
-> trailing dot or space, a reserved name such as `CON`, or a name longer than
-> 255 bytes is refused with `400`
-> (`HSYNC-1007`). The server never renames an upload — a renamed copy would
-> disagree with the sender's. Uploads and resumes can use the full 255 UTF-8 bytes
-> per filename. Temporary files do not reduce this limit.
-> When a conflict marker would exceed the limit, the server uses a digest for
-> the conflict copy's stem and keeps its extension if it fits. Compressed uploads (`compressed=true`) must
-> declare the real file `size` and are capped at it when decompressed.
+> `sha256sum` is **required**: a mismatch with the received bytes is rejected
+> with `400`. The resumable fields `offset` and `size` default to `0` and must be
+> non-negative integers (otherwise `422`). Compressed uploads (`compressed=true`)
+> must declare the real file `size`.
+>
+> Internal sync filenames (`.hsyncignore`, `.hsyncfolder`, `.hsyncstate`,
+> `.hsynctombstones`, `*.part`) are rejected. `path` and `filename` must stay
+> inside the bucket (no `..`, absolute paths or backslashes) and be storable on
+> every supported device: a filename containing `< > : " / \ | ? *` or a
+> control character, a trailing dot or space, a reserved name such as `CON`, or
+> a name longer than 255 UTF-8 bytes is refused with `400` (`HSYNC-1007`). The
+> server never renames an upload.
 
 **Response (201 Created):**
 ```json
@@ -372,17 +333,13 @@ corrected_mtime=1737072000
 ```
 
 > `resolution` is `"accepted"` (causally ahead) or `"accepted_conflict_won"`
-> (true concurrent divergence won by the incoming content: the most recent
-> offset-corrected `corrected_mtime` wins the chronological tie-break when the
-> two differ by more than one second (ADR-0023), with a deterministic SHA-256
-> fallback on a missing field or a difference within one second; the previous
-> bytes are preserved as a `_conflicted_copy_<timestamp>_<cid>` sibling). The
-> `version` object echoes the recorded causal version (merged vclock +
-> corrected mtime) so the uploader can mirror the agreed base. `vclock`,
-> `version_id` and `corrected_mtime` are optional on the wire; an absent clock
-> or mtime is treated as unknown. Malformed `vclock` payloads are treated as
-> absent, and a peer-supplied `corrected_mtime` farther than 300 s in the
-> future is clamped (conflict engineering).
+> (concurrent divergence won by the incoming content). A concurrent conflict is
+> decided by the most recent offset-corrected `corrected_mtime` when the two
+> differ by more than one second, otherwise by SHA-256; the losing bytes are
+> kept as a `_conflicted_copy_<timestamp>_<cid>` sibling. `version` echoes the
+> recorded causal version so the uploader can mirror it. `vclock`, `version_id`
+> and `corrected_mtime` are optional; a malformed `vclock` is treated as absent
+> and a `corrected_mtime` more than 300 s in the future is clamped.
 
 ### List Files
 
@@ -414,21 +371,19 @@ Authorization: Bearer hs_<account_id>_<secret>
 ```
 
 > **Note**: when an identical file already exists (same SHA-256), the upload
-> endpoint responds `409 Conflict` with `{"info": "File already present", ...}`
-> instead of re-uploading the content.
+> endpoint answers `409` with `{"info": "File already present", ...}`. If only
+> the permissions or mtime differ, they are applied and it answers `200` with
+> `{"info": "Permissions updated", ...}`.
 >
-> **Causal upload outcomes (`409`):** the server arbitrates every upload against
-> its stored version for the path (it is a transport hub, not an authority):
+> **Causal upload outcomes (`409`):** the server compares every upload with its
+> stored version of the path:
 >
-> - `409` `{"error": "HSYNC-4005", "resolution": "superseded", ...}` — the upload
->   is causally dominated (a stale ancestor of the stored version): rejected,
->   no conflict copy created (nothing is lost).
-> - `409` `{"error": "HSYNC-4006", "resolution": "conflict_lost", ...}` — true
->   concurrent divergence won by the stored version on the chronological
->   tie-break (most recent offset-corrected `corrected_mtime` when the two
->   differ by more than one second; SHA-256 fallback on a missing field or a
->   difference within one second): the incoming bytes are preserved as a
->   `_conflicted_copy_` sibling and the client should download the winner.
+> - `{"error": "HSYNC-4005", "resolution": "superseded", ...}`: the upload is a
+>   stale ancestor of the stored version. It is rejected and nothing is lost.
+> - `{"error": "HSYNC-4006", "resolution": "conflict_lost", ...}`: concurrent
+>   divergence won by the stored version (same tie-break as above). The incoming
+>   bytes are kept as a `_conflicted_copy_` sibling; the client should download
+>   the winner.
 
 ### Upload Status (resumable uploads)
 
@@ -469,10 +424,9 @@ Authorization: Bearer hs_<account_id>_<secret>
 }
 ```
 
-`POST` to the same endpoint with a payload of the causal marker shape
-(`{"sha256", "version_id", "origin_cid", "ts", "vclock"}`) to merge markers
-pushed by a peer: dominance decides, the deletion timestamp never does
-(ADR-0003).
+`POST` the same marker shape (`{"sha256", "version_id", "origin_cid", "ts",
+"vclock"}`) to merge markers pushed by a peer. Causal dominance decides, not the
+deletion timestamp.
 
 ### Server Time
 
@@ -490,13 +444,7 @@ GET /api/v1/time HTTP/1.1
 }
 ```
 
-Unix epoch seconds plus the anchor that produced them. `reference` is what
-anchors the answering node's clock (`server` here, `local` for a p2p master with
-no external anchor, `ntp`/`rendezvous` for a measured anchor, `null` when it has
-none); `uncertainty_s` and `age_s` are that measurement's error and age, present
-exactly for the measured anchors. Clients use the reply for NTP-like clock-offset
-estimation against their own round trip and adopt a `local` basis only within the
-tie-break resolution.
+See [Clock sync](#clock-sync) for the fields.
 
 ## WebSocket API
 
@@ -506,9 +454,8 @@ tie-break resolution.
 ws(s)://host:9753/api/v1/buckets/{bucket}/events/{cid}
 ```
 
-> Use `wss://` when the server is behind TLS (recommended for production).
-> The client automatically upgrades to `wss://` when the server URL uses
-> `https://`.
+> Use `wss://` when the server is behind TLS. The client upgrades to `wss://`
+> when the server URL uses `https://`.
 
 ### Authentication Flow
 
@@ -530,14 +477,12 @@ sequenceDiagram
     end
 ```
 
-The first frame must follow the shared handshake contract
-(`hsync_common.protocol.handshake`): `{"type": "auth", "token": "<account_token>",
-"app_version": "...", "protocol_version": "<peer protocol>", "capabilities": [...]}`.
-The server hard-fails on a `protocol_version` mismatch (sending an
-`auth`/`error` reply first) and otherwise responds with its own
-`protocol_version`, `app_version` and `capabilities`. The capabilities are the
-feature registry (compression, delta, tombstones, vector_clocks); both sides
-use the intersection for transfer gating.
+The first frame must be `{"type": "auth", "token": "<account_token>",
+"app_version": "...", "protocol_version": "<peer protocol>", "capabilities":
+[...]}`. On a `protocol_version` mismatch the server sends an `auth`/`error`
+reply and closes. Otherwise it answers with its own `protocol_version`,
+`app_version` and `capabilities` (compression, delta, tombstones,
+vector_clocks); both sides use the intersection.
 
 **WebSocket close codes:**
 
@@ -550,7 +495,7 @@ use the intersection for transfer gating.
 | `4004` | Heartbeat timeout (no pong received within the timeout window) |
 | `4008` | Authentication timeout (no auth frame within the timeout window) |
 | `4009` | Bucket not found / no access (indistinguishable) |
-| `1013` | Connection limit reached (global or per-IP cap exceeded) |
+| `1013` | Try again later: connection limit reached (global or per-IP cap), too many pending handshakes, or the authentication budget (`HSYNC-1010`/`HSYNC-1011`) exhausted |
 
 ### Event Types
 
@@ -562,9 +507,9 @@ use the intersection for transfer gating.
 | `deleted` | File/directory deleted | `src: File\|Dir` |
 | `symlink` | Symbolic link created | `src: Symlink` |
 
-> File payloads advertised as `vector_clocks`-capable carry an optional
-> `version` field (causal metadata: `vclock`, `version_id`, `origin_cid`,
-> `ts`, `corrected_mtime` — ADR-0022), mirroring the `/files` listing.
+> With the `vector_clocks` capability, file payloads carry an optional
+> `version` field (`vclock`, `version_id`, `origin_cid`, `ts`,
+> `corrected_mtime`), as in the `/files` listing.
 
 ### Event Message Format
 
@@ -591,13 +536,14 @@ use the intersection for transfer gating.
 | Status | Description |
 |--------|-------------|
 | 400 | Bad Request - Invalid parameters or validation error |
-| 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated **before** the body is read, so an unauthenticated upload is refused without being spooled |
+| 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated before the body is read |
 | 403 | Forbidden - Insufficient permissions (non-admin on `/admin` or `/metrics`, an admin token from outside `HSYNC_ADMIN_ALLOWED_NETWORKS`, member on an administrative operation), or the owner's storage quota `HSYNC_MAX_STORAGE_PER_ACCOUNT` would be exceeded (`HSYNC-3006`) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
 | 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
-| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body); rejected before buffering, after the pre-body authentication of transfer bodies |
+| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body) |
 | 503 | Service Unavailable - The transfer, download or authentication budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`, `HSYNC_MAX_CONCURRENT_KDF`) is exhausted; retry after the `Retry-After` delay |
+| 426 | Upgrade Required - The request sent an `X-Protocol-Version` the server does not speak |
 | 422 | Unprocessable Entity - Request body validation failed |
 | 429 | Too Many Requests - Rate limit exceeded, including the token-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
 | 500 | Internal Server Error |
@@ -605,8 +551,7 @@ use the intersection for transfer gating.
 
 ### Error Response Format
 
-All error responses raised through the server's exception hierarchy follow
-this standardized JSON format:
+Errors follow this JSON format:
 
 ```json
 {
@@ -619,13 +564,11 @@ this standardized JSON format:
 ```
 
 > **Exception: the delta-transfer endpoints** (`/files/delta/*`) return
-> FastAPI-style `{"detail": ...}` bodies for their endpoint-specific failures
-> (e.g. `404 {"detail": "Not Found"}` when the feature is disabled, `409`
-> `{"detail": "base_file_changed", ...}` on a base race, `422`
-> `{"detail": "<reason>"}` on invalid instructions or a failed
-> reconstruction). Errors raised through the shared exception hierarchy
-> (invalid bucket/path, checksum, not found, superseded, conflict-lost)
-> keep the standardized `HSYNC-XXXX` format above.
+> `{"detail": ...}` bodies for their own failures (`404 {"detail": "Not Found"}`
+> when the feature is disabled, `409 {"detail": "base_file_changed", ...}` on a
+> base race, `422 {"detail": "<reason>"}` on invalid instructions or a failed
+> reconstruction). Shared errors (invalid bucket or path, checksum, not found,
+> superseded, conflict-lost) keep the `HSYNC-XXXX` format.
 
 ### Error Codes Reference
 
@@ -641,23 +584,23 @@ Errors are categorized by prefix:
 
 #### Validation Errors (1XXX)
 
-| Code | Name | Description |
-|------|------|-------------|
-| `HSYNC-1000` | ValidationError | Generic validation error |
-| `HSYNC-1001` | InvalidBucketNameError | Bucket name contains invalid characters |
-| `HSYNC-1002` | InvalidPathError | Path is invalid or contains traversal |
-| `HSYNC-1003` | InvalidPermissionFormatError | Permission format is invalid |
-| `HSYNC-1005` | ChecksumMismatchError | SHA-256 checksum verification failed |
-| `HSYNC-1006` | FileTooLargeError | File exceeds maximum allowed size |
-| `HSYNC-1007` | InvalidFilenameError | Filename is invalid or reserved |
+| Code | Description |
+|------|-------------|
+| `HSYNC-1000` | Generic validation error |
+| `HSYNC-1001` | Bucket name contains invalid characters |
+| `HSYNC-1002` | Path is invalid or contains traversal |
+| `HSYNC-1003` | Permission format is invalid |
+| `HSYNC-1005` | SHA-256 checksum verification failed |
+| `HSYNC-1006` | File exceeds maximum allowed size |
+| `HSYNC-1007` | Filename is invalid or reserved |
 
 #### Transport-level responses
 
-Admission refusals, written by the ASGI middleware before routing or by the
-authentication dependency:
+Admission refusals, returned before the request is processed:
 
 | Code | Status | Description |
 |------|--------|-------------|
+| `HSYNC-1008` | 503 | Too many downloads in flight (`HSYNC_MAX_CONCURRENT_DOWNLOADS`); retry after `Retry-After` |
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
 | `HSYNC-1010` | 503 | The scrypt admission budget stayed busy for `HSYNC_PREAUTH_KDF_WAIT_SECONDS`; retry after `Retry-After` |
 | `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` token verifications; retry after `Retry-After` |
@@ -667,41 +610,40 @@ The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 
 #### Resource Not Found Errors (2XXX)
 
-| Code | Name | Description |
-|------|------|-------------|
-| `HSYNC-2000` | ResourceNotFoundError | Generic resource not found |
-| `HSYNC-2001` | BucketNotFoundError | Bucket does not exist (or is inaccessible) |
-| `HSYNC-2002` | FileNotFoundError | File does not exist |
-| `HSYNC-2003` | AccountNotFoundError | Account referenced by id or name does not exist |
+| Code | Description |
+|------|-------------|
+| `HSYNC-2000` | Generic resource not found |
+| `HSYNC-2001` | Bucket does not exist (or is inaccessible) |
+| `HSYNC-2002` | File does not exist |
 
 #### Authentication Errors (3XXX)
 
-| Code | Name | Description |
-|------|------|-------------|
-| `HSYNC-3000` | AuthenticationError | Generic authentication failure |
-| `HSYNC-3001` | InvalidApiKeyError | Token is invalid |
-| `HSYNC-3002` | MissingApiKeyError | Token was not provided |
-| `HSYNC-3003` | ForbiddenError | Authenticated but not permitted |
-| `HSYNC-3004` | ConflictError | Auth conflict (name taken, last admin, self-target, target already owner/member) |
-| `HSYNC-3005` | BucketQuotaExceededError | The account already owns its maximum number of buckets |
-| `HSYNC-3006` | StorageQuotaExceededError | The write would take the bucket owner's buckets past `HSYNC_MAX_STORAGE_PER_ACCOUNT` |
+| Code | Description |
+|------|-------------|
+| `HSYNC-3000` | Generic authentication failure |
+| `HSYNC-3001` | Token is invalid |
+| `HSYNC-3002` | Token was not provided |
+| `HSYNC-3003` | Authenticated but not permitted |
+| `HSYNC-3004` | Auth conflict (name taken, last admin, self-target, target already owner/member) |
+| `HSYNC-3005` | The account already owns its maximum number of buckets |
+| `HSYNC-3006` | The write would take the bucket owner's buckets past `HSYNC_MAX_STORAGE_PER_ACCOUNT` |
 
 #### File Operation Errors (4XXX)
 
-| Code | Name | Description |
-|------|------|-------------|
-| `HSYNC-4000` | FileOperationError | Generic file operation failure |
-| `HSYNC-4001` | UploadError | File upload failed |
-| `HSYNC-4003` | DeleteError | File deletion failed |
-| `HSYNC-4004` | InsufficientStorageError | Insufficient storage space on server |
-| `HSYNC-4005` | SupersededError | Upload causally dominated by the stored version (stale) |
-| `HSYNC-4006` | ConflictLostError | Upload lost the deterministic tie-break; content preserved as conflicted copy |
+| Code | Description |
+|------|-------------|
+| `HSYNC-4000` | Generic file operation failure |
+| `HSYNC-4001` | File upload failed |
+| `HSYNC-4003` | File deletion failed |
+| `HSYNC-4004` | Insufficient storage space on server |
+| `HSYNC-4005` | Upload causally dominated by the stored version (stale) |
+| `HSYNC-4006` | Upload lost the deterministic tie-break; content preserved as conflicted copy |
 
 #### Server Errors (5XXX)
 
-| Code | Name | Description |
-|------|------|-------------|
-| `HSYNC-5000` | HSyncError | Unexpected internal error |
+| Code | Description |
+|------|-------------|
+| `HSYNC-5000` | Unexpected internal error |
 
 ### Example Error Responses
 
@@ -732,5 +674,4 @@ The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 }
 ```
 
-The field-level detail (`validation_errors`) is written to the server log, not
-returned: the response must not hand a caller a map of the request schema.
+Field-level detail is written to the server log, not returned.

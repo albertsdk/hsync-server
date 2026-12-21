@@ -1,4 +1,4 @@
-# Getting Started — Method 3: Debian/Ubuntu package
+# Getting Started — Debian/Ubuntu package
 
 The `.deb` installs a frozen server under `/usr/lib/hsync-server` (with
 `/usr/bin/hsync-server` on `PATH`), a hardened `hsync-server.service` systemd
@@ -22,15 +22,15 @@ sudo dpkg -i hsync-server-amd64.deb
 sudo apt install -f
 ```
 
-The URL always points to the **latest stable** release; use `arm64` or `armhf`
-instead of `amd64` on those architectures. To pin a version, use
+The URL points to the **latest stable** release; use `arm64` or `armhf` instead
+of `amd64` on those architectures. To pin a version, use
 `https://github.com/albertsdk/hsync-server/releases/download/vX.Y.Z/hsync-server_<version>_<arch>.deb`.
 
 ### Build from the checkout
 
-To build from the checkout, follow the build steps in
-[Contributing](../CONTRIBUTING.md). `./compile.sh --target deb-all` cross-builds
-the `amd64`, `arm64` and `armhf` packages inside Docker.
+Follow the build steps in [Contributing](../CONTRIBUTING.md).
+`./compile.sh --target deb-all` cross-builds the `amd64`, `arm64` and `armhf`
+packages inside Docker.
 
 ## Configure before the first start
 
@@ -47,20 +47,18 @@ sudo sed -i \
   /etc/hsync-server/hsync-server.conf
 ```
 
-Data is stored under `/var/lib/hsync-server`; logs under `/var/log/hsync-server`.
-The daemon runs as the dedicated `_hsync-server` user and receives this conffile
-from systemd (`EnvironmentFile=`), which reads it as root. A manual
-`sudo hsync-server` reads the same file itself, so both start with the same
-settings.
+Data is stored under `/var/lib/hsync-server`; logs under
+`/var/log/hsync-server`. The service and a manual `sudo hsync-server` both read
+this conffile, so they start with the same settings.
 
 ## Choose the listening port and interface
 
-The server listens on `HSYNC_PORT` (default `9753`) and every HSYNC client
-connects over `https://` only — a plain-http server address is rejected.
+The server listens on `HSYNC_PORT` (default `9753`); HSYNC clients connect over
+`https://` only.
 
-The bind address is `HSYNC_HOST`, **`127.0.0.1` (loopback) by default**: after
-the package install the API answers on this host only. To serve the network,
-set it explicitly in the conffile:
+The bind address is `HSYNC_HOST`, **`127.0.0.1` (loopback) by default**, so
+after install the API answers on this host only. To serve the network, set it
+in the conffile:
 
 ```bash
 sudo sed -i 's|^#HSYNC_HOST=127.0.0.1|HSYNC_HOST=0.0.0.0|' \
@@ -76,10 +74,9 @@ is refused at startup: enable `HSYNC_SSL_ENABLED=true` first, or
 - Port 443: uncomment `HSYNC_PORT=443` in the conffile and enter `rdv:443` in
   the client. The unit grants `CAP_NET_BIND_SERVICE`, so the unprivileged
   `_hsync-server` user can bind it.
-- Behind a reverse proxy: keep `HSYNC_SSL_ENABLED=false`, bind loopback
-  (`HSYNC_HOST=127.0.0.1` — the default) and let the proxy reach it on the same
-  host, or set `HSYNC_ALLOW_PLAINTEXT=true` when the proxy runs in another
-  container — see [Reverse proxy](reverse-proxy.md).
+- Behind a reverse proxy: keep `HSYNC_SSL_ENABLED=false` and the default
+  loopback bind, or set `HSYNC_ALLOW_PLAINTEXT=true` when the proxy runs in
+  another container — see [Reverse proxy](reverse-proxy.md).
 
 Start the service with `systemctl`, not by running the binary as root: files a
 root run creates in `/var/lib/hsync-server` (TLS identity, state DB) and
@@ -107,15 +104,9 @@ curl --insecure https://localhost:9753/health && echo "SERVER OK!"
 
 ## Export the certificate for clients
 
-Run the admin CLI with the service **stopped** and restart it afterwards. The
-binary reads `/etc/hsync-server/hsync-server.conf` itself, so no extra
-environment setup is needed:
-
 ```bash
-sudo systemctl stop hsync-server.service
 sudo hsync-server admin tls fingerprint
 sudo cp /var/lib/hsync-server/certs/server.crt ./server.crt
-sudo systemctl start hsync-server.service
 ```
 
 The command prints the fingerprint as `sha256:<hex>`, the form clients pin with
@@ -123,43 +114,37 @@ The command prints the fingerprint as `sha256:<hex>`, the form clients pin with
 
 ## Connect your clients
 
-Every `admin` command runs as **root**: it reads the root-only conffile and
-writes the service's database under `/var/lib/hsync-server/state`. Run without
-`sudo` the CLI cannot read the conffile and stops instead of guessing defaults.
+Run every `admin` command with `sudo`: it reads the root-only conffile, then
+works as the service user, so the files it creates stay readable by the
+service. Without `sudo` it cannot read the conffile and stops. The commands work
+while the service runs.
 
-Create one account per client, create the bucket, and grant access (service
-stopped, then restart):
+Create one account per client, create the bucket, and grant access:
 
 ```bash
-sudo systemctl stop hsync-server.service
 sudo hsync-server admin client add --name CLIENT_NAME --role client
 sudo hsync-server admin bucket create --bucket BUCKET
 sudo hsync-server admin bucket grant --bucket BUCKET --client CLIENT_NAME
-sudo systemctl start hsync-server.service
 ```
 
 Then, on each device, pin the server identity first: the packaged server uses a
-self-signed certificate, so clients authenticate it by fingerprint instead of by
-a public CA.
+self-signed certificate, so clients authenticate it by fingerprint.
 
 ```bash
-hsync trust server add SERVER_HOST:443 sha256:FINGERPRINT
+hsync trust server add SERVER_HOST:9753 sha256:FINGERPRINT
 export HSYNC_API_KEY="hs_ACCOUNT_ID_ACCOUNT_SECRET"
-hsync server --server-url SERVER_HOST:443 \
+hsync server --server-url SERVER_HOST:9753 \
   -b BUCKET -p /path/to/dir
 ```
 
-`FINGERPRINT` is the `sha256:<hex>` value printed by
-`sudo hsync-server admin tls fingerprint` (see above); verify it out of band
-before trusting it. The address must carry the port the server listens on — a
-bare host expands to port `9753`.
+`FINGERPRINT` is the `sha256:<hex>` value printed above. A bare host expands to
+port `9753` (use `:443` if you set `HSYNC_PORT=443`).
 
 In HSYNC Desktop the same decision is
-**Settings → Server Mode → Server identity check → Ask on first use**: the
+**Settings → Server Mode → Server identity check → Ask on first use**. The
 default *Standard verification* accepts only a certificate the system already
-trusts, i.e. a reverse proxy with a real CA in front of the server. Behind such a
-proxy, keep the default and skip the pin.
-```
+trusts, i.e. a reverse proxy with a real CA in front: behind one, keep the
+default and skip the pin.
 
 > Full command reference: [Roles and Permissions](roles-and-permissions.md).
 

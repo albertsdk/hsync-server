@@ -1,4 +1,4 @@
-# Getting Started — Method 4: From source
+# Getting Started — From source
 
 Run the server directly from a clone as a Python service — for development, or a
 host where you control the toolchain. This is the most involved method; for a
@@ -10,7 +10,7 @@ managed host prefer the [installer script](getting-started-script.md) or the
 
 ## Prerequisites
 
-- Python 3.12 or newer
+- Python 3.12, 3.13 or 3.14
 - Poetry
 - The `hsync-common` repository checked out as a sibling of `hsync-server`
   (a path dependency of the project)
@@ -26,26 +26,27 @@ With both repositories cloned side by side:
 git clone https://github.com/albertsdk/hsync-server.git hsync-server
 git clone https://github.com/albertsdk/hsync-common.git hsync-common
 cd hsync-server
-./run.sh
+mkdir -p buckets
+./run.sh --ssl
 ```
 
-`run.sh` creates the in-project virtualenv on first use, installs the main
-dependencies, and starts the server, forwarding any argument to `hsync-server`
-(`./run.sh --help`). Its prerequisites are enforced: it stops with a clear
-message if `../hsync-common` is missing.
+`run.sh` creates the virtualenv on first use, installs the dependencies and
+starts the server, forwarding any argument to `hsync-server` (`./run.sh
+--help`). It stops with a message if `../hsync-common` is missing.
 
 ### Native commands
 
-The same steps, spelled out (the virtualenv is created by `run.sh`):
+The same steps, spelled out (`run.sh` creates the virtualenv):
 
 ```bash
+mkdir -p buckets
 export HSYNC_ADMIN_KEY="$(openssl rand -hex 32)"
 .venv/bin/hsync-server --ssl
 ```
 
-- The server listens on `https://localhost:9753` (default port).
-- Bucket data is stored under `buckets/` and the causal-state database under
-  `state/`, both under the project root.
+- The server listens on `https://localhost:9753`.
+- Bucket data is stored under `buckets/` (which must exist before the start)
+  and the state database under `state/`, in the project root.
 - On the **first start** the certificate is generated in `certs/`; with
   `HSYNC_ADMIN_KEY` set, the built-in admin account is created silently.
 
@@ -56,10 +57,10 @@ terminal:
 curl --insecure https://localhost:9753/health && echo "SERVER OK!"
 ```
 
-> To reach clients on a private LAN expose the interface explicitly: the app
-> listens on **loopback by default**, so add `--host 0.0.0.0` (with TLS on, as
-> above) — a cleartext bind on a routable interface is refused. The self-signed
-> certificate is suitable for a trusted LAN only. For a public server follow the
+> The server listens on **loopback by default**. To reach clients on a private
+> LAN add `--host 0.0.0.0` (with TLS on, as above; a cleartext bind on a
+> routable interface is refused). The self-signed certificate suits a trusted
+> LAN only. For a public server follow the
 > [Production Deployment Guide](deployment.md).
 
 ## Standalone binary (no Python on the target)
@@ -81,8 +82,8 @@ Raspberry Pi OS executables (`armhf`/`arm64`) are cross-built inside Docker:
 ```
 
 The executable reads the same `HSYNC_*` variables and CLI options as the native
-install (`./compile.sh --help` lists them). See the
-[Debian package](getting-started-deb.md) if you want a managed install instead.
+install (`./compile.sh --help` lists the build options). For a managed install
+see the [Debian package](getting-started-deb.md).
 
 ## Export the certificate for clients
 
@@ -97,8 +98,8 @@ later with `.venv/bin/hsync-server admin tls rotate`.
 ## Connect your clients
 
 Every client authenticates with an account token (`hs_<id>_<secret>`) in
-`HSYNC_API_KEY`. The admin CLI uses the same store as the server, so run these
-commands with the server **stopped**, then restart it:
+`HSYNC_API_KEY`. The admin CLI uses the same store as the server and works while it
+runs:
 
 ```bash
 cd /path/to/hsync-server
@@ -111,9 +112,6 @@ cd /path/to/hsync-server
 
 # 3. Give the client account access to the bucket
 .venv/bin/hsync-server admin bucket grant --bucket BUCKET --client CLIENT_NAME
-
-# 4. Restart the server
-.venv/bin/hsync-server
 ```
 
 Then, on each device:
@@ -129,8 +127,7 @@ hsync server --server-url server.example.com \
 
 ## Use systemd for an always-on service
 
-For a managed host, run the server as a systemd service instead of an
-interactive terminal. The complete unit, hardening and day-2 steps are in
+To run the server as a systemd service instead of in a terminal, see
 [Deployment → Systemd](deployment.md#systemd-service-without-docker).
 
 ## Update
