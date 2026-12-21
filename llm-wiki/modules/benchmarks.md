@@ -52,7 +52,7 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 | Scenario | Public API measured |
 | --- | --- |
 | `parse_token(valid\|bad_prefix\|bad_id\|bad_secret)` | `auth_store.parse_token` (`hsync_server/auth_store/credentials.py::parse_token`) — wire token gate, one per REST/WS auth |
-| `auth_cache_key(sha256)` | `auth._cache_key` (`hsync_server/auth.py::_cache_key`) — SHA-256(token) KDF cache key |
+| `verify_secret(sha256)` | `auth_store._verify_secret` (`hsync_server/auth_store/credentials.py::_verify_secret`) — SHA-256 digest + constant-time compare, one per REST/WS auth |
 | `get_client_ip(trusted+xff\|direct)` | `rate_limiter.get_client_ip` (`hsync_server/rate_limiter.py::get_client_ip`) — trusted-proxy gate |
 | `parse_ws_rate(10/second)` | `rate_limiter._parse_ws_rate` (`hsync_server/rate_limiter.py::_parse_ws_rate`) |
 | `token_bucket.acquire(hit\|drained)` | `rate_limiter.TokenBucket.acquire` (shared impl `hsync-common/hsync_common/ratelimit.py::TokenBucket.acquire`) — per-WS-message budget |
@@ -71,10 +71,9 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 
 * **The per-request gates are sub-microsecond** — `parse_token(valid)` ~0.0006 ms
   (one precompiled fullmatch `hsync_server/auth_store/credentials.py::parse_token` instead of a 21-iteration
-  generator), `parse_token(bad_secret)` ~0.0005 ms, `auth_cache_key`
-  ~0.0005 ms, `get_client_ip` ~0.0002 ms, `is_valid_bucket` ~0.0003 ms, the
+  generator), `parse_token(bad_secret)` ~0.0005 ms, `get_client_ip` ~0.0002 ms, `is_valid_bucket` ~0.0003 ms, the
   slot accounts ~0.0002 ms. None of them is a request-lifecycle bottleneck;
-  slowapi/scrypt dominate the real thing. `server_version_info` hoists the
+  slowapi and the account-store read dominate the real thing. `server_version_info` hoists the
   `VersionInfo` import (`hsync_server/versions.py::server_version_info`): `recorded` ~0.0024 ms, `missing`
   ~0.0019 ms; `arbitrate_upload` ~0.0037–0.0043 ms on every branch and
   `record_version(persist)` ~0.020 ms ride the shared `hsync-common` store

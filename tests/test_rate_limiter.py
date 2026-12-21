@@ -178,52 +178,80 @@ class TestClientBudgetKey:
 class TestAuthAttemptLimiter:
     def test_budget_is_per_key_and_reports_retry_after(self):
         limiter = AuthAttemptLimiter("2/minute")
-        assert limiter.allow("a") and limiter.allow("a")
-        assert not limiter.allow("a")
+        assert not limiter.exhausted("a")
+        limiter.charge("a")
+        limiter.charge("a")
+        assert limiter.exhausted("a")
         assert limiter.retry_after("a") >= 1
-        assert limiter.allow("b")
+        assert not limiter.exhausted("b")
 
     def test_zero_count_is_unlimited(self):
         limiter = AuthAttemptLimiter("0/minute")
-        assert all(limiter.allow("a") for _ in range(100))
+        for _ in range(100):
+            limiter.charge("a")
+        assert not limiter.exhausted("a")
 
     def test_rotating_ipv6_64s_inside_one_48_shares_an_aggregate_budget(self):
         from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
 
         limiter = AuthAttemptLimiter("1/minute")
-        granted = sum(
-            limiter.allow(f"2001:db8:0:{n:x}::/64") for n in range(IPV6_AGGREGATE_BUDGETS + 5)
-        )
+        for n in range(IPV6_AGGREGATE_BUDGETS):
+            limiter.charge(f"2001:db8:0:{n:x}::/64")
 
-        assert granted == IPV6_AGGREGATE_BUDGETS
-        assert limiter.allow("2001:db8:1::/64")  # another /48 is unaffected
-        assert limiter.allow("198.51.100.7")  # IPv4 has no aggregate
+        assert limiter.exhausted(f"2001:db8:0:{IPV6_AGGREGATE_BUDGETS:x}::/64")
+        assert not limiter.exhausted("2001:db8:1::/64")  # another /48 is unaffected
+        assert not limiter.exhausted("198.51.100.7")  # IPv4 has no aggregate
 
     def test_an_exhausted_64_does_not_drain_its_48(self):
         from hsync_server.rate_limiter import IPV6_AGGREGATE_BUDGETS
 
         limiter = AuthAttemptLimiter("1/minute")
         for _ in range(IPV6_AGGREGATE_BUDGETS * 3):
-            limiter.allow("2001:db8::/64")
+            limiter.charge("2001:db8::/64")
 
-        assert limiter.allow("2001:db8:0:1::/64")
+        assert not limiter.exhausted("2001:db8:0:1::/64")
 
-    def test_verify_token_refuses_before_any_kdf_work(self, monkeypatch):
+    def test_failures_are_charged_and_then_refused(self, monkeypatch):
         import hsync_server.auth as auth_module
         from hsync_server.exceptions import AuthRateLimitedError, InvalidApiKeyError
 
         limiter = AuthAttemptLimiter("1/minute")
         monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
-        kdf_runs = []
-        monkeypatch.setattr(auth_module, "_dummy_verify", lambda *_a: kdf_runs.append(1))
 
         with pytest.raises(InvalidApiKeyError):
             auth_module.verify_token("garbage", MagicMock(), client_key="198.51.100.1")
         with pytest.raises(AuthRateLimitedError) as exc:
             auth_module.verify_token("garbage", MagicMock(), client_key="198.51.100.1")
 
-        assert kdf_runs == [1]
         assert exc.value.retry_after_s >= 1
+
+    def test_valid_tokens_never_spend_the_budget(self, monkeypatch):
+        import hsync_server.auth as auth_module
+        from hsync_server.auth_store import get_auth_store
+        from tests.conftest import TEST_TOKEN
+
+        limiter = AuthAttemptLimiter("1/minute")
+        monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
+
+        for _ in range(5):
+            auth_module.verify_token(TEST_TOKEN, get_auth_store(), client_key="198.51.100.2")
+
+        assert not limiter.exhausted("198.51.100.2")
+
+    def test_a_valid_token_passes_on_an_exhausted_network(self, monkeypatch):
+        """A prober sharing the network (NAT, /64) cannot lock a client out."""
+        import hsync_server.auth as auth_module
+        from hsync_server.auth_store import get_auth_store
+        from tests.conftest import TEST_TOKEN
+
+        limiter = AuthAttemptLimiter("1/minute")
+        monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
+        limiter.charge("198.51.100.3")
+        assert limiter.exhausted("198.51.100.3")
+
+        ctx = auth_module.verify_token(TEST_TOKEN, get_auth_store(), client_key="198.51.100.3")
+
+        assert ctx.role == "admin"
 
 
 class TestRateLimitExceededHandler:

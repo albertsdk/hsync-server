@@ -6,7 +6,7 @@ Authentication and authorization for HSYNC Server.
 
 Provides:
 - ``AuthContext``: the identity populated on ``request.state`` after verify.
-- ``verify_token``: shared token verification (REST + WS), with a KDF cache.
+- ``verify_token``: shared token verification (REST + WS).
 - ``verify_api_key``: FastAPI dependency (Bearer → ``AuthContext``).
 - ``require_admin``: FastAPI dependency for admin-only endpoints.
 
@@ -17,37 +17,27 @@ Consumers: ``hsync_server.routers`` (auth_router), ``hsync_server.api``
 from __future__ import annotations
 
 import ipaddress
-import threading
 import time
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.security.utils import get_authorization_scheme_param
-from hsync_common.hashing import sha256_hex
 from loguru import logger as log
 
 from hsync_server.auth_store import (
-    _DUMMY_PHC,
     AccountRow,
     AuthStore,
-    _verify_secret,
     get_auth_store,
     parse_token,
 )
-from hsync_server.config import (
-    get_admin_networks,
-    get_max_concurrent_kdf,
-    get_preauth_kdf_wait_seconds,
-)
+from hsync_server.config import get_admin_networks
 from hsync_server.exceptions import (
     AuthRateLimitedError,
     ForbiddenError,
     InvalidApiKeyError,
-    KdfBudgetExceeded,
     MissingApiKeyError,
 )
 from hsync_server.rate_limiter import auth_attempt_limiter, get_client_ip, get_request_address
@@ -87,118 +77,42 @@ class AuthContext:
 
 
 # =============================================================================
-# KDF concurrency gate
-# =============================================================================
-
-# One scrypt verification allocates ~128 MB at the production parameters, so a
-# burst of invalid tokens would pin gigabytes before any per-IP rate limit
-# applied. Every verification (valid, prior and dummy alike) takes this gate.
-_KDF_GATE = threading.BoundedSemaphore(get_max_concurrent_kdf())
-
-
-@contextmanager
-def _kdf_slot(wait_s: float | None = None) -> Iterator[None]:
-    """Serialise scrypt work within the configured concurrency budget.
-
-    ``None`` blocks until a slot is free (REST dependency and WS handshake keep
-    this behaviour). ``0`` fails immediately; a positive value waits at most that
-    long and then fails. The bounded form lets the pre-body gate refuse (503)
-    instead of queueing scrypt work behind an unauthenticated flood.
-    """
-    if wait_s is None:
-        with _KDF_GATE:
-            yield
-        return
-    acquired = _KDF_GATE.acquire(timeout=wait_s) if wait_s > 0 else _KDF_GATE.acquire(False)
-    if not acquired:
-        raise KdfBudgetExceeded
-    try:
-        yield
-    finally:
-        _KDF_GATE.release()
-
-
-# =============================================================================
-# KDF cache (in-process, keyed by SHA-256(token))
-# =============================================================================
-
-_CACHE_MAX_ENTRIES = 10000
-# (account_id, generation_at_verify, key_kind, prior_key_hash)
-# ``prior_key_hash`` is empty for active entries and the tested prior PHC hash
-# for prior entries, so a cache hit can be invalidated when a later rotation
-# replaces the prior secret (see verify_token).
-_cache: dict[str, tuple[str, int, str, str]] = {}
-_cache_lock = threading.Lock()
-
-
-def _cache_key(token: str) -> str:
-    return sha256_hex(token)
-
-
-def _cache_get(token: str) -> tuple[str, int, str, str] | None:
-    with _cache_lock:
-        return _cache.get(_cache_key(token))
-
-
-def _cache_put(
-    token: str, account_id: str, generation: int, key_kind: str, prior_key_hash: str = ""
-) -> None:
-    with _cache_lock:
-        # Bound the cache to avoid unbounded growth.
-        if len(_cache) > _CACHE_MAX_ENTRIES:
-            _cache.clear()
-        _cache[_cache_key(token)] = (account_id, generation, key_kind, prior_key_hash)
-
-
-def _cache_evict_account(account_id: str) -> None:
-    """Evict all cache entries for an account (on rotate/disable/delete)."""
-    with _cache_lock:
-        to_remove = [k for k, (aid, _, _, _) in _cache.items() if aid == account_id]
-        for k in to_remove:
-            _cache.pop(k, None)
-
-
-def reset_auth_cache() -> None:
-    """Clear the KDF cache (tests)."""
-    with _cache_lock:
-        _cache.clear()
-
-
-# =============================================================================
 # Token verification (shared REST + WS)
 # =============================================================================
 
 
-def _charge_attempt(client_key: str | None) -> None:
-    """Charge one full verification to *client_key*'s budget, before any scrypt.
+def _reject(client_key: str | None) -> InvalidApiKeyError | AuthRateLimitedError:
+    """Build the refusal of a failed verification and charge it to *client_key*.
 
-    ``None`` (an internal caller with no network peer) is never limited.
+    Within the budget the failure is charged and answered as invalid; once the
+    network has spent it, the answer is ``AuthRateLimitedError`` (429 / close
+    1013) with the delay until it refills. ``None`` (an internal caller with no
+    network peer) is never limited.
     """
-    if client_key is not None and not auth_attempt_limiter.allow(client_key):
-        log.warning(f"[SECURITY] Token verification budget exhausted for {client_key}")
-        raise AuthRateLimitedError(auth_attempt_limiter.retry_after(client_key))
+    if client_key is None:
+        return InvalidApiKeyError()
+    if auth_attempt_limiter.exhausted(client_key):
+        log.warning(f"[SECURITY] Failed token verification budget exhausted for {client_key}")
+        return AuthRateLimitedError(auth_attempt_limiter.retry_after(client_key))
+    auth_attempt_limiter.charge(client_key)
+    return InvalidApiKeyError()
 
 
 def verify_token(
     token: str,
     store: AuthStore,
     *,
-    kdf_wait_s: float | None = None,
     client_key: str | None = None,
 ) -> AuthContext:
     """Verify a bearer/ws token and return the :class:`AuthContext`.
 
-    Raises ``InvalidApiKeyError`` on any failure.  The KDF cache stores
-    ``(account_id, generation_at_verify, key_kind, prior_key_hash)``; prior
-    entries are bound to the tested prior hash so a rotation invalidates them.
-    On every call the account row is re-read from the DB to check status,
-    generation, and expiry.
-
-    ``kdf_wait_s`` bounds the scrypt admission (``None`` = block); network entry
-    points pass a finite wait so a saturated budget answers 503 instead of
-    queueing. ``client_key`` (``rate_limiter.client_budget_key``) is charged one
-    attempt before every scrypt run, including the dummy one; a cache hit costs
-    nothing (``AuthRateLimitedError`` when the budget is exhausted).
+    Raises ``InvalidApiKeyError`` on any failure. The account row is read on
+    every call, so status, generation and expiry are always current.
+    ``client_key`` (``rate_limiter.client_budget_key``) is charged for every
+    malformed token, unknown account or wrong secret; once it has spent that
+    budget its failures raise ``AuthRateLimitedError`` instead. A valid token is
+    never charged and never refused, so a client sharing its network with a
+    prober keeps working.
 
     Consumers: ``hsync_server.auth.verify_api_key`` (REST),
     ``hsync_server.api.events`` (WS handshake), and
@@ -206,51 +120,20 @@ def verify_token(
     """
     parsed = parse_token(token)
     if parsed is None:
-        _charge_attempt(client_key)
-        _dummy_verify(kdf_wait_s)
-        raise InvalidApiKeyError
+        raise _reject(client_key)
 
     account_id, secret = parsed
-
-    # Try cache first.
-    cached = _cache_get(token)
-    if cached is not None:
-        cached_id, gen_at_verify, key_kind, prior_fp = cached
-        if cached_id == account_id:
-            account = store.get_account(account_id)
-            # A prior entry is trusted only while the account's current prior
-            # hash is unchanged: a later rotation replaces it, so the cached
-            # fingerprint stops matching and falls through to a full verify —
-            # otherwise a rotated-out key would stay accepted through the new
-            # grace window (revocation bypass).
-            if account is not None and (key_kind == "active" or account.prior_key_hash == prior_fp):
-                ctx = _check_account(account, gen_at_verify, key_kind)
-                if ctx is not None:
-                    return ctx
-            # Cache stale — fall through to full verify.
-
-    # Full verify (scrypt).
-    _charge_attempt(client_key)
     account = store.get_account(account_id)
     if account is None:
-        _dummy_verify(kdf_wait_s)
-        raise InvalidApiKeyError
+        raise _reject(client_key)
 
-    verified_kind: str | None = None
-    with _kdf_slot(kdf_wait_s):
-        verified_kind = store.verify_secret_with_kind(secret, account)
+    verified_kind = store.verify_secret_with_kind(secret, account)
     if verified_kind is None:
         log.warning(
             f"[SECURITY] Invalid API key for account {account.id} "
             f"(name={account.name}, prefix={account.key_prefix})"
         )
-        raise InvalidApiKeyError
-
-    # Cache the KDF result. Prior entries carry the tested prior hash so a later
-    # rotation invalidates them; a repeated request within the same grace window
-    # then costs no scrypt.
-    prior_fp = (account.prior_key_hash or "") if verified_kind == "prior" else ""
-    _cache_put(token, account_id, account.key_generation, verified_kind, prior_fp)
+        raise _reject(client_key)
 
     ctx = _check_account(account, account.key_generation, verified_kind)
     if ctx is None:
@@ -323,18 +206,6 @@ def _check_account(account: AccountRow, gen_at_verify: int, key_kind: str) -> Au
         key_kind=key_kind,
         prior_expires_at=account.prior_expires_at if key_kind == "prior" else None,
     )
-
-
-def _dummy_verify(wait_s: float | None = None) -> None:
-    """Burn CPU to match a real scrypt verify (anti-enumeration).
-
-    Uses the precomputed dummy PHC hash from auth_store for a single
-    scrypt verify — exactly the same cost as a real verify — inside the same
-    concurrency gate, so malformed tokens cannot bypass the KDF budget.
-    ``wait_s`` is forwarded to the gate (see ``_kdf_slot``).
-    """
-    with _kdf_slot(wait_s):
-        _verify_secret("hsync-dummy", _DUMMY_PHC)
 
 
 def admin_network_allowed(address: str) -> bool:
@@ -410,12 +281,7 @@ def verify_api_key(
         raise MissingApiKeyError
 
     store = get_auth_store()
-    ctx = verify_token(
-        credentials,
-        store,
-        kdf_wait_s=get_preauth_kdf_wait_seconds(),
-        client_key=get_client_ip(request),
-    )
+    ctx = verify_token(credentials, store, client_key=get_client_ip(request))
     if ctx.role == "admin" and not admin_network_allowed(get_request_address(request)):
         log.warning(
             f"[SECURITY] Admin token for {ctx.name} refused from {get_request_address(request)}"

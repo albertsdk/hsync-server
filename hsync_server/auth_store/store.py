@@ -23,9 +23,7 @@ __all__ = ["AuthStore", "get_auth_store", "reset_auth_cache"]
 class AuthStore(DbMixin, AccountsMixin, MembershipMixin, BucketsMixin):
     """Account and membership store on ``state DB``.
 
-    All mutations run inside ``BEGIN IMMEDIATE`` transactions.  scrypt hashing
-    is performed **outside** transactions so the write lock is held only for
-    the short SQL phase.  The operations are grouped by responsibility into
+    All mutations run inside ``BEGIN IMMEDIATE`` transactions.  The operations are grouped by responsibility into
     mixins (db / accounts / membership / buckets); this class only composes
     them onto one connection-bearing instance.
     """

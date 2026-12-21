@@ -3,11 +3,14 @@
 #
 # Tests for SSL/TLS utilities module.
 
+import contextlib
 import os
+import ssl
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import uvicorn
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -276,3 +279,73 @@ class TestConstants:
     def test_default_validity_days_is_twenty_years(self):
         """Test the shared service-identity validity (20 years, ADR-0037)."""
         assert DEFAULT_CERT_VALIDITY_DAYS == 7305
+
+
+def _handshake(server_ctx: ssl.SSLContext, client_ctx: ssl.SSLContext) -> tuple[str, str]:
+    """Run a TLS handshake over memory BIOs; return (version, cipher)."""
+    c_in, c_out, s_in, s_out = (ssl.MemoryBIO() for _ in range(4))
+    client = client_ctx.wrap_bio(c_in, c_out, server_hostname="localhost")
+    server = server_ctx.wrap_bio(s_in, s_out, server_side=True)
+    done = {"client": False, "server": False}
+    for _ in range(10):
+        for name, end, out, peer_in in (
+            ("client", client, c_out, s_in),
+            ("server", server, s_out, c_in),
+        ):
+            if not done[name]:
+                with contextlib.suppress(ssl.SSLWantReadError):
+                    end.do_handshake()
+                    done[name] = True
+            peer_in.write(out.read())
+        if all(done.values()):
+            cipher = client.cipher()
+            assert cipher is not None
+            return str(client.version()), cipher[0]
+    raise AssertionError("handshake did not complete")
+
+
+class TestTlsHardening:
+    """The listener negotiates TLS 1.2+ with forward-secret AEAD suites only."""
+
+    @pytest.fixture
+    def server_ctx(self, tmp_path):
+        ssl_config = get_ssl_config(ssl_enabled=True, ssl_cert_dir=str(tmp_path / "certs"))
+
+        async def _app(scope, receive, send):  # pragma: no cover - never served
+            return None
+
+        config = uvicorn.Config(_app, **ssl_config)
+        config.load()
+        assert config.ssl is not None
+        return config.ssl
+
+    @staticmethod
+    def _client(**kwargs) -> ssl.SSLContext:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        for name, value in kwargs.items():
+            if name == "ciphers":
+                ctx.set_ciphers(value)
+            else:
+                setattr(ctx, name, value)
+        return ctx
+
+    def test_tls_1_3_is_offered(self, server_ctx):
+        version, _ = _handshake(server_ctx, self._client())
+        assert version == "TLSv1.3"
+
+    def test_tls_1_2_negotiates_an_aead_suite(self, server_ctx):
+        version, cipher = _handshake(
+            server_ctx, self._client(maximum_version=ssl.TLSVersion.TLSv1_2)
+        )
+        assert version == "TLSv1.2"
+        assert cipher.startswith("ECDHE-") and ("GCM" in cipher or "CHACHA20" in cipher)
+
+    def test_a_cbc_only_tls_1_2_client_is_refused(self, server_ctx):
+        client = self._client(
+            maximum_version=ssl.TLSVersion.TLSv1_2,
+            ciphers="ECDHE-ECDSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA256",
+        )
+        with pytest.raises(ssl.SSLError):
+            _handshake(server_ctx, client)

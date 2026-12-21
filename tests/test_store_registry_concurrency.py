@@ -12,7 +12,7 @@ take that lock around record+save, so parallel uploads or deletes of
 shape a single-threaded request test can never produce.
 
 Every test runs in the isolated temp state/buckets provided by the autouse
-``fast_scrypt`` fixture, which also resets the registry and DB caches, so no
+``isolated_server_state`` fixture, which also resets the registry and DB caches, so no
 test can observe another one's rows.
 """
 

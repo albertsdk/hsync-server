@@ -38,7 +38,8 @@ Server-only tables on the global auth DB `server/_auth.db` (not part of the
 common `sqlstore` schema):
 
 - **`clients`** — `id` (PK, 21-alnum), `name` (UNIQUE, immutable), `role`
-  (`admin`/`client`), `status` (`active`/`disabled`), `key_hash` (PHC scrypt),
+  (`admin`/`client`), `status` (`active`/`disabled`), `key_hash` (SHA-256 hex of the secret,
+  `hsync_server/auth_store/credentials.py::_hash_secret`),
   `key_prefix` (8 hex for logs), `key_generation`, `key_expires_at`,
   `prior_key_hash`/`prior_expires_at` (grace rotation), `created_at`,
   `last_used_at`.

@@ -69,13 +69,12 @@ from hsync_server.config import (
     get_cors_enabled,
     get_cors_origins,
     get_delta_enabled,
-    get_preauth_kdf_wait_seconds,
     get_ws_auth_timeout,
     get_ws_heartbeat_interval,
     get_ws_heartbeat_timeout,
 )
 from hsync_server.constants import HSYNC_VERSION, WS_MSG_TYPE_AUTH, ActionLabel
-from hsync_server.exceptions import AuthRateLimitedError, KdfBudgetExceeded
+from hsync_server.exceptions import AuthRateLimitedError
 from hsync_server.rate_limiter import (
     TokenBucket,
     client_budget_key,
@@ -163,20 +162,10 @@ async def _dispatching_authenticate(
         auth_token = auth_message.get("token", "")
         store = get_auth_store()
         try:
-            # scrypt verification is CPU-heavy (~sub-second): run it off the
-            # event loop like the REST dependency (sync def -> threadpool) so
-            # other connections keep being served during a handshake. The wait
-            # for a KDF slot is bounded and the client network is charged one
-            # attempt first, so a flood of bad handshakes cannot pin the
-            # executor threads every other ``to_thread`` call shares.
-            ctx = await asyncio.to_thread(
-                verify_token,
-                auth_token,
-                store,
-                kdf_wait_s=get_preauth_kdf_wait_seconds(),
-                client_key=client_ip,
-            )
-        except (AuthRateLimitedError, KdfBudgetExceeded):
+            # The account lookup is a blocking SQLite read: run it off the event
+            # loop like the REST dependency (sync def -> threadpool).
+            ctx = await asyncio.to_thread(verify_token, auth_token, store, client_key=client_ip)
+        except AuthRateLimitedError:
             log.warning(f"{ActionLabel.WS} Authentication budget exhausted for {client_ip}")
             await websocket.close(code=1013, reason="Try again later")
             return None

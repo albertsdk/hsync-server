@@ -45,8 +45,8 @@ they are code spans, not hyperlinks.
 - Protocol versions enforced from common SSOT (`hsync_common.protocol.handshake`):
   REST in `VersionMiddleware` (`hsync_server/middleware.py::VersionMiddleware`), WS in
   `api/events.py` handshake.
-- Auth: per-account tokens (`hs_<id>_<secret>`) verified via scrypt against the
-  auth store (`auth.py` → `auth_store/`); roles (`admin`/`client`) + bucket
+- Auth: per-account tokens (`hs_<id>_<secret>`) verified by SHA-256 digest
+  (constant-time compare) against the auth store (`auth.py` → `auth_store/`); roles (`admin`/`client`) + bucket
   membership gate access.
 - Persistence: files under `get_buckets_path()` (`hsync_server/config.py::get_buckets_path`);
   causal versions/tombstones in per-bucket DBs `get_state_dir()/server/<bucket>.db`

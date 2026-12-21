@@ -275,23 +275,10 @@ class _RetryableAdmissionError(HSyncError):
         self.retry_after_s = max(1, retry_after_s)
 
 
-class KdfBudgetExceeded(_RetryableAdmissionError):
-    """The scrypt budget stayed busy for the whole bounded wait window.
-
-    Consumers: ``hsync_server.auth._kdf_slot`` raises it when a bounded wait
-    expires; every entry point (REST dependency, pre-body gate, WebSocket
-    handshake) waits at most ``get_preauth_kdf_wait_seconds`` and then refuses
-    instead of queueing scrypt work and pinning worker threads.
-    """
-
-    error_code = "HSYNC-1010"
-    default_message = "Too many authentication attempts in flight"
-
-
 class AuthRateLimitedError(_RetryableAdmissionError):
-    """The client network exhausted its budget of full token verifications.
+    """The client network exhausted its budget of failed token verifications.
 
-    Raised by ``hsync_server.auth.verify_token`` before any scrypt work, from
+    Raised by ``hsync_server.auth.verify_token`` before verifying, from
     ``hsync_server.rate_limiter.auth_attempt_limiter``.
     """
 

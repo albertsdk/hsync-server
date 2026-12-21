@@ -53,7 +53,7 @@ Client                              HSYNC Server
   │                     "delta"]} ───────▶│
   │                                       │── validate protocol_version
   │                                       │── validate CID format
-  │                                       │── verify account token (scrypt)
+  │                                       │── verify account token (SHA-256)
   │                                       │── check bucket access (membership)
   │                                       │   ├── ❌ no access → close 4009
   │                                       │   └── ✅ → register connection
@@ -110,7 +110,7 @@ credential stays revoked.
 
 | Component | File |
 |---|---|
-| Account store (tables, scrypt, admin bootstrap, CRUD) | `hsync_server/auth_store/` |
+| Account store (tables, secret hashing, admin bootstrap, CRUD) | `hsync_server/auth_store/` |
 | Token verification + AuthContext + dependencies | `hsync_server/auth.py` |
 | Bucket endpoints (ownership, authz) | `hsync_server/api/buckets.py` |
 | Membership/owner API | `hsync_server/api/members.py` |

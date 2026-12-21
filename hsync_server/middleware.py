@@ -207,9 +207,9 @@ class PreAuthBodyMiddleware:
     fully received before the endpoint could reject it. This gate looks at the
     ``Authorization`` header first and answers the same status and body the
     dependency would (401 for a missing/other/empty Bearer, 401 for an invalid
-    token, 429 when the client network exhausted its verification budget, 503
-    when the scrypt admission budget stays saturated) without
-    consuming a single body byte. The endpoint still verifies afterwards.
+    token, 429 when the client network exhausted its failed-verification
+    budget) without consuming a single body byte. The endpoint still verifies
+    afterwards.
 
     It is fail-closed for every transfer-carrying body; only authenticated
     requests reach the size middleware and its in-flight budget.
@@ -218,7 +218,6 @@ class PreAuthBodyMiddleware:
         app.add_middleware(
             PreAuthBodyMiddleware,
             large_json_suffixes=(...),
-            kdf_wait_s=...,
         )
     """
 
@@ -227,11 +226,9 @@ class PreAuthBodyMiddleware:
         app: ASGIApp,
         *,
         large_json_suffixes: tuple[str, ...],
-        kdf_wait_s: float,
     ) -> None:
         self._app = app
         self._large_json_suffixes = large_json_suffixes
-        self._kdf_wait_s = kdf_wait_s
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -258,13 +255,7 @@ class PreAuthBodyMiddleware:
             client[0] if client else None, scope.get("headers", [])
         )
         try:
-            await asyncio.to_thread(
-                verify_token,
-                token,
-                get_auth_store(),
-                kdf_wait_s=self._kdf_wait_s,
-                client_key=client_key,
-            )
+            await asyncio.to_thread(verify_token, token, get_auth_store(), client_key=client_key)
         except HSyncError as exc:
             await _send_json(
                 send, get_status_code_for_exception(exc), exc.to_dict(), retry_after_headers(exc)

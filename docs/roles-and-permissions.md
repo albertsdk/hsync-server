@@ -212,7 +212,7 @@ buckets.
 |---|---|
 | In transit | TLS/WSS required in production (a reverse proxy terminates TLS). Clients refuse non-encrypted connections to remote servers. |
 | At rest | **Operator responsibility** (e.g. LUKS/disk encryption). There is no per-bucket encryption option. |
-| Secrets at rest | Account keys are stored as PHC-style `scrypt` hashes (N=2^17, r=8, p=1). The plaintext secret exists only at emission time. |
+| Secrets at rest | Account keys are stored as SHA-256 digests of their 256-bit random secret: a secret that long cannot be guessed, so a slow password hash would add cost without adding protection. The plaintext secret exists only at emission time. |
 
 ### Versioning
 
@@ -435,8 +435,9 @@ Status codes and WebSocket close codes with their meanings are listed in
 ## Security Guarantees
 
 1. **Anti-enumeration:** uniform 404/4009 for "nonexistent" and "inaccessible".
-2. **Timing-safe:** verifying a nonexistent account runs a "dummy" scrypt of
-   identical cost to a real verification.
+2. **Timing-safe:** the secret digest is compared in constant time, and every
+   failed verification is charged to the client network's
+   `HSYNC_RATE_LIMIT_AUTH` budget.
 3. **No secrets in logs:** only `key_prefix` plus id/name.
 4. **Immediate revocation:** rotate/disable through the API close the account's
    WS at once; a change made with the admin CLI is picked up at the next frame,

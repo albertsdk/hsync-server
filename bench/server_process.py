@@ -80,8 +80,6 @@ def start_server(
     env.update(
         {
             "HSYNC_ADMIN_KEY": ADMIN_SECRET,
-            "HSYNC_SCRYPT_N": "16",
-            "HSYNC_SCRYPT_MAXMEM": "33554432",
             "HSYNC_BUCKETS": str(buckets_root),
             "HSYNC_STATE_DIR": str(state_root),
             "HSYNC_RATE_LIMIT_DEFAULT": "1000000/minute",

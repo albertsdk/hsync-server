@@ -453,9 +453,7 @@ async def restore_bucket_history_entry(
 def _close_ws_by_account(account_id: str) -> None:
     """Close all WS connections for an account (best-effort)."""
     from hsync_server.api.connection_manager import bucket_manager
-    from hsync_server.auth import _cache_evict_account
 
-    _cache_evict_account(account_id)
     bucket_manager.close_by_account(account_id)
 
 

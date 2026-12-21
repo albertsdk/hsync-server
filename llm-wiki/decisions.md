@@ -43,8 +43,8 @@ the server-local choices not big enough for an ADR.
   and refuse while a server serves.
 - **Single event loop; blocking work offloaded to threads.** Blocking I/O
   and GIL-releasing CPU work run via `asyncio.to_thread` (file hashing,
-  decompression, delta signatures/match, scrypt token verify, scrypt hashing
-  of a new or rotated account secret, fsync);
+  decompression, delta signatures/match, the account-store reads and writes of
+  token verification and account emission, fsync);
   compressed downloads use a dedicated CPU-sized pool (`hsync_server/compression.py::_COMPRESS_MAX_WORKERS`):
   `async_compress_stream` (`hsync_server/compression.py::async_compress_stream`) reads on the loop via
   `aiofiles` and offloads one ~1 MiB batch at a time, holding a worker only
@@ -59,8 +59,8 @@ the server-local choices not big enough for an ADR.
   *outside* the per-path lock and must stay atomic against the loop.
 - **Per-account tokens + bucket membership** (`auth.py` → `auth_store/`) —
   `hs_<id>_<secret>` tokens with roles (`admin`/`client`) and per-bucket
-  `owner`/`member` membership; scrypt-hashed secrets, KDF cache, per-request
-  DB re-check. Replaces the single shared API key (ADR-0008).
+  `owner`/`member` membership; SHA-256-hashed 256-bit secrets (a slow KDF adds
+  nothing to a secret that long), per-request DB re-check. Replaces the single shared API key (ADR-0008).
 - **Persisted self-signed service identity** (`ssl_utils.py`, ADR-0037): ECDSA
   P-256, an unencrypted `0600` key in a `0700` directory, 20-year validity, so
   the TLS fingerprint is stable for client pinning across restarts; rotation via
@@ -177,9 +177,10 @@ the server-local choices not big enough for an ADR.
     current resolution: `..` after a name component is refused, because a check
     passed now can be escaped later by swapping an intermediate directory for a
     link. Renames check the links they rebase (`links_stay_confined`).
-  - Every scrypt verify is budgeted per client network before it runs
-    (`HSYNC_RATE_LIMIT_AUTH`), and waits for the KDF gate only boundedly. Pending
-    WS handshakes hold their own slot pool.
+  - Failed token verifications are budgeted per client network
+    (`HSYNC_RATE_LIMIT_AUTH`); once spent, further failures get 429 / close
+    1013, while valid tokens keep passing. Pending WS handshakes hold their own
+    slot pool.
   - Per-IP keys collapse IPv6 to its `/64`.
   - Tenant isolation of shared resources: an optional per-account storage quota
     (403, not 507, because the client retries 5xx); history eviction from the

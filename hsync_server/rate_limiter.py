@@ -307,7 +307,7 @@ log.info(f"WS message rate limit configured: {WS_MESSAGES_DEFAULT}")
 
 
 # -----------------------------------------------------------------------------
-# Full token verification budget (scrypt) per client network
+# Failed token verification budget per client network
 # -----------------------------------------------------------------------------
 
 _RATE_PERIOD_S: dict[str, float] = {"second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0}
@@ -325,15 +325,15 @@ IPV6_AGGREGATE_BUDGETS = 16
 
 
 class AuthAttemptLimiter:
-    """Per-client budget of full token verifications (one scrypt each).
+    """Per-client budget of failed token verifications.
 
-    Charged **before** the KDF runs, so an unauthenticated flood is refused for
-    the price of a dictionary lookup instead of ~128 MB of scrypt work, and it
-    applies to every entry point (REST dependency, pre-body gate, WS handshake)
-    regardless of middleware order. A cached valid token never reaches it.
-    The burst equals the configured count, so a NAT of clients reconnecting
-    after a restart is served at once and only a sustained stream is refused.
-    Verifications run on worker threads, hence the lock around the shared map.
+    Every entry point (REST dependency, pre-body gate, WS handshake) charges a
+    failed verification with :meth:`charge`, or answers it 429 once
+    :meth:`exhausted`, so a client network probing tokens is slowed down, while
+    the valid requests of a working client neither cost nor wait. The burst equals the
+    configured count, so a NAT of clients with one misconfigured member is not
+    locked out by a handful of mistakes. Verifications run on worker threads,
+    hence the lock around the shared map.
     """
 
     def __init__(self, rate: str) -> None:
@@ -349,17 +349,26 @@ class AuthAttemptLimiter:
             return None
         return TokenBucketLimiter(count, count, self._period_s, max_keys=_AUTH_MAX_KEYS)
 
-    def allow(self, key: str) -> bool:
-        """Charge one verification to *key* (and its IPv6 /48); False when exhausted."""
+    def exhausted(self, key: str) -> bool:
+        """True when *key* (or its IPv6 /48) has no failed verification left."""
         if self._limiter is None or self._aggregate is None:
-            return True
+            return False
         aggregate = _ipv6_aggregate_key(key)
         with self._lock:
-            # The /64 first: an attempt it refuses never drains the /48 shared
-            # with the neighbouring networks.
-            if not self._limiter.allow(key):
-                return False
-            return aggregate is None or self._aggregate.allow(aggregate)
+            if not self._limiter.has_tokens(key):
+                return True
+            return aggregate is not None and not self._aggregate.has_tokens(aggregate)
+
+    def charge(self, key: str) -> None:
+        """Charge one failed verification to *key* and its IPv6 /48."""
+        if self._limiter is None or self._aggregate is None:
+            return
+        aggregate = _ipv6_aggregate_key(key)
+        with self._lock:
+            # A failure the /64 no longer has budget for never drains the /48
+            # shared with the neighbouring networks.
+            if self._limiter.allow(key) and aggregate is not None:
+                self._aggregate.allow(aggregate)
 
     def retry_after(self, key: str) -> int:
         """Seconds until *key* may verify again (>= 1)."""

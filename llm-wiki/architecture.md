@@ -46,8 +46,9 @@ Prometheus metrics are served by the authenticated `/metrics` route
 | `public_router` | none (health, time, WS) | `hsync_server/routers.py::public_router` |
 
 `verify_api_key` (`auth.py`) extracts the Bearer token and verifies it against
-the account store (`auth_store/`): scrypt hash check with a KDF cache, then a
-per-request DB re-check of status/generation/expiry. Failures raise
+the account store (`auth_store/`): the account row is read on every request, the
+secret's SHA-256 is compared in constant time, then status/generation/expiry are
+checked. Failures raise
 `MissingApiKeyError`/`InvalidApiKeyError`; authorization failures raise
 `ForbiddenError`/`ConflictError` (`exceptions.py`). Bucket-scoped endpoints
 enforce membership via `check_bucket_access` (`api/authz.py`). Endpoints attach

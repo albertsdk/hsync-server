@@ -167,7 +167,7 @@ Each WebSocket connection goes through a defined lifecycle:
                            Rejects if max connections per IP or total exceeded
 ③ Auth timeout       →  Client must send {"type": "auth", "token": "..."}
                            within HSYNC_WS_AUTH_TIMEOUT seconds (default 10)
-④ Authentication     →  account token verified (scrypt) against the auth store
+④ Authentication     →  account token verified (SHA-256) against the auth store
 ⑤ Registration       →  Client registered to bucket's connection pool
 ⑥ Heartbeat loop     →  Server sends ping every HSYNC_WS_HEARTBEAT_INTERVAL (30s)
                            Client must respond with pong within HSYNC_WS_HEARTBEAT_TIMEOUT (10s)
