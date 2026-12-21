@@ -145,11 +145,11 @@ def _real_buckets_snapshot() -> frozenset[str]:
 
 @pytest.fixture(autouse=True)
 def no_tests_touch_real_repo_state(
-    request: pytest.FixtureRequest, fast_scrypt: None
+    request: pytest.FixtureRequest, isolated_server_state: None
 ) -> Generator[None]:
     """Fail loudly if a test writes to the repository's real state/buckets.
 
-    The ``fast_scrypt`` fixture isolates every in-process test to a temporary
+    The ``isolated_server_state`` fixture isolates every in-process test to a temporary
     state dir and buckets dir; the black-box harness scrubs ``HSYNC_*`` and
     points the subprocess server at temp dirs too. This fixture is the safety
     net for the residual risk: if any code path still resolves to the repo's
@@ -169,13 +169,13 @@ def no_tests_touch_real_repo_state(
         pytest.fail(
             f"{request.node.nodeid} mutated the repository's real {_REAL_STATE_DIR} "
             f"(changed: {', '.join(changed)}). Tests must use the isolated tmp dirs "
-            "provided by the fast_scrypt fixture or scrub HSYNC_* in subprocess servers."
+            "provided by the isolated_server_state fixture or scrub HSYNC_* in subprocess servers."
         )
     if after_buckets != before_buckets:
         pytest.fail(
             f"{request.node.nodeid} created or removed directories under the repository's real "
             f"{_REAL_BUCKETS_DIR}. Tests must use the isolated tmp dirs provided by the "
-            "fast_scrypt fixture or scrub HSYNC_* in subprocess servers."
+            "isolated_server_state fixture or scrub HSYNC_* in subprocess servers."
         )
 
 
@@ -263,35 +263,14 @@ def _isolate_config_accessors(monkeypatch: pytest.MonkeyPatch, state: str, bucke
 
 
 @pytest.fixture(autouse=True)
-def fast_scrypt(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
-    """Use low scrypt parameters, isolate state dir, and the built-in admin.
+def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
+    """Isolate the state dir and buckets, reset the caches, bootstrap the admin.
 
-    Combines scrypt patching, state dir isolation, and the admin bootstrap into a
-    single fixture to ensure correct ordering.
+    One fixture so the isolation, the cache resets and the admin bootstrap run in
+    a fixed order.
     """
-    import secrets as _secrets
-
-    from hsync_server import auth_store
-    from hsync_server.auth_store import credentials as _auth_credentials
-
-    # --- Low scrypt params ---
-    # The scrypt parameters live in the ``credentials`` submodule and are read
-    # at call time by _hash_secret/_verify_secret, so patch them there.
-    monkeypatch.setattr(_auth_credentials, "SCRYPT_N", 2**4)
-    monkeypatch.setattr(_auth_credentials, "SCRYPT_R", 8)
-    monkeypatch.setattr(_auth_credentials, "SCRYPT_P", 1)
-    monkeypatch.setattr(_auth_credentials, "SCRYPT_MAXMEM", 32 * 1024 * 1024)
-    dummy_salt = _secrets.token_bytes(_auth_credentials.SALT_LEN)
-    # _DUMMY_PHC is the PHC string auth._dummy_verify reads; rebuild it with
-    # the patched low scrypt params so the anti-enumeration burn stays fast.
-    # ``hsync_server.auth`` imported the value at import time, so patch it there
-    # (and on the facade) as well as on the defining submodule.
-    dummy_phc = _auth_credentials._hash_secret("hsync-dummy-key-for-timing", dummy_salt)
-    monkeypatch.setattr(_auth_credentials, "_DUMMY_PHC", dummy_phc)
-    monkeypatch.setattr(auth_store, "_DUMMY_PHC", dummy_phc)
     import hsync_server.auth as _auth_module
-
-    monkeypatch.setattr(_auth_module, "_DUMMY_PHC", dummy_phc, raising=False)
+    from hsync_server import auth_store
 
     # --- Isolate state dir and buckets ---
     tmp = tmp_path_factory.mktemp("hsync_test")
@@ -304,9 +283,6 @@ def fast_scrypt(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
     _isolate_config_accessors(monkeypatch, state, buckets)
 
     # --- Clear caches ---
-    from hsync_server.auth import reset_auth_cache as _reset_auth_cache
-
-    _reset_auth_cache()
     auth_store.reset_auth_cache()
     # The per-network verification budget is process-wide; tests that do not
     # exercise it get an unlimited instance so the suite never trips it (the
@@ -363,7 +339,7 @@ def temp_buckets_dir() -> Generator[str]:
 def test_app() -> Generator[FastAPI]:
     """Create a test FastAPI application.
 
-    State dir and buckets path are already patched by the ``fast_scrypt``
+    State dir and buckets path are already patched by the ``isolated_server_state``
     autouse fixture; this fixture only assembles the router/handler stack.
     """
     from slowapi.errors import RateLimitExceeded
@@ -704,8 +680,6 @@ def _start_live_server(
     env.update(
         {
             "HSYNC_ADMIN_KEY": BB_ADMIN_SECRET,
-            "HSYNC_SCRYPT_N": "16",
-            "HSYNC_SCRYPT_MAXMEM": "33554432",
             "HSYNC_BUCKETS": buckets_dir,
             "HSYNC_STATE_DIR": buckets_dir + "_state",
             # Raise limits so the behavioural suite never trips a 429; individual

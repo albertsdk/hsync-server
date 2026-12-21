@@ -24,6 +24,8 @@ Usage:
 
 import ipaddress
 import socket
+import ssl
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -165,6 +167,26 @@ def ensure_certificates(
     return generate_self_signed_cert(cert_path, key_path, hostname=hostname)
 
 
+#: TLS 1.2 suites the listener accepts: ECDHE key exchange (forward secrecy)
+#: with an AEAD cipher. TLS 1.3 suites are all AEAD and ``set_ciphers`` does not
+#: touch them.
+TLS12_CIPHERS = "ECDHE+AESGCM:ECDHE+CHACHA20"
+
+
+def harden_tls_context(
+    _config: object, default_factory: Callable[[], ssl.SSLContext]
+) -> ssl.SSLContext:
+    """uvicorn ``ssl_context_factory``: TLS 1.2 or later, AEAD suites only.
+
+    The default context (certificate, key, ALPN) comes from uvicorn; this only
+    narrows what it negotiates.
+    """
+    context = default_factory()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.set_ciphers(TLS12_CIPHERS)
+    return context
+
+
 def get_ssl_config(
     ssl_enabled: bool,
     ssl_certfile: str | None = None,
@@ -181,9 +203,10 @@ def get_ssl_config(
         ssl_cert_dir: Directory for auto-generated certificates.
 
     Returns:
-        Dictionary with ``ssl_certfile`` and ``ssl_keyfile`` keys (or empty if
-        SSL is disabled). The private key is stored unencrypted (ADR-0037), so
-        no key password is configured.
+        Dictionary of ``uvicorn.run`` keyword arguments (empty if SSL is
+        disabled): ``ssl_certfile``, ``ssl_keyfile`` and
+        ``ssl_context_factory`` (:func:`harden_tls_context`). The private key is
+        stored unencrypted (ADR-0037), so no key password is configured.
     """
     if not ssl_enabled:
         return {}
@@ -197,6 +220,7 @@ def get_ssl_config(
         return {
             "ssl_certfile": ssl_certfile,
             "ssl_keyfile": ssl_keyfile,
+            "ssl_context_factory": harden_tls_context,
         }
 
     # Auto-generate certificates if cert_dir is provided
@@ -205,6 +229,7 @@ def get_ssl_config(
         return {
             "ssl_certfile": cert_path,
             "ssl_keyfile": key_path,
+            "ssl_context_factory": harden_tls_context,
         }
 
     raise ValueError(

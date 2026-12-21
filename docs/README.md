@@ -130,10 +130,8 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` | `1048576` (1 MiB) | Cap on a request body that is **not** a multipart transfer (JSON metadata, form fields). Applied before the body is buffered, so a metadata route cannot be made to spool a large body pre-authentication. The delta signature batch (`POST …/files/delta/signatures`, JSON) keeps the large cap and its own 50 MB bound (`0` = use `HSYNC_MAX_REQUEST_BODY_SIZE`) |
 | `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent multipart transfer bodies received by the process; excess requests get `503` (`0` = unlimited) |
 | `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` | `32` | Per-client-IP share of the transfer budget (`0` = unlimited) |
-| `HSYNC_MAX_CONCURRENT_KDF` | `1` | Concurrent scrypt verifications. Each allocates ~128 MB at the production parameters, so `1` bounds the memory a burst of authentication attempts can pin |
 | `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
 | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` | `120` | Seconds without a body byte before a receive is abandoned with `408` (`0` disables the deadline) |
-| `HSYNC_PREAUTH_KDF_WAIT_SECONDS` | `2` | Longest an authentication (REST request or WebSocket handshake) waits for a free scrypt slot before it is refused — `503` over REST, close `1013` over WebSocket (`0` refuses immediately) |
 | `HSYNC_MAX_BUCKETS_PER_ACCOUNT` | `100` | Maximum buckets a single account may own (`0` = unlimited); exceeded → `403` on `POST /buckets` and on an upload that would create a new bucket |
 | `HSYNC_MAX_STORAGE_PER_ACCOUNT` | `0` | Total size the buckets one account owns may hold, as a size with a unit (`50GB`; `0` = unlimited). An upload or delta that would cross it is refused with `403`. Admin-owned buckets are exempt; the per-bucket sizes are cached for up to 30 s |
 | `HSYNC_MIN_FREE_DISK_SPACE` | `500MB` | Minimum free disk before rejecting uploads, as a size with an explicit unit (`500MB`, `2GB`; a bare number is rejected; `0` = disabled) |
@@ -144,7 +142,7 @@ production one; copy the relevant file to `dev.env` / `prod.env` and customize i
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |
 | `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Admin endpoint rate limit |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
-| `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Full token verifications (scrypt) per client network — an IPv4 address or an IPv6 `/64` — over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A token already verified and cached costs nothing; past the budget REST answers `429` with `Retry-After` and WebSocket closes `1013` (`0/minute` = unlimited) |
+| `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Failed token verifications per client network — an IPv4 address or an IPv6 `/64` — over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A valid token costs nothing and is never refused; once the budget is spent, further failures from that network are answered `429` with `Retry-After` over REST and close `1013` over WebSocket until it refills (`0/minute` = unlimited) |
 | `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network |
 | `HSYNC_TRUSTED_PROXIES` | — | Comma-separated reverse-proxy IPs; `X-Forwarded-For` uses the rightmost untrusted hop |
 | `HSYNC_WS_HEARTBEAT_INTERVAL` | `30` | WebSocket heartbeat interval (seconds) |

@@ -133,7 +133,7 @@ tests/
 
 | Fixture | Scope | Purpose |
 |---------|-------|---------|
-| `fast_scrypt` (autouse) | function | Low-cost scrypt params, isolated temp `state/` and `buckets/` dirs (monkeypatched per module), cache resets, admin rendezvous |
+| `isolated_server_state` (autouse) | function | Isolated temp `state/` and `buckets/` dirs (monkeypatched per module), cache resets, admin rendezvous |
 | `no_tests_touch_real_repo_state` (autouse) | function | Fails any test that mutates the repository's real `state/server/` DBs or creates/removes dirs under the real `buckets/` |
 | `deterministic_cli_output` (autouse) | function | Forced plain, uncolored CLI output (CI-safe assertions) |
 | `_prevent_os_environ_leakage` (autouse) | function | Removes env vars added by a test on teardown |
@@ -145,7 +145,7 @@ tests/
 ### Using fixtures
 
 All file paths inside a test go through `get_buckets_path()` / `get_state_dir()`,
-which the `fast_scrypt` fixture has already pointed at the test's temp dirs:
+which the `isolated_server_state` fixture has already pointed at the test's temp dirs:
 
 ```python
 import os
@@ -178,7 +178,7 @@ forgets to isolate its state would silently pollute the developer's real
 `bb-*` "ghost" test buckets behind in `admin bucket list`.
 The suite enforces isolation at **three independent levels**:
 
-1. **`fast_scrypt` (autouse)** — every in-process test runs against temporary
+1. **`isolated_server_state` (autouse)** — every in-process test runs against temporary
    `state/` and `buckets/` dirs: `get_state_dir` and `get_buckets_path` are
    monkeypatched in every module that binds them at import time (the list in
    `conftest.py` is the single place to extend when a new module imports those

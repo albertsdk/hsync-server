@@ -12,10 +12,10 @@ on `public_router` (WS can't use header auth; auth is the first frame).
 
 Uses `hsync_common.protocol.handshake` (imported in `api/events.py`):
 - Client sends an auth frame; server verifies the account token via
-  `verify_token` (`auth.py`, scrypt + KDF cache) — run on an asyncio worker
-  thread (`asyncio.to_thread` in `_dispatching_authenticate`,
-  `hsync_server/api/events.py::_dispatching_authenticate`)
-  so the CPU-heavy scrypt never blocks the loop during a handshake — and
+  `verify_token` (`hsync_server/auth.py::verify_token`) — run on an asyncio
+  worker thread (`asyncio.to_thread` in `_dispatching_authenticate`,
+  `hsync_server/api/events.py::_dispatching_authenticate`) so the blocking
+  account-store read never stalls the loop during a handshake — and
   **hard-fails on `protocol_version` mismatch** against `PROTOCOL_VERSION_WS`.
 - After auth, the server checks bucket existence + membership; failure closes
   with `4009` (indistinguishable from "bucket not found").
@@ -124,8 +124,7 @@ rename never reads as "Renamed" in the log.
   pool with the same caps (`hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_handshake`,
   `_SlotPool`), released in a `finally`; past it the socket closes `1013`.
 - Admission refusals during auth close `1013` ("Try again later"): an exhausted
-  per-network auth budget (`AuthRateLimitedError`) or a scrypt gate busy past
-  `get_preauth_kdf_wait_seconds` (`KdfBudgetExceeded`). An admin token from
+  per-network failed-verification budget (`AuthRateLimitedError`). An admin token from
   outside `HSYNC_ADMIN_ALLOWED_NETWORKS` closes `4003`.
 - Slot and budget keys are `client_budget_key` values (IPv6 `/64`).
 - Frame size: uvicorn's `ws_max_size` is `hsync_common.constants::WS_MAX_MESSAGE_BYTES`

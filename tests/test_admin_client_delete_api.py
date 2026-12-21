@@ -46,3 +46,15 @@ async def test_a_partial_cascade_is_a_delete_error_and_still_closes_sockets(
     assert response.status_code == 500
     assert "photos" in response.text
     assert closed == [CLIENT_ID]
+
+
+def test_closing_an_accounts_sockets_reaches_the_connection_manager(monkeypatch):
+    """The helper the rotate/disable/delete endpoints call runs end to end."""
+    from hsync_server.api.connection_manager import bucket_manager
+
+    closed: list[str] = []
+    monkeypatch.setattr(bucket_manager, "close_by_account", closed.append)
+
+    admin_api._close_ws_by_account(CLIENT_ID)
+
+    assert closed == [CLIENT_ID]

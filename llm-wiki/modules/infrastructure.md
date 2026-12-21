@@ -55,10 +55,8 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
   `get_max_metadata_request_body_size` (`hsync_server/config.py::get_max_metadata_request_body_size`),
   `get_max_in_flight_bodies`/`get_max_in_flight_bodies_per_ip`
   (`hsync_server/config.py::get_max_in_flight_bodies`),
-  `get_max_concurrent_kdf` (`hsync_server/config.py::get_max_concurrent_kdf`) and
   `get_max_concurrent_downloads` (`hsync_server/config.py::get_max_concurrent_downloads`),
-  `get_body_stall_timeout_seconds` (`hsync_server/config.py::get_body_stall_timeout_seconds`)
-  and `get_preauth_kdf_wait_seconds` (`hsync_server/config.py::get_preauth_kdf_wait_seconds`),
+  `get_body_stall_timeout_seconds` (`hsync_server/config.py::get_body_stall_timeout_seconds`),
   `get_compression_enabled` (`hsync_server/config.py::get_compression_enabled`), SSL getters
   (`hsync_server/config.py::get_ssl_enabled` / `::get_ssl_certfile` / `::get_ssl_keyfile` / `::get_ssl_cert_dir`),
   WS getters (`hsync_server/config.py::get_ws_auth_timeout` / `::get_ws_heartbeat_interval` /
@@ -97,25 +95,26 @@ helpers are thin wrappers over `hsync_common`; check there first (DRY, `AGENTS.m
 
 ## Authentication (`auth.py` + `auth_store/`)
 
-`verify_api_key` (`hsync_server/auth.py::verify_api_key`) — Bearer account token `hs_<id>_<secret>`; scrypt
-verify against the account store (`auth_store/`) with a KDF cache (SHA-256 of
-the token → `(account_id, generation, key_kind, prior_key_hash)`) and a
-per-request DB re-check of status/generation/expiry. A cached **prior** entry is
-trusted only while the account's current `prior_key_hash` matches the cached
-fingerprint: a later rotation replaces the prior secret, so the entry stops
-matching and falls through to a full verify — a rotated-out key cannot survive
-the next grace window, while repeated requests within one grace window still
-skip scrypt. `key_prefix` (8 hex) is logged instead of the secret. Wired as a
+`verify_api_key` (`hsync_server/auth.py::verify_api_key`) — Bearer account token `hs_<id>_<secret>`;
+every request reads the account row from the account store (`auth_store/`),
+compares the secret's SHA-256 with the stored current or (within its grace
+window) prior hash in constant time
+(`hsync_server/auth_store/credentials.py::_verify_secret`,
+`hsync_server/auth_store/accounts.py::AuthStore.verify_secret_with_kind`), then
+checks status/generation/expiry. The secret is 256 random bits, so a fast hash
+suffices and a rotated-out key stops working at the next request.
+`key_prefix` (8 hex) is logged instead of the secret. Wired as a
 router-level dependency on `auth_router`; `require_admin` (`hsync_server/auth.py::require_admin`) gates `admin_router`
 and the `/metrics` route.
-- Every full verify is charged first to the per-client-network budget
-  `auth_attempt_limiter` (`hsync_server/rate_limiter.py::auth_attempt_limiter`,
-  via `hsync_server/auth.py::_charge_attempt`); a malformed token is charged too,
-  since it still runs a dummy scrypt. A cache hit is free. `verify_token`
-  (`hsync_server/auth.py::verify_token`) takes `client_key` and `kdf_wait_s` and is
-  shared by `verify_api_key`, `PreAuthBodyMiddleware` and the WS handshake, so all
-  three apply the same budget and the same bounded KDF wait
-  (`hsync_server/config.py::get_preauth_kdf_wait_seconds`).
+- Failed verifications are budgeted per client network by
+  `auth_attempt_limiter` (`hsync_server/rate_limiter.py::auth_attempt_limiter`):
+  a malformed token, an unknown account or a wrong secret is charged, and once
+  the network has spent its budget the failure becomes `AuthRateLimitedError`
+  (`hsync_server/auth.py::_reject`). A valid token is never charged nor
+  refused, so a prober sharing a client's NAT or `/64` cannot lock it out. `verify_token`
+  (`hsync_server/auth.py::verify_token`) takes `client_key` and is shared by
+  `verify_api_key`, `PreAuthBodyMiddleware` and the WS handshake, so all three
+  apply the same budget.
 - An admin token used from an address outside `get_admin_networks` is refused
   (`hsync_server/auth.py::admin_network_allowed`): 403 in `verify_api_key`,
   close 4003 in the WS handshake. `client` tokens are not affected.
@@ -168,7 +167,11 @@ is addressed.
   key password is configured.
 - `ensure_certificates` (`hsync_server/ssl_utils.py::ensure_certificates`) persists a cert/key pair under `get_ssl_cert_dir()` so the
   fingerprint is stable across restarts (pinning by clients); `get_ssl_config`
-  (`hsync_server/ssl_utils.py::get_ssl_config`) returns the uvicorn SSL kwargs gated by `get_ssl_enabled()`.
+  (`hsync_server/ssl_utils.py::get_ssl_config`) returns the uvicorn SSL kwargs gated by `get_ssl_enabled()`,
+  including `ssl_context_factory=harden_tls_context`
+  (`hsync_server/ssl_utils.py::harden_tls_context`): TLS 1.2 minimum and, for
+  TLS 1.2, only the ECDHE + AEAD suites of `TLS12_CIPHERS`
+  (`hsync_server/ssl_utils.py::TLS12_CIPHERS`).
 - **Two transport topologies** (server TLS is optional):
   (1) behind a TLS-terminating reverse proxy → `get_ssl_enabled()` is `false`, the
   server listens on plain HTTP, and `TRUSTED_PROXIES` gates `X-Forwarded-For`
@@ -355,12 +358,10 @@ every request whose body can reach the large cap (`carries_transfer_payload`
 (`hsync_server/middleware.py::carries_transfer_payload`): `multipart/form-data` or
 a `large_json_suffixes` path) and answers exactly what the dependency would —
 401 for a missing/other/empty Bearer, 401 for an invalid token — without reading a
-byte; the endpoint still verifies afterwards (a cache hit, so no second scrypt).
-A saturated scrypt budget waits at most `get_preauth_kdf_wait_seconds`
-(`hsync_server/config.py::get_preauth_kdf_wait_seconds`) in a worker thread, then
-answers `503` `HSYNC-1010` with `Retry-After` instead of queueing; an exhausted
-auth budget answers `429` `HSYNC-1011`. Both carry `Retry-After` from
-`hsync_server/error_handlers.py::retry_after_headers`.
+byte; the endpoint still verifies afterwards (a SHA-256 and a row read, and a
+valid token is never charged to the budget). The verification runs in a worker
+thread; an exhausted auth budget answers `429` `HSYNC-1011` with `Retry-After`
+from `hsync_server/error_handlers.py::retry_after_headers`.
 
 `MaxRequestSizeMiddleware` (`hsync_server/middleware.py::MaxRequestSizeMiddleware`) caps every HTTP request body *before*
 FastAPI parses/spools it. Two caps are applied by content type: a

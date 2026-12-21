@@ -800,7 +800,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
         await self._call(
             middleware,
             self._scope([(b"content-type", b"multipart/form-data; boundary=x")]),
@@ -833,7 +833,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
         await self._call(middleware, self._scope(headers), receive, sent)
 
         assert sent[0]["status"] == 401
@@ -845,7 +845,7 @@ class TestPreAuthBodyMiddleware:
 
         seen: list[str] = []
 
-        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
+        def fake_verify(token, store, *, client_key=None):
             seen.append(token)
 
         monkeypatch.setattr(mw, "verify_token", fake_verify)
@@ -863,7 +863,7 @@ class TestPreAuthBodyMiddleware:
             return next(chunks)
 
         sent: list[dict] = []
-        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=())
         await self._call(
             middleware,
             self._scope(
@@ -884,7 +884,7 @@ class TestPreAuthBodyMiddleware:
         import hsync_server.middleware as mw
         from hsync_server.exceptions import InvalidApiKeyError
 
-        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
+        def fake_verify(token, store, *, client_key=None):
             raise InvalidApiKeyError
 
         monkeypatch.setattr(mw, "verify_token", fake_verify)
@@ -897,7 +897,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=())
         await self._call(
             middleware,
             self._scope(
@@ -915,41 +915,6 @@ class TestPreAuthBodyMiddleware:
         assert sent[1]["body"] == b'{"error": "HSYNC-3001", "message": "Invalid API key"}'
 
     @pytest.mark.anyio
-    async def test_a_saturated_kdf_budget_answers_503(self, monkeypatch):
-        import hsync_server.middleware as mw
-        from hsync_server.exceptions import KdfBudgetExceeded
-
-        def fake_verify(token, store, *, kdf_wait_s=None, client_key=None):
-            raise KdfBudgetExceeded
-
-        monkeypatch.setattr(mw, "verify_token", fake_verify)
-        monkeypatch.setattr(mw, "get_auth_store", lambda: object())
-
-        async def app(scope, receive, send):  # pragma: no cover - not reached
-            raise AssertionError("saturated gate reached the app")
-
-        async def receive():
-            raise AssertionError("the gate must not read the body")
-
-        sent: list[dict] = []
-        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0.01)
-        await self._call(
-            middleware,
-            self._scope(
-                [
-                    (b"content-type", b"multipart/form-data; boundary=x"),
-                    (b"authorization", b"Bearer any"),
-                ]
-            ),
-            receive,
-            sent,
-        )
-
-        assert sent[0]["status"] == 503
-        assert (b"retry-after", b"1") in sent[0]["headers"]
-        assert b"HSYNC-1010" in sent[1]["body"]
-
-    @pytest.mark.anyio
     async def test_a_metadata_body_is_not_gated(self):
         from hsync_server.middleware import PreAuthBodyMiddleware
 
@@ -965,7 +930,7 @@ class TestPreAuthBodyMiddleware:
             return {"type": "http.request", "body": b"{}", "more_body": False}
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
         await self._call(
             middleware,
             self._scope([(b"content-type", b"application/json")], path="/api/v1/buckets/b/members"),
@@ -992,7 +957,7 @@ class TestPreAuthBodyMiddleware:
         async def send(message):  # pragma: no cover - not called
             raise AssertionError
 
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=(), kdf_wait_s=0)
+        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
         await middleware({"type": "websocket", "path": "/ws"}, receive, send)
 
         assert reached is True
@@ -1051,7 +1016,7 @@ class TestGateOrdering:
     def _app() -> FastAPI:
         app = FastAPI()
         app.add_middleware(MaxRequestSizeMiddleware, max_size=10)
-        app.add_middleware(PreAuthBodyMiddleware, large_json_suffixes=(), kdf_wait_s=0)
+        app.add_middleware(PreAuthBodyMiddleware, large_json_suffixes=())
 
         @app.post("/upload")
         async def _upload() -> dict[str, bool]:

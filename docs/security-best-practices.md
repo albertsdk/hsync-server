@@ -206,6 +206,19 @@ Example nginx HSTS header:
 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
 ```
 
+### Protocols and cipher suites
+
+The built-in TLS listener accepts TLS 1.2 and TLS 1.3 only. Over TLS 1.2 it
+offers only suites with ECDHE key exchange and an AEAD cipher (AES-GCM or
+ChaCha20-Poly1305), so every session has forward secrecy and no CBC suite can
+be negotiated; TLS 1.3 suites are all of that kind. Every HSYNC client supports
+these. Give a reverse proxy the same policy, for example with nginx:
+
+```nginx
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;
+```
+
 ### Client-side certificate verification
 
 - **Server certificates**: Always use a valid CA-signed certificate (Let's
@@ -269,11 +282,13 @@ caller rotate through addresses and never hit a limit. For the same reason, the
 `/64`s of one IPv6 `/48` share an aggregate token-verification budget of 16
 times `HSYNC_RATE_LIMIT_AUTH`.
 
-`HSYNC_RATE_LIMIT_AUTH` counts full token verifications. Each one runs scrypt
-(memory-hard, about 128 MB), so unauthenticated callers must not be able to queue
-them without limit. A token that was already verified is cached and costs
-nothing, so connected clients are unaffected. Past the budget, REST answers
-`429` and a WebSocket handshake is closed with `1013`; both are retried later.
+`HSYNC_RATE_LIMIT_AUTH` counts failed token verifications: a malformed token,
+an unknown account or a wrong secret. A valid token costs nothing, so connected
+clients are unaffected, even when they share a network (a NAT, an IPv6 `/64`)
+with a device that probes tokens. Once a network has spent its budget, its
+further failures are answered with `429` over REST and a `1013` close over
+WebSocket until the budget refills, which slows any guessing down; a valid
+token is still accepted.
 
 The `/health?size=` throughput probe is limited to 10 per minute per client
 network. A client sends it only at start-up and after a reconnect.
@@ -340,7 +355,6 @@ instead of queueing unbounded work:
 export HSYNC_MAX_IN_FLIGHT_BODIES=64
 export HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP=32
 export HSYNC_BODY_STALL_TIMEOUT_SECONDS=120
-export HSYNC_PREAUTH_KDF_WAIT_SECONDS=2
 ```
 
 A delta upload (`POST …/delta/apply`) rebuilds a file on disk, so it is bound by

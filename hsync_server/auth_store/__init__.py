@@ -6,7 +6,7 @@
 This package is the single DRY path for REST, WS, CLI and the built-in
 admin bootstrap.  The implementation is split by responsibility:
 
-* ``credentials`` — id/secret minting, token parsing, scrypt hashing (pure)
+* ``credentials`` — id/secret minting, token parsing, secret hashing (pure)
 * ``models`` — ``AccountRow``/``MemberRow`` and ``TargetNotFoundError``
 * ``db`` — SQLite connection, schema and transactions (``DbMixin``)
 * ``accounts`` — account lifecycle (``AccountsMixin``)
@@ -27,18 +27,12 @@ from hsync_server.exceptions import ConflictError, ForbiddenError
 from .accounts import AccountsMixin
 from .buckets import BucketsMixin, _iter_bucket_dirs
 from .credentials import (
-    _DUMMY_PHC,
     ACCOUNT_ID_ALPHABET,
     ACCOUNT_ID_LEN,
     BUILTIN_ADMIN_ID,
     BUILTIN_ADMIN_NAME,
     KEY_PREFIX_LEN,
     LAST_USED_THROTTLE,
-    SALT_LEN,
-    SCRYPT_DKLEN,
-    SCRYPT_N,
-    SCRYPT_P,
-    SCRYPT_R,
     SECRET_HEX_LEN,
     TOKEN_PREFIX,
     _hash_secret,
@@ -62,14 +56,8 @@ __all__ = [
     "BUILTIN_ADMIN_NAME",
     "KEY_PREFIX_LEN",
     "LAST_USED_THROTTLE",
-    "SALT_LEN",
-    "SCRYPT_DKLEN",
-    "SCRYPT_N",
-    "SCRYPT_P",
-    "SCRYPT_R",
     "SECRET_HEX_LEN",
     "TOKEN_PREFIX",
-    "_DUMMY_PHC",
     "AccountRow",
     "AccountsMixin",
     "AuthStore",

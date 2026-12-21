@@ -35,8 +35,6 @@ def _run(*args: str, buckets: Path, state: Path) -> subprocess.CompletedProcess[
             "HSYNC_ADMIN_KEY": _ADMIN_SECRET,
             "HSYNC_BUCKETS": str(buckets),
             "HSYNC_STATE_DIR": str(state),
-            "HSYNC_SCRYPT_N": "16",
-            "HSYNC_SCRYPT_MAXMEM": "33554432",
             "HSYNC_MIN_FREE_DISK_SPACE": "0",
         }
     )
