@@ -183,15 +183,6 @@ class Settings(BaseSettings):
             "maximum transfer concurrency for the same reason"
         ),
     )
-    max_concurrent_kdf: int = Field(
-        default=1,
-        ge=1,
-        description=(
-            "Concurrent scrypt verifications allowed process-wide. Each one "
-            "allocates ~128 MB at the production parameters, so the default of "
-            "1 bounds the memory a burst of authentication attempts can pin"
-        ),
-    )
     max_concurrent_downloads: int = Field(
         default=64,
         ge=0,
@@ -205,13 +196,6 @@ class Settings(BaseSettings):
         description=(
             "Seconds without a body byte before a request body receive is "
             "abandoned with 408 (0 disables the deadline)"
-        ),
-    )
-    preauth_kdf_wait_seconds: float = Field(
-        default=2,
-        description=(
-            "Longest the pre-body gate waits for a free scrypt slot before "
-            "answering 503, in seconds (0 refuses immediately)"
         ),
     )
     max_buckets_per_account: int = Field(
@@ -305,8 +289,8 @@ class Settings(BaseSettings):
     rate_limit_auth: str = Field(
         default="30/minute",
         description=(
-            "Full token verifications (scrypt) per client network; a cached valid "
-            "token costs nothing"
+            "Failed token verifications per client network before further "
+            "attempts are refused; valid tokens cost nothing"
         ),
     )
     admin_allowed_networks: str = Field(
@@ -720,11 +704,6 @@ def get_max_in_flight_bodies_per_ip() -> int:
     return get_settings().max_in_flight_bodies_per_ip
 
 
-def get_max_concurrent_kdf() -> int:
-    """Concurrent scrypt verifications allowed process-wide."""
-    return get_settings().max_concurrent_kdf
-
-
 def get_max_concurrent_downloads() -> int:
     """Concurrent download streams allowed process-wide (0 = unlimited)."""
     return get_settings().max_concurrent_downloads
@@ -733,11 +712,6 @@ def get_max_concurrent_downloads() -> int:
 def get_body_stall_timeout_seconds() -> float:
     """Seconds without progress before a body receive is abandoned (0 = off)."""
     return max(0.0, get_settings().body_stall_timeout_seconds)
-
-
-def get_preauth_kdf_wait_seconds() -> float:
-    """Longest the pre-body gate waits for a scrypt slot (0 = refuse at once)."""
-    return max(0.0, get_settings().preauth_kdf_wait_seconds)
 
 
 def get_cors_enabled() -> bool:

@@ -495,7 +495,7 @@ vector_clocks); both sides use the intersection.
 | `4004` | Heartbeat timeout (no pong received within the timeout window) |
 | `4008` | Authentication timeout (no auth frame within the timeout window) |
 | `4009` | Bucket not found / no access (indistinguishable) |
-| `1013` | Try again later: connection limit reached (global or per-IP cap), too many pending handshakes, or the authentication budget (`HSYNC-1010`/`HSYNC-1011`) exhausted |
+| `1013` | Try again later: connection limit reached (global or per-IP cap), too many pending handshakes, or the failed-authentication budget (`HSYNC-1011`) exhausted |
 
 ### Event Types
 
@@ -542,10 +542,10 @@ vector_clocks); both sides use the intersection.
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
 | 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
 | 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body) |
-| 503 | Service Unavailable - The transfer, download or authentication budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`, `HSYNC_MAX_CONCURRENT_KDF`) is exhausted; retry after the `Retry-After` delay |
+| 503 | Service Unavailable - The transfer or download budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`) is exhausted; retry after the `Retry-After` delay |
 | 426 | Upgrade Required - The request sent an `X-Protocol-Version` the server does not speak |
 | 422 | Unprocessable Entity - Request body validation failed |
-| 429 | Too Many Requests - Rate limit exceeded, including the token-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
+| 429 | Too Many Requests - Rate limit exceeded, including the failed-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
 | 500 | Internal Server Error |
 | 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply |
 
@@ -602,8 +602,7 @@ Admission refusals, returned before the request is processed:
 |------|--------|-------------|
 | `HSYNC-1008` | 503 | Too many downloads in flight (`HSYNC_MAX_CONCURRENT_DOWNLOADS`); retry after `Retry-After` |
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
-| `HSYNC-1010` | 503 | The scrypt admission budget stayed busy for `HSYNC_PREAUTH_KDF_WAIT_SECONDS`; retry after `Retry-After` |
-| `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` token verifications; retry after `Retry-After` |
+| `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` failed token verifications; retry after `Retry-After` |
 
 The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 `HSYNC-1007` respectively.

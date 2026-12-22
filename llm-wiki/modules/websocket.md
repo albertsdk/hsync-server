@@ -17,11 +17,11 @@ applied to disk and rebroadcast to the other subscribers of the same bucket.
 ## Invariants & gotchas
 
 **Handshake and admission**
-- Token verify (scrypt) runs on a worker thread so it never blocks the loop; a `protocol_version` mismatch against `PROTOCOL_VERSION_WS` is a hard fail.
+- Token verify (`hsync_server/auth.py::verify_token`) runs on a worker thread so the account-store read never blocks the loop; a `protocol_version` mismatch against `PROTOCOL_VERSION_WS` is a hard fail.
 - Bucket missing and no membership both close `4009` (indistinguishable). An admin token from outside the admin networks closes `4003`; a cid owned by another account closes `4000`.
 - The reply advertises the server's **honest** capability set (ADR-0024): `tombstones` + `vector_clocks` always, `compression`/`delta` only when enabled.
 - The token is verified **before** the per-IP slot is reserved (`hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_slot`), so unauthenticated sockets cannot exhaust the allowance of the addresses behind a proxy. Handshakes still authenticating hold a slot from a separate pool (`::try_acquire_handshake`), released in `finally`; past it the socket closes `1013`.
-- Admission refusals during auth (`AuthRateLimitedError`, scrypt gate busy past the pre-auth wait) close `1013`. Slot and budget keys are `client_budget_key` values (IPv6 `/64`).
+- Admission refusals during auth (`AuthRateLimitedError`: the failed-verification budget) close `1013`. Slot and budget keys are `client_budget_key` values (IPv6 `/64`).
 - Auth must arrive within `get_ws_auth_timeout`, else the connection is dropped.
 - Frame size is capped by uvicorn's `ws_max_size` (`hsync_server/__main__.py::main`), so an oversized frame is refused before it is buffered.
 

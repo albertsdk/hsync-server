@@ -427,7 +427,7 @@ With `HSYNC_LOG_FILE` set, the server rotates logs automatically:
 | **Max request body** | Configurable via `HSYNC_MAX_REQUEST_BODY_SIZE` (default = max upload + 64 MiB); rejected with `413` before the body is buffered. A body that is not a multipart transfer is held to `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` (default 1 MiB). |
 | **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies received at once; excess requests get `503`. |
 | **Concurrent downloads** | `HSYNC_MAX_CONCURRENT_DOWNLOADS` (default 64) bounds the streams served at once; excess requests get `503` with `Retry-After`. |
-| **Concurrent key verifications** | `HSYNC_MAX_CONCURRENT_KDF` (default 1) bounds the token-hashing work, so a burst of invalid tokens cannot exhaust memory. `HSYNC_PREAUTH_KDF_WAIT_SECONDS` (default 2) is how long a transfer waits for a slot before `503`. |
+| **Failed authentications** | `HSYNC_RATE_LIMIT_AUTH` (default 30/minute) bounds the failed token verifications per client network; once spent, further failures from that network get `429` until the budget refills, while valid tokens keep working. |
 | **Body stall** | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (default 120) abandons a request body that stops making progress, releasing its in-flight slot (`408`). |
 
 ### One process per state directory

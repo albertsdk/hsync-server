@@ -186,10 +186,8 @@ class TestWebSocketAuthentication:
         mock_websocket.close.assert_called_with(code=1013, reason="Connection limit reached")
 
     @pytest.mark.asyncio
-    async def test_exhausted_verification_budget_closes_1013_without_scrypt(
-        self, mock_websocket, monkeypatch
-    ):
-        """A network over its verification budget is refused before any KDF work."""
+    async def test_exhausted_verification_budget_closes_1013(self, mock_websocket, monkeypatch):
+        """A failure from a network that spent its budget closes 1013."""
         import hsync_server.auth as auth_module
         from hsync_server.rate_limiter import AuthAttemptLimiter
 
@@ -197,15 +195,12 @@ class TestWebSocketAuthentication:
         monkeypatch.setattr(auth_module, "auth_attempt_limiter", limiter)
         mock_websocket.client = None  # no peer address: keyed as "unknown"
         mock_websocket.headers = {}
-        limiter.allow("unknown")
-        kdf_runs = []
-        monkeypatch.setattr(auth_module, "_dummy_verify", lambda *_a: kdf_runs.append(1))
+        limiter.charge("unknown")
         mock_websocket.receive_text.return_value = _auth_frame("hs_bad")
 
         await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
 
         mock_websocket.close.assert_called_with(code=1013, reason="Try again later")
-        assert kdf_runs == []
 
     @pytest.mark.asyncio
     async def test_pending_handshake_cap_closes_1013(self, mock_websocket):

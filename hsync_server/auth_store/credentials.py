@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025 Alberto Basso
 
-"""Account-secret primitives: id/secret minting, token parsing, scrypt hashing.
+"""Account-secret primitives: id/secret minting, token parsing, secret hashing.
 
 Pure, stateless helpers shared by the store mixins. Nothing here touches the
 database.
@@ -9,10 +9,8 @@ database.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import os
 import re
 import secrets
 import time
@@ -29,11 +27,6 @@ __all__ = [
     "BUILTIN_ADMIN_NAME",
     "KEY_PREFIX_LEN",
     "LAST_USED_THROTTLE",
-    "SALT_LEN",
-    "SCRYPT_DKLEN",
-    "SCRYPT_N",
-    "SCRYPT_P",
-    "SCRYPT_R",
     "SECRET_HEX_LEN",
     "TOKEN_PREFIX",
     "mint_account_id",
@@ -52,17 +45,6 @@ KEY_PREFIX_LEN = 8  # first 8 hex chars of the active secret
 # the per-request auth hot path.
 _ACCOUNT_ID_RE = re.compile(f"^[{re.escape(ACCOUNT_ID_ALPHABET)}]{{{ACCOUNT_ID_LEN}}}$")
 
-# scrypt parameters (named, not magic numbers; overridable for tests via env).
-# Production: N=2**17, r=8, p=1 (~128 MB, sub-second verify).
-# Tests: set HSYNC_SCRYPT_N=16 in env for speed.
-SCRYPT_N = int(os.environ.get("HSYNC_SCRYPT_N", str(2**17)))
-SCRYPT_R = int(os.environ.get("HSYNC_SCRYPT_R", "8"))
-SCRYPT_P = int(os.environ.get("HSYNC_SCRYPT_P", "1"))
-SCRYPT_DKLEN = 32
-SALT_LEN = 16
-# scrypt requires ~128*N*r bytes; with N=2^17, r=8 → ~128 MB.
-SCRYPT_MAXMEM = int(os.environ.get("HSYNC_SCRYPT_MAXMEM", str(256 * 1024 * 1024)))
-
 # Built-in administrator: created when the store is empty, and the owner of every
 # bucket the local CLI creates. The id is one of the ordinary ACCOUNT_ID_LEN
 # alphanumeric ids, reserved here so it is never minted for another account; the
@@ -76,8 +58,6 @@ _SECRET_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # last_used_at throttle window (seconds)
 LAST_USED_THROTTLE = 300  # seconds (5 minutes)
-# Number of `$`-separated fields in a PHC scrypt hash: scrypt$<params>$<salt>$<hash>.
-_SCRYPT_PHC_PARTS = 5
 
 
 def mint_account_id() -> str:
@@ -102,8 +82,6 @@ def parse_token(token: str) -> tuple[str, str] | None:
 
     Account ids are exactly ``ACCOUNT_ID_LEN`` alphanumeric characters, the
     built-in administrator included. Returns ``None`` if the format is invalid.
-    The caller must run a dummy scrypt on the failure path to keep timing
-    uniform.
     """
     if not token.startswith(TOKEN_PREFIX):
         return None
@@ -125,57 +103,20 @@ def parse_token(token: str) -> tuple[str, str] | None:
     return account_id, secret
 
 
-def _hash_secret(secret: str, salt: bytes | None = None) -> str:
-    """Return a PHC-style scrypt hash string for *secret*.
+def _hash_secret(secret: str) -> str:
+    """Return the stored form of *secret*: its SHA-256, lowercase hex.
 
-    Format: ``$scrypt$ln=<log2(N)>,r=<r>,p=<p>$<salt b64>$<hash b64>``
+    The secret is 256 bits from ``secrets.token_hex`` (:func:`mint_secret`), so
+    a fast hash already makes recovering it from a leaked database infeasible;
+    a slow password KDF would only add per-request cost and a memory-exhaustion
+    surface for unauthenticated callers.
     """
-    if salt is None:
-        salt = secrets.token_bytes(SALT_LEN)
-    derived = hashlib.scrypt(
-        secret.encode("utf-8"),
-        salt=salt,
-        n=SCRYPT_N,
-        r=SCRYPT_R,
-        p=SCRYPT_P,
-        dklen=SCRYPT_DKLEN,
-        maxmem=SCRYPT_MAXMEM,
-    )
-    return (
-        f"$scrypt$ln={SCRYPT_N.bit_length() - 1},r={SCRYPT_R},p={SCRYPT_P}"
-        f"${base64.b64encode(salt).decode()}"
-        f"${base64.b64encode(derived).decode()}"
-    )
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
-def _verify_secret(secret: str, phc_hash: str) -> bool:
-    """Verify *secret* against a PHC-style scrypt hash (constant-time)."""
-    try:
-        parts = phc_hash.split("$")
-        if len(parts) != _SCRYPT_PHC_PARTS or parts[1] != "scrypt":
-            return False
-        params = dict(p.split("=") for p in parts[2].split(","))
-        n = 1 << int(params["ln"])
-        r = int(params["r"])
-        p = int(params["p"])
-        salt = base64.b64decode(parts[3])
-        expected = base64.b64decode(parts[4])
-        derived = hashlib.scrypt(
-            secret.encode("utf-8"),
-            salt=salt,
-            n=n,
-            r=r,
-            p=p,
-            dklen=len(expected),
-            maxmem=SCRYPT_MAXMEM,
-        )
-        return hmac.compare_digest(derived, expected)
-    except (KeyError, ValueError, TypeError):
-        return False
-
-
-# Pre-computed dummy hash for timing-safe "account unknown" path.
-_DUMMY_PHC = _hash_secret("hsync-dummy", secrets.token_bytes(SALT_LEN))
+def _verify_secret(secret: str, key_hash: str) -> bool:
+    """Whether *secret* hashes to *key_hash* (constant-time comparison)."""
+    return hmac.compare_digest(_hash_secret(secret).encode("ascii"), key_hash.encode("ascii"))
 
 
 def _key_prefix(secret: str) -> str:

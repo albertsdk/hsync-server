@@ -189,6 +189,19 @@ to the Internet. For an Internet-facing deployment:
 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
 ```
 
+### Protocols and cipher suites
+
+The built-in TLS listener accepts TLS 1.2 and TLS 1.3 only. Over TLS 1.2 it
+offers only suites with ECDHE key exchange and an AEAD cipher (AES-GCM or
+ChaCha20-Poly1305), so every session has forward secrecy and no CBC suite can
+be negotiated; TLS 1.3 suites are all of that kind. Every HSYNC client supports
+these. Give a reverse proxy the same policy, for example with nginx:
+
+```nginx
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE+AESGCM:ECDHE+CHACHA20;
+```
+
 ### Client-side certificate verification
 
 Use a valid CA-signed certificate (Let's Encrypt is free and automated).
@@ -246,10 +259,11 @@ Limits are counted per client network: an IPv4 address, or a whole IPv6 `/64`.
 The `/64`s of one IPv6 `/48` share an aggregate token-verification budget of 16
 times `HSYNC_RATE_LIMIT_AUTH`.
 
-`HSYNC_RATE_LIMIT_AUTH` counts full token verifications, which are
-memory-hard (scrypt). Already-verified tokens are cached and cost nothing, so
-connected clients are unaffected. Past the budget, REST answers `429` and a
-WebSocket handshake is closed with `1013`; clients retry later.
+`HSYNC_RATE_LIMIT_AUTH` counts failed token verifications: a malformed token,
+an unknown account or a wrong secret. A valid token costs nothing, so connected
+clients are unaffected, even behind a shared NAT or IPv6 `/64`. Past the budget,
+further failures get `429` over REST and a `1013` close over WebSocket until it
+refills; a valid token is still accepted.
 
 The `/health?size=` throughput probe is limited to 10 per minute per client
 network; a client sends it only at start-up and after a reconnect.
@@ -303,8 +317,7 @@ export HSYNC_MAX_METADATA_REQUEST_BODY_SIZE=65536   # 64 KiB
 Concurrent transfer bodies are budgeted process-wide and per client IP;
 requests over the budget get `503` with `Retry-After`. The tunables are
 `HSYNC_MAX_IN_FLIGHT_BODIES` (`64`), `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP`
-(`32`), `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`120`) and
-`HSYNC_PREAUTH_KDF_WAIT_SECONDS` (`2`).
+(`32`) and `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`120`).
 
 A delta upload (`POST …/delta/apply`) obeys the same `HSYNC_MAX_UPLOAD_SIZE`
 and `HSYNC_MIN_FREE_DISK_SPACE` guards as a full upload. A body that streams

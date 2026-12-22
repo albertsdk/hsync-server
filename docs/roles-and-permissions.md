@@ -150,7 +150,7 @@ authorization is determined by `(account role, bucket membership)`.
 |---|---|
 | Encryption in transit | TLS/WSS required in production (built-in TLS or a reverse proxy). Clients refuse non-encrypted connections to remote servers. |
 | Encryption at rest | **Operator responsibility** (e.g. LUKS/disk encryption). |
-| Account keys at rest | Stored only as `scrypt` hashes; the plaintext secret exists only when issued. |
+| Account keys at rest | Stored only as SHA-256 digests of their 256-bit random secret; the plaintext secret exists only when issued. |
 | Versioning | **Causal versioning** (vector clocks) resolves sync conflicts. It is not S3-style object versioning: there is no "list versions of a file". |
 | Deletions | Tombstones record deletions so they propagate to other clients, and expire after `HSYNC_TOMBSTONE_TTL_DAYS`. |
 
@@ -332,12 +332,14 @@ Status codes and WebSocket close codes are listed in
 ## Security Guarantees
 
 - **Anti-enumeration:** uniform 404/4009 for "nonexistent" and "inaccessible".
-- **Timing-safe:** verifying a nonexistent account costs the same as a real one.
+- **Constant-time check:** the secret digest is compared in constant time, and
+  each failed verification counts against the client network's
+  `HSYNC_RATE_LIMIT_AUTH` budget.
 - **No secrets in logs:** only `key_prefix` plus id/name.
 - **Immediate revocation:** rotate/disable through the API close the account's
   WS at once; a change made with the admin CLI takes effect at the next
   frame, ping or broadcast.
 - **Last admin protected:** the API cannot leave zero active admins.
-- **Token not recoverable:** shown once, only its scrypt hash is stored (the
+- **Token not recoverable:** shown once, only its SHA-256 digest is stored (the
   generated built-in admin token is written once to a `0600` file when there is
   no terminal).

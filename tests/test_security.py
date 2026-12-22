@@ -474,78 +474,63 @@ class TestWebSocketEventSecurity:
         )
 
 
-class TestPriorKeyCacheRevocation:
-    """A rotated-out prior key must not survive inside the KDF cache."""
+class TestPriorKeyRevocation:
+    """A rotated-out prior key stops verifying at the next rotation."""
 
     def test_second_rotation_revokes_a_cached_prior_key(self):
-        from hsync_server.auth import reset_auth_cache, verify_token
+        from hsync_server.auth import verify_token
         from hsync_server.auth_store import get_auth_store
         from hsync_server.exceptions import InvalidApiKeyError
 
-        reset_auth_cache()
-        try:
-            store = get_auth_store()
-            account_id, token1 = store.create_account("cache-user", "client")
+        store = get_auth_store()
+        account_id, token1 = store.create_account("cache-user", "client")
 
-            # First use caches token1 as an active-key verification.
-            assert verify_token(token1, store).id == account_id
+        assert verify_token(token1, store).id == account_id
 
-            # Rotation 1: token1 becomes the prior key (grace window) and is
-            # still accepted. The second call exercises the cached prior entry,
-            # which is bound to the current prior hash.
-            store.rotate_key(account_id, grace_seconds=3600)
-            assert verify_token(token1, store).id == account_id
-            assert verify_token(token1, store).id == account_id
+        # Rotation 1: token1 becomes the prior key (grace window) and is
+        # still accepted.
+        store.rotate_key(account_id, grace_seconds=3600)
+        assert verify_token(token1, store).id == account_id
+        assert verify_token(token1, store).id == account_id
 
-            # Rotation 2: the prior slot now holds rotation 1's key, so token1
-            # is no longer a valid secret. A cached prior result would wrongly
-            # keep it alive for the fresh grace window.
-            store.rotate_key(account_id, grace_seconds=3600)
+        # Rotation 2: the prior slot now holds rotation 1's key, so token1
+        # is no longer a valid secret.
+        store.rotate_key(account_id, grace_seconds=3600)
 
-            with pytest.raises(InvalidApiKeyError):
-                verify_token(token1, store)
-        finally:
-            reset_auth_cache()
+        with pytest.raises(InvalidApiKeyError):
+            verify_token(token1, store)
 
 
 class TestKeyRotationGrace:
     """Rotating a credential must never extend a key the operator let expire."""
 
     def test_rotating_an_expired_key_grants_no_grace(self):
-        from hsync_server.auth import reset_auth_cache, verify_token
+        from hsync_server.auth import verify_token
         from hsync_server.auth_store import get_auth_store
         from hsync_server.exceptions import InvalidApiKeyError
 
-        reset_auth_cache()
-        try:
-            store = get_auth_store()
-            account_id, token1 = store.create_account("expiring-user", "client")
-            store.set_expiry(account_id, int(time.time()) - 60)
+        store = get_auth_store()
+        account_id, token1 = store.create_account("expiring-user", "client")
+        store.set_expiry(account_id, int(time.time()) - 60)
 
-            with pytest.raises(InvalidApiKeyError):
-                verify_token(token1, store)
+        with pytest.raises(InvalidApiKeyError):
+            verify_token(token1, store)
 
-            # A grace window on an already-expired key would resurrect it.
-            store.rotate_key(account_id, grace_seconds=3600)
+        # A grace window on an already-expired key would resurrect it.
+        store.rotate_key(account_id, grace_seconds=3600)
 
-            with pytest.raises(InvalidApiKeyError):
-                verify_token(token1, store)
-        finally:
-            reset_auth_cache()
+        with pytest.raises(InvalidApiKeyError):
+            verify_token(token1, store)
 
     def test_rotating_a_live_key_still_grants_the_grace_window(self):
-        from hsync_server.auth import reset_auth_cache, verify_token
+        from hsync_server.auth import verify_token
         from hsync_server.auth_store import get_auth_store
 
-        reset_auth_cache()
-        try:
-            store = get_auth_store()
-            account_id, token1 = store.create_account("live-user", "client")
-            store.rotate_key(account_id, grace_seconds=3600)
+        store = get_auth_store()
+        account_id, token1 = store.create_account("live-user", "client")
+        store.rotate_key(account_id, grace_seconds=3600)
 
-            assert verify_token(token1, store).id == account_id
-        finally:
-            reset_auth_cache()
+        assert verify_token(token1, store).id == account_id
 
 
 class TestPriorKeySessionLiveness:

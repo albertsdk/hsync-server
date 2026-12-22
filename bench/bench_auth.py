@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025 Alberto Basso
 
-"""L1 — server auth micro-benchmark (pure: token parsing + KDF cache key).
+"""L1 — server auth micro-benchmark (pure: token parsing + secret verification).
 
-Every REST/WS request resolves the Bearer account token through the same two
-layers measured here: the wire token is parsed (``hs_<id 21>_<secret 64>``) and
-the KDF result is cached under ``SHA-256(token)``. The scrypt verification
-itself is deliberately not measured — it is the rare cache-miss cost and, by
-design, is CPU-fixed (the anti-enumeration dummy burn) — so this benchmark
-covers the per-request layers that run on every hit instead.
+Every REST/WS request resolves the Bearer account token through the two layers
+measured here: the wire token is parsed (``hs_<id 21>_<secret 64>``) and the
+secret is checked against the stored SHA-256 (constant-time comparison). The
+account lookup is a SQLite read and is not part of this pure-CPU benchmark.
 
 Measured ops assert the exact returned value so a silently wrong parse (accept
 or reject) can never be reported as fast.
@@ -20,14 +18,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
-import os
 import sys
 from pathlib import Path
-
-# Cheap scrypt for the one-time import dummy-hash (mirrors the test suite's
-# ``fast_scrypt`` fixture): the benchmark measures parsing, not the KDF.
-os.environ.setdefault("HSYNC_SCRYPT_N", "16")
 
 # Allow ``from common import ...`` when run from the bench/ directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,8 +34,7 @@ from common import (
     print_table,
 )
 
-from hsync_server.auth import _cache_key
-from hsync_server.auth_store import TOKEN_PREFIX, parse_token
+from hsync_server.auth_store import TOKEN_PREFIX, _hash_secret, _verify_secret, parse_token
 
 
 def _token(n: int, *, secret: str | None = None, account_id: str | None = None) -> str:
@@ -65,14 +56,15 @@ def main() -> None:
     bad_id = _token(2, account_id="!" * 21)
     bad_secret = _token(3, secret="z" * 64)
     short_secret = _token(4, secret="a" * 63)
-    cache_key_expected = hashlib.sha256(valid.encode("utf-8")).hexdigest()
+    stored_hash = _hash_secret(expected[1])
 
     assert parse_token(valid) == expected
     assert parse_token(bad_prefix) is None
     assert parse_token(bad_id) is None
     assert parse_token(bad_secret) is None
     assert parse_token(short_secret) is None
-    assert _cache_key(valid) == cache_key_expected
+    assert _verify_secret(expected[1], stored_hash)
+    assert not _verify_secret(make_hex(2), stored_hash)
 
     def op_parse_valid() -> None:
         assert parse_token(valid) == expected
@@ -86,15 +78,15 @@ def main() -> None:
     def op_parse_bad_secret() -> None:
         assert parse_token(bad_secret) is None
 
-    def op_cache_key() -> None:
-        assert _cache_key(valid) == cache_key_expected
+    def op_verify_secret() -> None:
+        assert _verify_secret(expected[1], stored_hash)
 
     results: list[BenchResult] = [
         measure("parse_token(valid)", op_parse_valid, count=count),
         measure("parse_token(bad_prefix)", op_parse_bad_prefix, count=count),
         measure("parse_token(bad_id)", op_parse_bad_id, count=count),
         measure("parse_token(bad_secret)", op_parse_bad_secret, count=count),
-        measure("auth_cache_key(sha256)", op_cache_key, count=count),
+        measure("verify_secret(sha256)", op_verify_secret, count=count),
     ]
 
     print(f"auth micro-benchmark (ops={count}, pure CPU, no I/O)")
