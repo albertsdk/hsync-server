@@ -121,7 +121,14 @@ header:
 HSYNC_TRUSTED_PROXIES=10.0.0.5,10.0.0.6
 ```
 
-Keep every proxy in the chain in the list.
+Keep every proxy in the chain in the list. The default, `127.0.0.1,::1`, trusts
+a proxy on the same host; listing another proxy replaces it, so keep the
+loopback addresses too if a local proxy also forwards. The proxy must append the
+client address (nginx `$proxy_add_x_forwarded_for`, as in
+[Reverse proxy](reverse-proxy.md)): a proxy that sends no `X-Forwarded-For`
+makes every client look like the proxy itself, and one that forwards the
+client's header unchanged lets it choose its address. Without any proxy on the
+host, set `HSYNC_TRUSTED_PROXIES=` (empty) so the header is never read.
 
 ### Restrict the admin token to your network
 

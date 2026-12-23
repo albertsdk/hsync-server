@@ -19,7 +19,9 @@ Reverse-proxy handling:
 - HSYNC_TRUSTED_PROXIES: comma-separated list of trusted reverse-proxy IPs.
   X-Forwarded-For is only honoured when the direct peer is one of these IPs;
   otherwise the header is ignored to prevent IP spoofing / rate-limit bypass.
-  Empty (default) = no proxy trusted, always use the direct peer address.
+  Default "127.0.0.1,::1" (a proxy on the same host); empty = no proxy
+  trusted, always use the direct peer address. This is the only place the
+  header is read: uvicorn's own proxy-header handling is off.
 
 Format: "<number>/<period>" where period is: second, minute, hour, day
 Examples: "100/minute", "1000/hour", "10/second"

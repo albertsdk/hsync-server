@@ -113,6 +113,39 @@ class TestAuthAndProtocol:
         assert body["age_s"] is None
 
 
+class TestForwardedFor:
+    def test_forwarded_for_from_loopback_cannot_spoof_an_admin_network(self, start_live_server):
+        # Given admin tokens restricted to a network the test client is not in,
+        # and no trusted proxy configured
+        env = {"HSYNC_ADMIN_ALLOWED_NETWORKS": "203.0.113.0/24", "HSYNC_TRUSTED_PROXIES": ""}
+        with start_live_server(env) as (base, api_key):
+            auth = {"Authorization": f"Bearer {api_key}"}
+            with httpx.Client(base_url=base, headers=auth, timeout=15.0) as c:
+                # When the loopback client claims an allowed address in X-Forwarded-For
+                r = c.get("/api/v1/admin/clients", headers={"X-Forwarded-For": "203.0.113.9"})
+
+                # Then the header is ignored: the peer itself is checked and refused
+                assert r.status_code == 403
+
+    def test_same_host_proxy_is_trusted_by_default(self, start_live_server):
+        # Given the default trusted proxies and admin tokens restricted to a
+        # network the test client is not in
+        env = {"HSYNC_ADMIN_ALLOWED_NETWORKS": "203.0.113.0/24"}
+        with start_live_server(env) as (base, api_key):
+            auth = {"Authorization": f"Bearer {api_key}"}
+            with httpx.Client(base_url=base, headers=auth, timeout=15.0) as c:
+                # When a loopback peer (a proxy on the host) forwards a client
+                # in the allowed network, and when it forwards no client address
+                forwarded = c.get(
+                    "/api/v1/admin/clients", headers={"X-Forwarded-For": "203.0.113.9"}
+                )
+                direct = c.get("/api/v1/admin/clients")
+
+                # Then the forwarded client is checked, and the bare peer is refused
+                assert forwarded.status_code == 200
+                assert direct.status_code == 403
+
+
 class TestRateLimits:
     def test_upload_rate_limit_returns_429(self, start_live_server, bb_upload):
         # Given a server with a tiny upload rate limit

@@ -375,9 +375,14 @@ class Settings(BaseSettings):
             "Comma-separated CIDR networks allowed to call the admin API (empty = every network)"
         ),
     )
+    # Loopback by default: a reverse proxy on the same host is the common
+    # deployment, and without trusting it every client would share its address
+    # (the console's loopback-only default would then answer the whole network).
     trusted_proxies: str = Field(
-        default="",
-        description="Comma-separated trusted reverse-proxy IPs for X-Forwarded-For",
+        default="127.0.0.1,::1",
+        description=(
+            "Comma-separated trusted reverse-proxy IPs for X-Forwarded-For (empty = trust none)"
+        ),
     )
 
     # WebSocket Configuration

@@ -71,7 +71,7 @@ class TestSettings:
         assert settings.rate_limit_upload == "200/minute"
         assert settings.rate_limit_download == "1000/minute"
         assert settings.rate_limit_ws_messages == "10/second"
-        assert settings.trusted_proxies_set == frozenset()
+        assert settings.trusted_proxies_set == frozenset({"127.0.0.1", "::1"})
 
     def test_custom_values(self):
         """Test that custom values are applied."""

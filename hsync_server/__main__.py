@@ -451,6 +451,12 @@ def main(
         # No ``Server: uvicorn``: the header identifies the stack to every probe
         # and is consumed by no client.
         server_header=False,
+        # The client address is resolved by the app alone, from HSYNC_TRUSTED_PROXIES
+        # (``rate_limiter.resolve_client_address``). uvicorn's own default would
+        # rewrite it from X-Forwarded-For for every loopback peer, so a same-host
+        # proxy that forwards a client-supplied header would let it spoof the
+        # address the admin networks, the console and the rate limits check.
+        proxy_headers=False,
         # Keep the loggers setup_logging routed to loguru: uvicorn's own config
         # would give its startup and access lines a format of their own.
         log_config=None,

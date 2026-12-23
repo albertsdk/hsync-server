@@ -113,7 +113,7 @@ always wins over it.
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
 | `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Failed token verifications per client network (IPv4 address or IPv6 `/64`), over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A valid token costs nothing and is never refused; once the budget is spent, further failures get `429` with `Retry-After` over REST and close `1013` over WebSocket until it refills (`0/minute` = unlimited) |
 | `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network. The same list bounds the web admin console, which answers only to loopback when it is empty |
-| `HSYNC_TRUSTED_PROXIES` | — | Comma-separated reverse-proxy IPs; `X-Forwarded-For` uses the rightmost untrusted hop |
+| `HSYNC_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated reverse-proxy IPs; `X-Forwarded-For` is read only from these peers and uses the rightmost untrusted hop. The default trusts a proxy on the same host; set it empty when nothing on the host forwards requests, so a loopback peer is never taken for another address |
 | `HSYNC_WS_HEARTBEAT_INTERVAL` | `30` | WebSocket heartbeat interval (seconds) |
 | `HSYNC_WS_HEARTBEAT_TIMEOUT` | `10` | WebSocket heartbeat timeout (seconds) |
 | `HSYNC_WS_AUTH_TIMEOUT` | `10` | WebSocket authentication timeout (seconds) |

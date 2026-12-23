@@ -125,6 +125,20 @@ class TestStartupOptions:
         _, kwargs = mock_run.call_args
         assert kwargs["server_header"] is False
 
+    def test_uvicorn_does_not_trust_forwarded_headers(self):
+        """Only HSYNC_TRUSTED_PROXIES decides whether X-Forwarded-For is honoured.
+
+        uvicorn's default trusts every loopback peer and rewrites the client
+        address before the app sees it.
+        """
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
+            result = runner.invoke(cli.app, [])
+
+        assert result.exit_code == 0
+        _, kwargs = mock_run.call_args
+        assert kwargs["proxy_headers"] is False
+
     def test_uvicorn_keeps_the_server_log_format(self):
         """uvicorn's access and startup lines go through loguru, not its own config."""
         run_p, log_p, ssl_p, reload_p = _patches(reload=False)
