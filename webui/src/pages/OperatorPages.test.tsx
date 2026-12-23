@@ -71,14 +71,14 @@ function inventory(name: string, onDisk: boolean) {
   return { name, on_disk: onDisk, owner: OWNER, members: [{ id: "m1", name: "bob", role: "member" }] };
 }
 
-function historyPage() {
+function historyPage(reason: "overwrite" | "delete" = "overwrite") {
   return {
     bucket: "photos",
     storage_bytes: 10,
     total: 1,
     next_cursor: null,
     entries: [
-      { entry_id: "e1", path: "docs/a.txt", size: 10, recorded_at: 1_700_000_000, reason: "overwrite", cid: null },
+      { entry_id: "e1", path: "docs/a.txt", size: 10, recorded_at: 1_700_000_000, reason, cid: null },
     ],
   };
 }
@@ -122,21 +122,46 @@ describe("bucket detail", () => {
 });
 
 describe("bucket history", () => {
-  it("restores an entry, overwriting only when asked", async () => {
+  it("restores an overwritten version over the newer file unless told not to", async () => {
     const restore = "POST /api/v1/admin/buckets/photos/history/e1/restore";
     serve({
       "GET /api/v1/admin/buckets": () => json({ buckets: [inventory("photos", true)] }),
-      "GET /api/v1/admin/buckets/photos/history": () => json(historyPage()),
+      "GET /api/v1/admin/buckets/photos/history": () => json(historyPage("overwrite")),
       [restore]: () => json({ status: "restored", path: "docs/a.txt", size: 10 }),
     });
     const user = userEvent.setup();
     renderAt("/buckets/photos");
     await user.click(await screen.findByRole("button", { name: "Restore: docs/a.txt" }));
     const dialog = await screen.findByRole("dialog", { name: "Restore this version?" });
-    await user.click(within(dialog).getByRole("checkbox"));
+    expect(within(dialog).getByRole("checkbox")).toBeChecked();
     await user.click(within(dialog).getByRole("button", { name: "Restore" }));
     expect(await screen.findByText("Version restored.")).toBeInTheDocument();
     expect(await sent(restore)[0]!.clone().json()).toEqual({ overwrite: true });
+  });
+
+  it("offers to replace the file when a deleted version's path is taken", async () => {
+    const restore = "POST /api/v1/admin/buckets/photos/history/e1/restore";
+    let attempts = 0;
+    serve({
+      "GET /api/v1/admin/buckets": () => json({ buckets: [inventory("photos", true)] }),
+      "GET /api/v1/admin/buckets/photos/history": () => json(historyPage("delete")),
+      [restore]: () =>
+        ++attempts === 1
+          ? json({ error: "HSYNC-3004", message: "occupied", details: { reason: "path_occupied" } }, 409)
+          : json({ status: "restored", path: "docs/a.txt", size: 10 }),
+    });
+    const user = userEvent.setup();
+    renderAt("/buckets/photos");
+    await user.click(await screen.findByRole("button", { name: "Restore: docs/a.txt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Restore this version?" });
+    const overwrite = within(dialog).getByRole("checkbox");
+    expect(overwrite).not.toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    expect(await within(dialog).findByRole("checkbox", { checked: true })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText("Version restored.")).toBeInTheDocument();
+    const bodies = await Promise.all(sent(restore).map((request) => request.clone().json()));
+    expect(bodies).toEqual([{ overwrite: false }, { overwrite: true }]);
   });
 });
 

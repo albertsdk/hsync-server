@@ -15,7 +15,7 @@ Admin operates on any bucket; owner on their own; member gets 403; others 404.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, Request, status
 from fastapi.responses import JSONResponse
@@ -122,7 +122,12 @@ async def list_members(
     result = []
     for m in members:
         acct = store.get_account(m.client_id)
-        result.append(BucketMember(id=m.client_id, name=acct.name if acct else "?", role=m.role))
+        # The store's role is a plain string its CHECK constraint bounds: validate it.
+        result.append(
+            BucketMember.model_validate(
+                {"id": m.client_id, "name": acct.name if acct else "?", "role": m.role}
+            )
+        )
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
@@ -222,6 +227,7 @@ async def transfer_or_reclaim_owner(
 
     store = get_auth_store()
     current_owner = store.get_owner(bucket)
+    action: Literal["transferred", "reclaimed"]
     try:
         if current_owner is None:
             # Orphan reclaim — admin only (checked by _check_owner_or_admin

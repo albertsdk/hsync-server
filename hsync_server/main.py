@@ -71,6 +71,7 @@ from .instance_lock import (
 )
 from .logger import logging_configured, setup_logging
 from .middleware import (
+    AdminNoStoreMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
     RequestIdMiddleware,
@@ -296,6 +297,9 @@ configure_cors(app, enabled=get_cors_enabled(), origins=get_cors_origins())
 
 # Record administrative changes once their answer is known (ADR-0067).
 app.add_middleware(AdminAuditMiddleware)
+
+# Admin answers carry secrets (one-time tokens, the CSRF token): never cached.
+app.add_middleware(AdminNoStoreMiddleware)
 
 # Count answered sync API requests for the console's activity chart.
 app.add_middleware(ActivityMiddleware)

@@ -17,6 +17,7 @@ import pytest
 from hsync_common.protocol.rest import (
     REST_ADMIN_AUDIT_PATH,
     REST_ADMIN_BUCKETS_PATH,
+    REST_ADMIN_CLIENT_EXPIRY_PATH,
     REST_ADMIN_CLIENT_PATH,
     REST_ADMIN_CLIENT_ROLE_PATH,
     REST_ADMIN_CLIENT_ROTATE_KEY_PATH,
@@ -197,3 +198,25 @@ class TestAuditDetail:
         entry = await self._newest(admin)
         assert entry["detail"] == "name=zoe role=client"
         assert "hs_" not in str(entry)
+
+
+class TestCreateRefusals:
+    async def test_an_invalid_name_names_its_reason(self, admin):
+        response = await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": "-bad"})
+        assert response.status_code == 400
+        assert _reason(response) == "invalid_name"
+
+    async def test_an_unknown_role_is_refused_by_the_schema(self, admin):
+        response = await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": "eve", "role": "root"})
+        assert response.status_code == 422
+        assert get_auth_store().resolve_account("eve") is None
+
+
+class TestSetExpiryRefusals:
+    async def test_an_empty_change_names_its_reason(self, admin):
+        account_id, _ = get_auth_store().create_account("frank", "client", None)
+        response = await admin.patch(
+            REST_ADMIN_CLIENT_EXPIRY_PATH.format(client_id=account_id), json={}
+        )
+        assert response.status_code == 400
+        assert _reason(response) == "invalid_expiry"

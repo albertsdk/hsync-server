@@ -106,6 +106,14 @@ class TestAdminOnly:
     async def test_no_credential_is_unauthenticated(self, anonymous):
         assert (await anonymous.get(REST_ADMIN_OVERVIEW_PATH)).status_code == 401
 
+    async def test_admin_answers_are_never_cached(self, admin, anonymous):
+        # One-time tokens and the CSRF token travel in these bodies.
+        created = await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": "nocache"})
+        assert created.headers["cache-control"] == "no-store"
+        assert (await admin.get(REST_ADMIN_CONFIG_PATH)).headers["cache-control"] == "no-store"
+        refused = await anonymous.get(REST_ADMIN_OVERVIEW_PATH)
+        assert refused.headers["cache-control"] == "no-store"
+
 
 class TestOverview:
     async def test_reports_counts_disk_and_uptime(self, admin, bucket_root, live_connection):
@@ -489,6 +497,13 @@ class TestAuditTrail:
         assert rest["next_before"] is None
         ids = [e["id"] for e in first["entries"] + rest["entries"]]
         assert ids == sorted(ids, reverse=True)
+
+    async def test_a_trail_that_fills_its_last_page_exactly_has_no_next_page(self, admin):
+        for name in ("u1", "u2"):
+            await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": name})
+        page = (await admin.get(REST_ADMIN_AUDIT_PATH, params={"limit": 2})).json()
+        assert len(page["entries"]) == 2
+        assert page["next_before"] is None
 
     async def test_trail_is_bounded(self, admin, monkeypatch):
         from hsync_server.auth_store import audit

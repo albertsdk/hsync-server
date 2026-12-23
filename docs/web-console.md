@@ -63,14 +63,18 @@ answers with a session cookie that JavaScript cannot read.
 The account you are signed in with cannot rotate its own key, change its role,
 be disabled or be deleted from the console, since each would end the session:
 use another admin account or the CLI. The built-in admin can be disabled, not
-deleted or made a client. A change that would leave no active admin with a
-valid key is refused.
+deleted or made a client. Rotating the built-in admin's key retires
+`HSYNC_ADMIN_KEY`: from then on, sign in with the new token, which the dialog
+shows once. A change that would leave no active admin with a valid key is
+refused.
 
 A key expiry is **never**, **after a number of days**, or **on a date**: the
 key stops working at the end of that day, in the browser's timezone, and the
-day must be after today. Rotating a key gives the new key the expiry you choose
-in the dialog, which starts from the current key's expiry date: the new key
-never inherits an expiry on its own.
+day must be after today. A key whose expiry lies ahead also offers **keep the
+current expiry**, which keeps it to the second. Rotating a key gives the new
+key the expiry you choose in the dialog, which starts from keeping the current
+one; when the current key has already expired, the dialog asks you to choose,
+so a rotation never lifts an expiry unless you pick **never**.
 
 A bucket **missing on disk** (its directory is gone but the server still holds
 its memberships or versions) can only be deleted: its members and preserved
@@ -87,7 +91,9 @@ criteria you saw. It selects again when it runs: an item that has aged past the
 limit since the preview is deleted too, and the result reports the final count.
 Restoring a version puts it back at its path as a new change that clients sync;
 if a file is there now, the restore is refused unless you choose to replace it,
-and the replaced content is preserved first.
+and the replaced content is preserved first. For a version that was overwritten,
+replacing is preselected, since its path holds the newer file; after a refusal
+because the path is taken, it is selected for the next attempt.
 
 The console does not rotate the TLS certificate: use
 `hsync-server admin tls rotate`.
@@ -99,7 +105,8 @@ edits are saved together, or none if one is not valid (its message appears next
 to it). **Discard** drops the unsaved edits; **Restore default** drops a change
 saved from the console. Unsaved edits survive moving to another page of the
 console or another settings section, not signing out or closing the tab; a dot
-next to a section marks its unsaved edits.
+next to a section marks its unsaved edits. While edits are unsaved, the browser
+asks before leaving or reloading the console, from whichever page.
 
 | Badge | Meaning |
 | --- | --- |

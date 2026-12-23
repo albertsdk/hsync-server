@@ -45,12 +45,17 @@ export function useBuckets() {
   });
 }
 
-/** Mutations invalidate what they change, plus the overview counters. */
+/**
+ * Mutations invalidate what they change, plus the overview counters and the
+ * audit trail, which records every change the console makes.
+ */
 function useInvalidate() {
   const client = useQueryClient();
   return (...keys: readonly (readonly string[])[]) =>
     Promise.all(
-      [...keys, queryKeys.overview].map((queryKey) => client.invalidateQueries({ queryKey })),
+      [...keys, queryKeys.overview, queryKeys.audit].map((queryKey) =>
+        client.invalidateQueries({ queryKey }),
+      ),
     );
 }
 
@@ -116,11 +121,13 @@ export function useSetAccountEnabled() {
           : api.POST("/api/v1/admin/clients/{client_id}/disable", { params }),
       );
     },
-    onSuccess: () => invalidate(queryKeys.accounts),
+    // Disabling closes the account's sessions.
+    onSuccess: () => invalidate(queryKeys.accounts, queryKeys.connections),
   });
 }
 
 export function useDeleteAccount() {
+  const client = useQueryClient();
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: ({ id, cascade }: { id: string; cascade: boolean }) =>
@@ -129,7 +136,11 @@ export function useDeleteAccount() {
           params: { path: { client_id: id }, query: { cascade } },
         }),
       ),
-    onSuccess: () => invalidate(queryKeys.accounts, queryKeys.buckets),
+    // The account's sessions close; a cascade takes its buckets' history along.
+    onSuccess: async (_result, { cascade }) => {
+      if (cascade) client.removeQueries({ queryKey: ["history"] });
+      await invalidate(queryKeys.accounts, queryKeys.buckets, queryKeys.connections);
+    },
   });
 }
 
@@ -228,10 +239,15 @@ export function useConfig() {
 /** Change settings (null restores a default); the answer is the new view. */
 export function useUpdateConfig() {
   const client = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (values: Record<string, unknown>) =>
       unwrap(api.PATCH("/api/v1/admin/config", { body: { values } })),
-    onSuccess: (view) => client.setQueryData(queryKeys.config, view),
+    // The overview reports some settings (the disk reserve).
+    onSuccess: async (view) => {
+      client.setQueryData(queryKeys.config, view);
+      await invalidate();
+    },
   });
 }
 
@@ -297,9 +313,11 @@ export function usePrune(target: PruneTarget) {
   return useMutation({
     mutationFn: (body: Schemas["PruneRequest"]) => unwrap(api.POST(PRUNE_PATHS[target], { body })),
     onSuccess: async (result) => {
-      if (result.dry_run || target !== "conflicts") return;
       // A conflict copy is deleted like any synced file: its bytes join the history.
-      await client.invalidateQueries({ queryKey: ["history"] });
+      if (!result.dry_run && target === "conflicts") {
+        await client.invalidateQueries({ queryKey: ["history"] });
+      }
+      // A preview is audited as well.
       await invalidate();
     },
   });
@@ -312,8 +330,8 @@ export function usePruneHistory() {
     mutationFn: (body: Schemas["HistoryPruneRequest"]) =>
       unwrap(api.POST("/api/v1/admin/maintenance/prune-history", { body })),
     onSuccess: async (result) => {
-      if (result.dry_run) return;
-      await client.invalidateQueries({ queryKey: ["history"] });
+      if (!result.dry_run) await client.invalidateQueries({ queryKey: ["history"] });
+      // A preview is audited as well.
       await invalidate();
     },
   });

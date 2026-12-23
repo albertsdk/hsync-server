@@ -18,6 +18,7 @@ import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
 import { en, type MessageKey } from "../i18n/en";
 import { formatBytes } from "../lib/format";
+import { DRAFT_KEY } from "../lib/settingsDraft";
 import { errorText } from "../lib/errors";
 
 type Entry = Schemas["ConfigEntry"];
@@ -82,10 +83,6 @@ function isNoop(entry: Entry, edit: Edit): boolean {
   return toPayload(entry, edit) === entry.value;
 }
 
-// Kept in the query cache across visits to the page, so leaving it does not
-// drop unsaved changes; signing out clears the cache, and the draft with it.
-const DRAFT_KEY = ["settings-draft"] as const;
-
 function useDraft() {
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => client.getQueryData<Draft>(DRAFT_KEY) ?? {});
@@ -93,13 +90,6 @@ function useDraft() {
     client.setQueryDefaults(DRAFT_KEY, { gcTime: Number.POSITIVE_INFINITY });
     client.setQueryData(DRAFT_KEY, draft);
   }, [client, draft]);
-  const dirty = Object.keys(draft).length > 0;
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
   return [draft, setDraft] as const;
 }
 

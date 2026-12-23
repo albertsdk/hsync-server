@@ -14,7 +14,7 @@ Consumers: ``hsync_server.main`` (router inclusion).
 from __future__ import annotations
 
 from asyncio import to_thread
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -38,6 +38,7 @@ from hsync_server.api.admin_models import (
     AccountInfo,
     AccountList,
     AccountRole,
+    AccountRoleName,
     AccountStatus,
     BucketHistory,
     BucketInventory,
@@ -96,7 +97,7 @@ StoreDep = Annotated[AuthStore, Depends(get_auth_store)]
 
 class CreateClientRequest(BaseModel):
     name: str = Field(..., description="Account name (1-64 chars, alphanumeric with . _ -)")
-    role: str = Field(default="client", description="Account role: 'admin' or 'client'")
+    role: AccountRoleName = Field(default="client", description="Account role")
     expires_at: str | None = Field(default=None, description="RFC3339 UTC expiry timestamp")
     valid_days: int | None = Field(default=None, ge=1, description="Key validity in days (≥1)")
 
@@ -116,7 +117,7 @@ class SetExpiryRequest(BaseModel):
 
 
 class SetRoleRequest(BaseModel):
-    role: Literal["admin", "client"] = Field(..., description="The account's new role")
+    role: AccountRoleName = Field(..., description="The account's new role")
 
 
 class CreateBucketRequest(BaseModel):
@@ -172,10 +173,7 @@ async def create_client(
     try:
         validate_name(req.name)
     except ValueError as e:
-        raise ValidationError(str(e)) from None
-
-    if req.role not in ("admin", "client"):
-        raise ValidationError("Role must be 'admin' or 'client'.")
+        raise ValidationError(str(e), details={"reason": "invalid_name"}) from None
 
     expires_at = _parse_expiry(req.expires_at, req.valid_days)
 
@@ -246,10 +244,13 @@ async def set_expiry(
     else:
         expires_at = _parse_expiry(req.expires_at, req.valid_days)
         if expires_at is None:
-            raise ValidationError("Provide 'expires_at', 'valid_days', or 'none'.")
+            raise ValidationError(
+                "Provide 'expires_at', 'valid_days', or 'none'.",
+                details={"reason": "invalid_expiry"},
+            )
 
     try:
-        store.set_expiry(client_id, expires_at)
+        await to_thread(store.set_expiry, client_id, expires_at)
     except TargetNotFoundError:
         return account_not_found_response()
 
@@ -271,7 +272,7 @@ async def disable_client(
     if client_id == ctx.id:
         return conflict_response("Cannot disable your own account.", "self_action")
     try:
-        store.disable(client_id)
+        await to_thread(store.disable, client_id)
     except TargetNotFoundError:
         return account_not_found_response()
     except ConflictError as e:
@@ -291,7 +292,7 @@ async def disable_client(
 async def enable_client(request: Request, client_id: str, store: StoreDep) -> JSONResponse:
     """Enable a previously disabled account."""
     try:
-        store.enable(client_id)
+        await to_thread(store.enable, client_id)
     except TargetNotFoundError:
         return account_not_found_response()
 
@@ -316,7 +317,7 @@ async def set_role(
     if client_id == ctx.id:
         return conflict_response("Cannot change the role of your own account.", "self_action")
     try:
-        store.set_role(client_id, req.role)
+        await to_thread(store.set_role, client_id, req.role)
     except TargetNotFoundError:
         return account_not_found_response()
     except ConflictError as e:
@@ -396,7 +397,7 @@ async def create_bucket_on_behalf(
         raise InvalidBucketNameError(details={"bucket": req.bucket})
 
     # Resolve owner by id or name.
-    target = store.resolve_account(req.owner)
+    target = await to_thread(store.resolve_account, req.owner)
     if target is None:
         return account_not_found_response()
     if target.status != "active":
@@ -473,13 +474,16 @@ async def list_bucket_history(
         content=BucketHistory(
             bucket=bucket,
             entries=[
-                HistoryEntryInfo(
-                    entry_id=item.entry_id,
-                    path=item.entry["relpath"],
-                    size=item.entry["size"],
-                    recorded_at=item.entry["recorded_at"],
-                    reason=item.entry["reason"],
-                    cid=item.entry["cid"],
+                # ``reason`` is a plain string the record parser bounds: validate it.
+                HistoryEntryInfo.model_validate(
+                    {
+                        "entry_id": item.entry_id,
+                        "path": item.entry["relpath"],
+                        "size": item.entry["size"],
+                        "recorded_at": item.entry["recorded_at"],
+                        "reason": item.entry["reason"],
+                        "cid": item.entry["cid"],
+                    }
                 )
                 for item in page
             ],
@@ -523,7 +527,9 @@ async def restore_bucket_history_entry(
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content=RestoreResult(
-                status=outcome.status.value, path=outcome.relpath, size=outcome.size
+                status="restored" if outcome.status is RestoreStatus.RESTORED else "unchanged",
+                path=outcome.relpath,
+                size=outcome.size,
             ).model_dump(),
         )
     if outcome.status is RestoreStatus.CONFLICT:

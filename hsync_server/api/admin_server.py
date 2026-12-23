@@ -453,11 +453,14 @@ async def list_audit(
     before: int | None = Query(None, ge=1, description="Only entries older than this id"),
 ) -> AuditPage:
     """The administrative audit trail, newest first."""
-    records = await to_thread(store.list_audit, limit=limit, before_id=before)
+    # One record past the page tells whether another page exists, so a trail
+    # that is an exact multiple of *limit* does not end on an empty page.
+    records = await to_thread(store.list_audit, limit=limit + 1, before_id=before)
     entries = [AuditEntry.model_validate(record, from_attributes=True) for record in records]
+    page = entries[:limit]
     return AuditPage(
-        entries=entries,
-        next_before=entries[-1].id if len(entries) == limit else None,
+        entries=page,
+        next_before=page[-1].id if len(entries) > limit else None,
     )
 
 

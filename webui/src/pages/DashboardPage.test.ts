@@ -92,7 +92,7 @@ describe("collectAlerts", () => {
   it("counts buckets without an owner", () => {
     const buckets: Schemas["BucketInventoryItem"][] = [
       { name: "a", on_disk: true, members: [], owner: null },
-      { name: "b", on_disk: true, members: [], owner: { id: "1", name: "x", role: "client" } },
+      { name: "b", on_disk: true, members: [], owner: { id: "1", name: "x", role: "owner" } },
     ];
     const alerts = collectAlerts(overview(), [], buckets, NO_CONFIG, t, "en", NOW);
     expect(alerts.map((a) => a.message)).toEqual([t("dashboard.alert.orphans", { count: 1 })]);

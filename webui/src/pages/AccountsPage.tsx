@@ -16,7 +16,7 @@ import {
   useSetRole,
 } from "../api/queries";
 import { useSignedIn } from "../auth/session";
-import { ConfirmDialog, RelativeTime, TokenReveal } from "../components/common";
+import { ConfirmDialog, RelativeTime, RichText, TokenReveal } from "../components/common";
 import { ExpiryField, expiryBody, expiryError, expiryOf, type Expiry } from "../components/ExpiryField";
 import { Button } from "../components/ui/button";
 import { Dialog } from "../components/ui/dialog";
@@ -160,8 +160,8 @@ function RotateDialog({ account, onClose, onRotated }: { account: Account; onClo
   const toast = useToast();
   const rotate = useRotateKey();
   const [grace, setGrace] = useState("");
-  // The new key starts with the current expiry date: rotating is not a way to
-  // lift an expiry by accident.
+  // The new key keeps the current expiry, to the second: rotating is not a way
+  // to lift or move an expiry by accident.
   const [expiry, setExpiry] = useState<Expiry>(expiryOf(account.key_expires_at));
   const graceSeconds = optionalPositive(grace);
   const invalidGrace = Number.isNaN(graceSeconds);
@@ -192,6 +192,11 @@ function RotateDialog({ account, onClose, onRotated }: { account: Account; onClo
         </>
       }
     >
+      {account.id === BUILTIN_ADMIN_ID ? (
+        <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <RichText text={t("accounts.rotateBuiltinWarning")} />
+        </p>
+      ) : null}
       <Field label={t("accounts.graceSeconds")} hint={t("accounts.graceHint")}>
         {({ id, describedBy }) => (
           <Input
@@ -214,7 +219,9 @@ function ExpiryDialog({ account, onClose }: { account: Account; onClose: () => v
   const toast = useToast();
   const setExpiry = useSetExpiry();
   const [expiry, setValue] = useState<Expiry>(expiryOf(account.key_expires_at));
-  const invalid = expiryError(expiry) !== null;
+  // Keeping the expiry, or "never" on a key that has none, changes nothing.
+  const unchanged = expiry.mode === "keep" || (expiry.mode === "never" && account.key_expires_at == null);
+  const invalid = unchanged || expiryError(expiry) !== null;
   const submit = () => {
     if (invalid) return;
     setExpiry.mutate(

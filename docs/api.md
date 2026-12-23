@@ -275,7 +275,8 @@ a new account, the target of a membership or ownership change; it is `null`
 when there is nothing to add to the path.
 
 `via` is `token` or `session`, or `null` when no token was recognised. A console login is recorded with `via` `token` and the account that sent the token, whether it was granted or refused.
-`next_before` is set when more entries may follow. Request bodies are never
+`next_before` is set only when older entries follow, so the last page never
+comes back empty. Request bodies are never
 recorded. The trail keeps the most recent 10,000 entries and survives the
 deletion of the accounts it names. Changes made with the `hsync-server admin`
 CLI act on the files directly and are not part of it.
@@ -737,6 +738,10 @@ Errors follow this JSON format:
 }
 ```
 
+Every answer under `/api/v1/admin/` carries `Cache-Control: no-store`: they
+hold one-time tokens, the console's CSRF token and the server's configuration.
+A `role` outside `admin` and `client` is refused by the request schema (`422`).
+
 An admin or membership refusal names its cause in `details.reason`, a stable
 slug the web console translates (the English `message` is for people reading
 the raw answer), with any count it mentions alongside:
@@ -760,7 +765,8 @@ the raw answer), with any count it mentions alongside:
 | `has_owner` | 409 | An orphan reclaim on a bucket that has an owner |
 | `concurrent_change` | 409 | The ownership changed during the request |
 | `path_occupied`, `history_damaged` | 409 | A history restore onto an occupied path, or from a copy that no longer matches |
-| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future |
+| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future; or a set-expiry body names none of `expires_at`, `valid_days`, `none` |
+| `invalid_name` | 400 | A new account's name is not 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit |
 | `account_not_found`, `bucket_not_found`, `connection_not_found`, `history_entry_not_found`, `not_a_member` | 404 | The target does not exist |
 
 > **Exception: the delta-transfer endpoints** (`/files/delta/*`) return

@@ -64,9 +64,10 @@ export function sent(route: string): Request[] {
   return fetchMock.mock.calls.map(([request]) => request).filter((request) => key(request) === route);
 }
 
+/** Render the whole console at *path*; the query client is returned for inspection. */
 export function renderAt(path = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
         <ToastProvider>
@@ -79,4 +80,5 @@ export function renderAt(path = "/") {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }

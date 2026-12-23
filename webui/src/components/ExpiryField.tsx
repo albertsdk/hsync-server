@@ -4,16 +4,22 @@
 import { useId } from "react";
 
 import { useI18n } from "../i18n";
+import { formatDateTime } from "../lib/format";
 import { Field, Input } from "./ui/field";
 
-export type ExpiryMode = "never" | "days" | "date";
+export type ExpiryMode = "keep" | "never" | "days" | "date";
 
-/** A key expiry being edited: never, after some days, or at the end of a day. */
+/**
+ * A key expiry being edited: the key's current one kept to the second, never,
+ * after some days, or at the end of a day.
+ */
 export interface Expiry {
   mode: ExpiryMode;
   days: string;
   /** A local calendar day, YYYY-MM-DD (what <input type="date"> holds). */
   date: string;
+  /** The key's current expiry (Unix UTC) while it lies ahead; null otherwise. */
+  current: number | null;
 }
 
 /** What the API takes: an RFC 3339 instant, a number of days, or neither. */
@@ -34,10 +40,15 @@ function endOfDay(day: string): Date | null {
   return Number.isNaN(end.getTime()) ? null : end;
 }
 
-/** The editor's state for a key that expires at *unix* (null: never). */
+/**
+ * The editor's state for a key that expires at *unix* (null: never). A coming
+ * expiry is kept as it is; a passed one asks for a choice, so that neither
+ * lifts an expiry by accident.
+ */
 export function expiryOf(unix: number | null | undefined, nowMs = Date.now()): Expiry {
-  if (unix == null || unix * 1000 <= nowMs) return { mode: "never", days: "", date: "" };
-  return { mode: "date", days: "", date: localDay(new Date(unix * 1000)) };
+  if (unix == null) return { mode: "never", days: "", date: "", current: null };
+  if (unix * 1000 <= nowMs) return { mode: "date", days: "", date: "", current: null };
+  return { mode: "keep", days: "", date: "", current: unix };
 }
 
 /** Why *expiry* cannot be sent, as a message key, or null when it can. */
@@ -45,6 +56,9 @@ export function expiryError(expiry: Expiry, nowMs = Date.now()) {
   if (expiry.mode === "days") {
     const days = Number(expiry.days.trim());
     return expiry.days.trim() && Number.isInteger(days) && days >= 1 ? null : ("accounts.expiry.invalidDays" as const);
+  }
+  if (expiry.mode === "keep") {
+    return expiry.current !== null && expiry.current * 1000 > nowMs ? null : ("accounts.expiry.invalidDate" as const);
   }
   if (expiry.mode === "date") {
     // A key that would expire today is a typo more often than a plan.
@@ -56,28 +70,32 @@ export function expiryError(expiry: Expiry, nowMs = Date.now()) {
 
 /** The request fields for a valid *expiry*. */
 export function expiryBody(expiry: Expiry): ExpiryBody {
+  if (expiry.mode === "keep") return { expires_at: new Date(expiry.current! * 1000).toISOString(), valid_days: null };
   if (expiry.mode === "days") return { expires_at: null, valid_days: Number(expiry.days.trim()) };
   if (expiry.mode === "date") return { expires_at: endOfDay(expiry.date)!.toISOString(), valid_days: null };
   return { expires_at: null, valid_days: null };
 }
 
-const MODES: readonly ExpiryMode[] = ["never", "days", "date"];
+const MODES: readonly ExpiryMode[] = ["keep", "never", "days", "date"];
 const MODE_LABELS = {
+  keep: "accounts.expiry.keep",
   never: "accounts.expiry.never",
   days: "accounts.expiry.days",
   date: "accounts.expiry.date",
 } as const;
 
-/** Never, after N days or on a day: the one control every key expiry uses. */
+/** Keep, never, after N days or on a day: the one control every key expiry uses. */
 export function ExpiryField({ value, onChange }: { value: Expiry; onChange: (next: Expiry) => void }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const name = useId();
   const error = expiryError(value);
+  const current = value.current;
+  const modes = MODES.filter((mode) => mode !== "keep" || current !== null);
   return (
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium">{t("accounts.expiry")}</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {MODES.map((mode) => (
+        {modes.map((mode) => (
           <label key={mode} className="flex items-center gap-2 text-sm">
             <input
               type="radio"
@@ -86,7 +104,9 @@ export function ExpiryField({ value, onChange }: { value: Expiry; onChange: (nex
               checked={value.mode === mode}
               onChange={() => onChange({ ...value, mode })}
             />
-            {t(MODE_LABELS[mode])}
+            {mode === "keep" && current !== null
+              ? t("accounts.expiry.keep", { when: formatDateTime(current, language) })
+              : t(MODE_LABELS[mode])}
           </label>
         ))}
       </div>

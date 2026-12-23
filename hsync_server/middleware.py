@@ -10,6 +10,7 @@ This module provides middleware for request processing, including:
 - Pre-body authentication of transfer requests (before FastAPI spools them)
 - Bounded request-body size, in-flight budgets and receive-stall deadlines
 - Gzip compression of API responses that never touches transfer payloads
+- ``Cache-Control: no-store`` on every admin API answer
 """
 
 import asyncio
@@ -18,6 +19,7 @@ import re
 import uuid
 
 from fastapi import Request
+from hsync_common.protocol.rest import REST_API_PREFIX
 from loguru import logger as log
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.gzip import GZipMiddleware
@@ -39,6 +41,38 @@ from .error_handlers import get_status_code_for_exception, retry_after_headers
 from .exceptions import HSyncError
 from .logger import set_request_id
 from .rate_limiter import resolve_client_ip
+
+_ADMIN_API_PREFIX = f"{REST_API_PREFIX}/admin/"
+
+
+class AdminNoStoreMiddleware:
+    """Pure ASGI middleware: no admin API answer is kept by a browser or a proxy.
+
+    Those answers carry one-time tokens, the console's CSRF token and the
+    server's whole configuration; errors included, none of them may be cached.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith(_ADMIN_API_PREFIX):
+            await self.app(scope, receive, send)
+            return
+
+        async def no_store(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = [
+                    (name, value)
+                    for name, value in message.get("headers", [])
+                    if name.lower() != b"cache-control"
+                ]
+                headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, no_store)
+
 
 # Accepted incoming correlation IDs: a narrow charset prevents log markup
 # injection and header abuse through a client-controlled value. Anything else

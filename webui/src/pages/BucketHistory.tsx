@@ -4,7 +4,7 @@
 import { History, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { Schemas } from "../api/client";
+import { ApiError, type Schemas } from "../api/client";
 import { useBucketHistory, useRestoreEntry } from "../api/queries";
 import { RelativeTime } from "../components/common";
 import { Button } from "../components/ui/button";
@@ -23,7 +23,9 @@ function RestoreDialog({ bucket, entry, onClose }: { bucket: string; entry: Entr
   const { t } = useI18n();
   const toast = useToast();
   const restore = useRestoreEntry(bucket);
-  const [overwrite, setOverwrite] = useState(false);
+  // An overwritten version's path holds the newer file, so restoring it means
+  // replacing that file, whose bytes the server preserves first.
+  const [overwrite, setOverwrite] = useState(entry.reason === "overwrite");
   return (
     <Dialog
       open
@@ -38,8 +40,11 @@ function RestoreDialog({ bucket, entry, onClose }: { bucket: string; entry: Entr
               toast.success(t(result.status === "unchanged" ? "history.toast.unchanged" : "history.toast.restored"));
               onClose();
             },
-            onError: (error) =>
-              toast.error(errorText(error, t)),
+            onError: (error) => {
+              toast.error(errorText(error, t));
+              // The path is taken: offer the replacement for the next attempt.
+              if (error instanceof ApiError && error.reason === "path_occupied") setOverwrite(true);
+            },
           },
         )
       }

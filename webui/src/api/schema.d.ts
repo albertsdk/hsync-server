@@ -1201,14 +1201,14 @@ export interface components {
             name: string;
             /**
              * Role
-             * @description 'admin' or 'client'
+             * @enum {string}
              */
-            role: string;
+            role: "admin" | "client";
             /**
              * Status
-             * @description 'active' or 'disabled'
+             * @enum {string}
              */
-            status: string;
+            status: "active" | "disabled";
         };
         /** AccountList */
         AccountList: {
@@ -1219,15 +1219,21 @@ export interface components {
         AccountRole: {
             /** Id */
             id: string;
-            /** Role */
-            role: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "client";
         };
         /** AccountStatus */
         AccountStatus: {
             /** Id */
             id: string;
-            /** Status */
-            status: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
         };
         /** Activity */
         Activity: {
@@ -1440,9 +1446,9 @@ export interface components {
             name: string;
             /**
              * Role
-             * @description 'owner' or 'member'
+             * @enum {string}
              */
-            role: string;
+            role: "owner" | "member";
         };
         /** ConfigEntry */
         ConfigEntry: {
@@ -1578,10 +1584,11 @@ export interface components {
             name: string;
             /**
              * Role
-             * @description Account role: 'admin' or 'client'
+             * @description Account role
              * @default client
+             * @enum {string}
              */
-            role?: string;
+            role?: "admin" | "client";
             /**
              * Valid Days
              * @description Key validity in days (≥1)
@@ -1604,8 +1611,11 @@ export interface components {
             info: string;
             /** Name */
             name: string;
-            /** Role */
-            role: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "client";
             /**
              * Token
              * @description Shown once: it cannot be recovered
@@ -1668,9 +1678,9 @@ export interface components {
             path: string;
             /**
              * Reason
-             * @description 'overwrite' or 'delete'
+             * @enum {string}
              */
-            reason: string;
+            reason: "overwrite" | "delete";
             /** Recorded At */
             recorded_at: number;
             /** Size */
@@ -1767,9 +1777,9 @@ export interface components {
         OwnerChanged: {
             /**
              * Action
-             * @description 'transferred' or 'reclaimed'
+             * @enum {string}
              */
-            action: string;
+            action: "transferred" | "reclaimed";
             /** Bucket */
             bucket: string;
             /** Name */
@@ -1829,9 +1839,9 @@ export interface components {
             size: number;
             /**
              * Status
-             * @description 'restored' or 'unchanged'
+             * @enum {string}
              */
-            status: string;
+            status: "restored" | "unchanged";
         };
         /** RotateKeyRequest */
         RotateKeyRequest: {

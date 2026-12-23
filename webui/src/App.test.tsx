@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -105,8 +105,8 @@ describe("accounts", () => {
     expect(screen.getByRole("button", { name: "Disable: admin" })).toBeEnabled();
   });
 
-  it("rotates a key keeping its expiry date unless the operator changes it", async () => {
-    const expires = Math.floor(new Date(2099, 5, 30, 12).getTime() / 1000);
+  it("rotates a key keeping its expiry to the second unless the operator changes it", async () => {
+    const expires = Math.floor(new Date(2099, 5, 30, 12, 34).getTime() / 1000);
     const rotate = "POST /api/v1/admin/clients/other-1/rotate-key";
     serve({
       "GET /api/v1/admin/clients": () =>
@@ -116,12 +116,93 @@ describe("accounts", () => {
     const user = userEvent.setup();
     renderAt("/accounts");
     await user.click(await screen.findByRole("button", { name: "Rotate key: backup" }));
-    expect(screen.getByLabelText("Last valid day")).toHaveValue("2099-06-30");
+    expect(screen.getByRole("radio", { name: /^Keep the current expiry/ })).toBeChecked();
+    expect(screen.queryByText(/HSYNC_ADMIN_KEY/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Rotate key" }));
     expect(await screen.findByText("hs_other-1_new")).toBeInTheDocument();
     const body = (await sent(rotate)[0]!.clone().json()) as { expires_at: string; valid_days: null };
-    expect(new Date(body.expires_at).getTime()).toBe(new Date(2099, 5, 30, 23, 59, 59).getTime());
+    expect(new Date(body.expires_at).getTime()).toBe(expires * 1000);
     expect(body.valid_days).toBeNull();
+  });
+
+  it("does not lift a passed expiry on rotation unless the operator chooses never", async () => {
+    const rotate = "POST /api/v1/admin/clients/other-1/rotate-key";
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("other-1", "backup", { key_expires_at: 1_000 })] }),
+      [rotate]: () => json({ token: "hs_other-1_new", info: "" }),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Rotate key: backup" }));
+    expect(screen.queryByRole("radio", { name: /^Keep the current expiry/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "On a date" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Rotate key" })).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Never" }));
+    await user.click(screen.getByRole("button", { name: "Rotate key" }));
+    expect(await screen.findByText("hs_other-1_new")).toBeInTheDocument();
+    expect(await sent(rotate)[0]!.clone().json()).toEqual({ grace_seconds: null, expires_at: null, valid_days: null });
+  });
+
+  it("saves an expiry only when it changes", async () => {
+    const expires = Math.floor(new Date(2099, 5, 30, 12).getTime() / 1000);
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("other-1", "backup", { key_expires_at: expires })] }),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Set expiry: backup" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Never" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("warns that rotating the built-in admin retires HSYNC_ADMIN_KEY", async () => {
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("HsyncAdminBuiltinId01", "admin")] }),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Rotate key: admin" }));
+    expect(screen.getByText(/no longer signs in/)).toBeInTheDocument();
+  });
+
+  it("refreshes the audit trail and the connections after an account change", async () => {
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("other-1", "backup")] }),
+      "POST /api/v1/admin/clients/other-1/disable": () => json({ id: "other-1", status: "disabled" }),
+      "DELETE /api/v1/admin/clients/other-1": () => json({ id: "other-1", deleted: true }),
+    });
+    const user = userEvent.setup();
+    const { queryClient } = renderAt("/accounts");
+    const seed = () => {
+      queryClient.setQueryData(["audit"], { pages: [], pageParams: [] });
+      queryClient.setQueryData(["connections"], []);
+      queryClient.setQueryData(["history", "owned", ""], { pages: [], pageParams: [] });
+    };
+    const invalidated = (key: string) => queryClient.getQueryState([key])?.isInvalidated;
+    seed();
+    await user.click(await screen.findByRole("button", { name: "Disable: backup" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Disable" }));
+    expect(await screen.findByText("Account disabled.")).toBeInTheDocument();
+    expect(invalidated("audit")).toBe(true);
+    expect(invalidated("connections")).toBe(true);
+    expect(queryClient.getQueryData(["history", "owned", ""])).toBeDefined();
+
+    seed();
+    await user.click(screen.getByRole("button", { name: "Delete: backup" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("checkbox", { name: /Also delete the buckets/ }));
+    await user.type(within(dialog).getByLabelText("Type backup to confirm"), "backup");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Account deleted.")).toBeInTheDocument();
+    expect(invalidated("audit")).toBe(true);
+    expect(invalidated("connections")).toBe(true);
+    // A cascade deletes the owned buckets, and their history with them.
+    expect(queryClient.getQueryData(["history", "owned", ""])).toBeUndefined();
   });
 
   it("changes a role and translates the server's refusal", async () => {

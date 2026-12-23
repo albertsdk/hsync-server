@@ -7,6 +7,7 @@ import { NavLink, Outlet } from "react-router";
 
 import { useSession, useSignedIn } from "../auth/session";
 import { LANGUAGE_NAMES, LANGUAGES, useI18n, type Language } from "../i18n";
+import { useUnsavedSettingsGuard } from "../lib/settingsDraft";
 import { THEME_CHOICES, useTheme, type ThemeChoice } from "../lib/theme";
 import { CommandPalette, isPaletteShortcut } from "./CommandPalette";
 import { Logo } from "./common";
@@ -60,6 +61,7 @@ export function Layout() {
   const { logout } = useSession();
   const session = useSignedIn();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useUnsavedSettingsGuard();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

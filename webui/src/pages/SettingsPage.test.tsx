@@ -175,6 +175,24 @@ describe("settings page", () => {
     expect(await screen.findByLabelText("Concurrent downloads")).toHaveValue(8);
   });
 
+  it("asks before the browser leaves while edits are unsaved, from any page", async () => {
+    serve({ "GET /api/v1/admin/config": () => json(view([DOWNLOADS])) });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    const downloads = await screen.findByLabelText("Concurrent downloads");
+    await user.clear(downloads);
+    await user.type(downloads, "8");
+    await user.click(screen.getAllByRole("link", { name: "Audit log" })[0]!);
+    expect(await screen.findByRole("heading", { name: "Audit log", level: 1 })).toBeInTheDocument();
+    expect(leave()).toBe(true);
+  });
+
   it("shows the server's message next to each refused setting and keeps the edits", async () => {
     serve({
       "GET /api/v1/admin/config": () => json(view([DOWNLOADS])),

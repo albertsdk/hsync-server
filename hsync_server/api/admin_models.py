@@ -14,13 +14,17 @@ Consumers: ``hsync_server.api.admin``, ``hsync_server.api.members``,
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "AccountInfo",
     "AccountList",
     "AccountRole",
+    "AccountRoleName",
     "AccountStatus",
+    "AccountStatusName",
     "BucketDeleted",
     "BucketHistory",
     "BucketInventory",
@@ -40,6 +44,11 @@ __all__ = [
 ]
 
 
+# The values the auth store's CHECK constraints allow (``auth_store/db.py``).
+AccountRoleName = Literal["admin", "client"]
+AccountStatusName = Literal["active", "disabled"]
+
+
 class AccountInfo(BaseModel):
     """An account as the API shows it: never its key hash or secret."""
 
@@ -47,8 +56,8 @@ class AccountInfo(BaseModel):
 
     id: str
     name: str
-    role: str = Field(..., description="'admin' or 'client'")
-    status: str = Field(..., description="'active' or 'disabled'")
+    role: AccountRoleName
+    status: AccountStatusName
     key_prefix: str
     key_generation: int
     key_expires_at: int | None = Field(None, description="Key expiry (Unix UTC)")
@@ -63,7 +72,7 @@ class AccountList(BaseModel):
 class CreatedAccount(BaseModel):
     id: str
     name: str
-    role: str
+    role: AccountRoleName
     token: str = Field(..., description="Shown once: it cannot be recovered")
     info: str
 
@@ -80,12 +89,12 @@ class KeyExpiry(BaseModel):
 
 class AccountStatus(BaseModel):
     id: str
-    status: str
+    status: AccountStatusName
 
 
 class AccountRole(BaseModel):
     id: str
-    role: str
+    role: AccountRoleName
 
 
 class DeletedAccount(BaseModel):
@@ -96,7 +105,7 @@ class DeletedAccount(BaseModel):
 class BucketMember(BaseModel):
     id: str
     name: str
-    role: str = Field(..., description="'owner' or 'member'")
+    role: Literal["owner", "member"]
 
 
 class BucketInventoryItem(BaseModel):
@@ -126,7 +135,7 @@ class HistoryEntryInfo(BaseModel):
     path: str
     size: int
     recorded_at: int
-    reason: str = Field(..., description="'overwrite' or 'delete'")
+    reason: Literal["overwrite", "delete"]
     cid: str | None
 
 
@@ -139,7 +148,7 @@ class BucketHistory(BaseModel):
 
 
 class RestoreResult(BaseModel):
-    status: str = Field(..., description="'restored' or 'unchanged'")
+    status: Literal["restored", "unchanged"]
     path: str
     size: int
 
@@ -164,4 +173,4 @@ class OwnerChanged(BaseModel):
     bucket: str
     owner: str
     name: str
-    action: str = Field(..., description="'transferred' or 'reclaimed'")
+    action: Literal["transferred", "reclaimed"]
