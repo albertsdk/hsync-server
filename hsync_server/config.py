@@ -26,6 +26,7 @@ from hsync_common.models.folder import (
     state_db_override,
 )
 from hsync_common.models.tombstone import TOMBSTONE_TTL_DAYS_DEFAULT
+from hsync_common.text import split_csv
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -389,7 +390,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_admin_allowed_networks(cls, v: str) -> str:
         """Every entry must be an IP network, so a typo never opens the API."""
-        for item in _csv(v):
+        for item in split_csv(v):
             try:
                 ipaddress.ip_network(item, strict=False)
             except ValueError as exc:
@@ -478,27 +479,23 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a list."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return split_csv(self.cors_origins)
 
     @property
     def trusted_proxies_set(self) -> frozenset[str]:
         """Parse comma-separated trusted reverse-proxy IPs into a set."""
-        return frozenset(_csv(self.trusted_proxies))
+        return frozenset(split_csv(self.trusted_proxies))
 
     @property
     def admin_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
         """Parsed ``admin_allowed_networks`` (empty tuple = no restriction)."""
         return tuple(
-            ipaddress.ip_network(item, strict=False) for item in _csv(self.admin_allowed_networks)
+            ipaddress.ip_network(item, strict=False)
+            for item in split_csv(self.admin_allowed_networks)
         )
 
 
 _RATE_RE = re.compile(r"^\d+/(second|minute|hour|day)$")
-
-
-def _csv(value: str) -> list[str]:
-    """Non-empty, stripped items of a comma-separated setting."""
-    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def _size_setting(name: str, v: object, empty_default: int) -> int:

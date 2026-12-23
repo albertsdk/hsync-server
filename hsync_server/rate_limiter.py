@@ -33,6 +33,7 @@ from fastapi import Request
 from hsync_common.net import normalize_peer_ip
 from hsync_common.ratelimit import TokenBucket as _SharedTokenBucket
 from hsync_common.ratelimit import TokenBucketLimiter
+from hsync_common.text import split_csv
 from loguru import logger as log
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -83,7 +84,7 @@ def _rightmost_untrusted_hop(forwarded_for: str, trusted: frozenset[str]) -> str
     verbatim by ``$proxy_add_x_forwarded_for``). A malformed chain is ignored
     entirely rather than used as a rate-limit key.
     """
-    hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
+    hops = split_csv(forwarded_for)
     for hop in reversed(hops):
         if hop in trusted:
             continue
