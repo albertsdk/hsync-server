@@ -123,7 +123,7 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
 test("an operator changes settings, live and at restart, then restores them", async ({ page }) => {
   const faults = watchForFaults(page);
   await signIn(page);
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   const sections = page.getByRole("navigation", { name: "Sections" });
   const delta = page.getByRole("switch", { name: "Delta transfers" });
   const format = page.getByLabel("Log format");

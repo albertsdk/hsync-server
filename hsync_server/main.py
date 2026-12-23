@@ -87,6 +87,7 @@ from .state_maintenance import (
     vacuum_on_shutdown,
     vacuum_on_startup,
 )
+from .update_check import run_periodic_check
 from .webui import webui_available, webui_router
 
 
@@ -168,6 +169,8 @@ async def _serve() -> AsyncIterator[None]:
     history_task = asyncio.create_task(run_periodic_prune(history_stop))
     activity_stop = asyncio.Event()
     activity_task = asyncio.create_task(run_periodic_sampling(activity_stop))
+    update_stop = asyncio.Event()
+    update_task = asyncio.create_task(run_periodic_check(update_stop))
 
     if get_webui_enabled():
         if webui_available():
@@ -184,9 +187,11 @@ async def _serve() -> AsyncIterator[None]:
         maintenance_stop.set()
         history_stop.set()
         activity_stop.set()
+        update_stop.set()
         await maintenance_task
         await history_task
         await activity_task
+        await update_task
         try:
             vacuum_on_shutdown()
         finally:

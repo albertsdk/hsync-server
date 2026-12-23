@@ -3,7 +3,7 @@
 
 """
 Admin REST API: server overview, configuration, live connections and storage
-maintenance (ADR-0067).
+maintenance (ADR-0067), and the release check (ADR-0068).
 
 These are the views and actions the web console needs beyond account and bucket
 management. Maintenance runs the same functions as ``hsync-server admin
@@ -36,12 +36,14 @@ from hsync_common.protocol.rest import (
     REST_ADMIN_OVERVIEW_PATH,
     REST_ADMIN_PRUNE_BACKUPS_PATH,
     REST_ADMIN_PRUNE_CONFLICTS_PATH,
+    REST_ADMIN_UPDATE_CHECK_PATH,
+    REST_ADMIN_UPDATE_PATH,
 )
 from loguru import logger as log
 from pydantic import BaseModel, Field, SecretStr
 from pydantic import ValidationError as SettingsValidationError
 
-from hsync_server import config, history, server_info
+from hsync_server import config, history, server_info, update_check
 from hsync_server.activity import SAMPLE_INTERVAL_S, activity
 from hsync_server.api.admin import StoreDep, admin_router
 from hsync_server.api.authz import bucket_path
@@ -55,6 +57,7 @@ from hsync_server.config import (
     get_buckets_path,
     get_settings,
     get_ssl_enabled,
+    get_update_check,
     running_settings,
 )
 from hsync_server.constants import HSYNC_VERSION
@@ -225,6 +228,22 @@ class HistoryPruneResult(BaseModel):
     removed: int
     freed_bytes: int
     storage_bytes: int
+
+
+class UpdateInfo(BaseModel):
+    current_version: str
+    latest_version: str | None = Field(
+        None, description="Newest release found by a successful check; null before one"
+    )
+    update_available: bool = Field(..., description="latest_version is newer than this server")
+    release_url: str | None = Field(None, description="Release page of latest_version")
+    checked_at: int | None = Field(
+        None, description="Last check (Unix UTC), successful or not; null before one"
+    )
+    failed: bool = Field(..., description="The last check could not read the newest release")
+    automatic: bool = Field(
+        ..., description="HSYNC_UPDATE_CHECK: checked at startup and every 24 hours"
+    )
 
 
 # =============================================================================
@@ -475,6 +494,37 @@ async def get_activity(request: Request, response: Response) -> Activity:
             for sample in activity.samples()
         ],
     )
+
+
+# =============================================================================
+# Release check
+# =============================================================================
+
+
+def _update_info(found: update_check.UpdateStatus) -> UpdateInfo:
+    return UpdateInfo(
+        current_version=HSYNC_VERSION,
+        latest_version=found.latest,
+        update_available=found.update_available,
+        release_url=update_check.release_url(found.latest) if found.latest else None,
+        checked_at=None if found.checked_at is None else int(found.checked_at),
+        failed=found.failed,
+        automatic=get_update_check(),
+    )
+
+
+@admin_router.get(REST_ADMIN_UPDATE_PATH)
+@limiter.limit(RATE_LIMIT_ADMIN)
+async def get_update(request: Request, response: Response) -> UpdateInfo:
+    """The answer of the last release check, without asking GitHub."""
+    return _update_info(update_check.status())
+
+
+@admin_router.post(REST_ADMIN_UPDATE_CHECK_PATH)
+@limiter.limit(RATE_LIMIT_ADMIN)
+async def check_update(request: Request, response: Response) -> UpdateInfo:
+    """Look the newest release up on GitHub now; a failure is reported in ``failed``."""
+    return _update_info(await update_check.check_now())
 
 
 # =============================================================================

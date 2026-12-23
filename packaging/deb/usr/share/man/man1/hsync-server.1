@@ -82,6 +82,11 @@ Serve the web admin console under
 .I /admin/
 (default true).
 .TP
+.B HSYNC_UPDATE_CHECK
+Look up the newest hsync-server release on GitHub at startup and every 24
+hours, for the web admin console (default false: each check reveals this
+host's address to github.com). Nothing is downloaded or installed.
+.TP
 .B HSYNC_HOST
 Bind address (default 127.0.0.1, loopback). Set 0.0.0.0 to serve the network.
 .TP

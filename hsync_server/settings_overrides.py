@@ -98,6 +98,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "cors_enabled": SettingSpec("network", "restart"),
     "cors_origins": SettingSpec("network", "restart"),
     "expose_version_headers": SettingSpec("network", "live"),
+    "update_check": SettingSpec("network", "live"),
     # Security
     "admin_key": _fixed("security"),
     "admin_allowed_networks": _fixed("security"),

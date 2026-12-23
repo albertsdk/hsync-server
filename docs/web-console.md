@@ -52,7 +52,7 @@ answers with a session cookie that JavaScript cannot read.
 
 | Page | Tasks |
 | --- | --- |
-| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections; charts of the last hour (connections, sync requests and server errors per minute, free disk), with a table view. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, active accounts whose key has expired, buckets missing on disk or without an owner, and settings waiting for a restart. "Nothing needs your attention" appears only once every check could run; a check that fails is reported instead. |
+| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections; charts of the last hour (connections, sync requests and server errors per minute, free disk), with a table view. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, active accounts whose key has expired, buckets missing on disk or without an owner, settings waiting for a restart, and a newer hsync-server release. "Nothing needs your attention" appears only once every check could run; a check that fails is reported instead. The **Updates** panel shows the newest release the server found, when it last looked and a link to the release notes; **Check now** asks GitHub at once; see [Release check](#release-check). |
 | **Accounts** | Create an account (its token is shown once), rotate a key, set or remove its expiry, change its role, disable, enable or delete an account. |
 | **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, browse and restore its preserved versions (filtered by path, a page at a time), or delete the bucket with its history. |
 | **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |
@@ -139,6 +139,28 @@ kept in the browser. The console speaks the languages of the whole platform:
 Chinese (Simplified), Dutch, English, French, German, Italian, Japanese, Polish,
 Portuguese (Brazil), Russian and Spanish; on the first visit it follows the
 browser's language, or English.
+
+## Release check
+
+The **Updates** panel on the dashboard tells you whether a newer hsync-server
+release is published. The server reads the newest stable release from
+`https://github.com/albertsdk/hsync-server/releases/latest` (prereleases are
+never offered) and compares it with the version it runs.
+
+- **Check now** asks GitHub at once, whatever the setting below; the audit log
+  records each such check.
+- **Check for new releases** (`HSYNC_UPDATE_CHECK`, Settings → Network, applies
+  at once) makes the server check by itself: at startup, then every 24 hours.
+  It is off by default, because each check shows the server's address to
+  github.com. A check from the button counts as the daily one.
+- A newer release also appears among the dashboard alerts and in the server log.
+- When GitHub cannot be reached (no Internet access, a proxy that refuses it)
+  the panel says so and keeps the release found before, if any. The server
+  honours the usual `HTTPS_PROXY` and `NO_PROXY` variables.
+
+The server never downloads or installs anything: upgrade it the way you
+installed it (pull the new image, `apt` or `dnf`, `install.sh`, `pipx`); see
+[Operations → Upgrade Guide](operations.md#upgrade-guide).
 
 ## Turn it off
 

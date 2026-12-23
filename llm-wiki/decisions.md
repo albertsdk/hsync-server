@@ -16,6 +16,7 @@ server-local choices too small for an ADR.
 | [0023 corrected-mtime-tie-break](../../hsync-common/docs/internal/adr/0023-corrected-mtime-tie-break.md) | same arbitration; `incoming_corrected_mtime` compared with the stored value, SHA-256 fallback; exposed via `hsync_server/versions.py::server_version_info` |
 | [0025 sqlite-external-state-store](../../hsync-common/docs/internal/adr/0025-sqlite-external-state-store.md) | `hsync_server/config.py::get_state_dir`; per-bucket DBs, no in-bucket marker |
 | [0044 rename-propagates-as-a-move](../../hsync-common/docs/internal/adr/0044-rename-propagates-as-a-move.md) | `hsync_server/api/files/rename.py::rename_file`, `hsync_server/versions.py::move_version`, `hsync_server/tombstones.py::record_path_deletion` |
+| [0068 server-release-check](../../hsync-common/docs/internal/adr/0068-server-release-check.md) | `hsync_server/update_check.py`, `hsync_server/api/admin_server.py::check_update`, console `webui/src/pages/UpdateSection.tsx`; lookup shared with the desktop in `hsync-common/hsync_common/releases.py` |
 
 ## Server-local decisions
 

@@ -14,6 +14,7 @@ export const queryKeys = {
   config: ["config"] as const,
   audit: ["audit"] as const,
   activity: ["activity"] as const,
+  update: ["update"] as const,
 };
 
 // Live views refresh on their own; the rest refresh on focus and after changes.
@@ -22,6 +23,8 @@ const LIVE_REFRESH_MS = 15_000;
 const CONNECTIONS_REFRESH_MS = 10_000;
 const AUDIT_PAGE_SIZE = 100;
 const HISTORY_PAGE_SIZE = 100;
+// The server checks at most daily on its own: this only picks up its answer.
+const UPDATE_REFRESH_MS = 300_000;
 
 export function useOverview() {
   return useQuery({
@@ -243,10 +246,11 @@ export function useUpdateConfig() {
   return useMutation({
     mutationFn: (values: Record<string, unknown>) =>
       unwrap(api.PATCH("/api/v1/admin/config", { body: { values } })),
-    // The overview reports some settings (the disk reserve).
+    // The overview reports some settings (the disk reserve), the release check
+    // whether it runs on its own.
     onSuccess: async (view) => {
       client.setQueryData(queryKeys.config, view);
-      await invalidate();
+      await invalidate(queryKeys.update);
     },
   });
 }
@@ -343,5 +347,26 @@ export function useActivity() {
     queryKey: queryKeys.activity,
     queryFn: () => unwrap(api.GET("/api/v1/admin/activity")),
     refetchInterval: (query) => (query.state.data?.interval_seconds ?? 30) * 1000,
+  });
+}
+
+/** The server's last release check; reading it never asks GitHub. */
+export function useUpdate() {
+  return useQuery({
+    queryKey: queryKeys.update,
+    queryFn: () => unwrap(api.GET("/api/v1/admin/update")),
+    refetchInterval: UPDATE_REFRESH_MS,
+  });
+}
+
+/** Ask the server to look the newest release up now. */
+export function useCheckUpdate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/api/v1/admin/update/check")),
+    onSuccess: async (info) => {
+      client.setQueryData(queryKeys.update, info);
+      await client.invalidateQueries({ queryKey: queryKeys.audit });
+    },
   });
 }

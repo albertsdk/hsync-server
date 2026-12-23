@@ -443,6 +443,14 @@ class Settings(BaseSettings):
             "to target. Protocol enforcement keeps working either way."
         ),
     )
+    update_check: bool = Field(
+        default=False,
+        description=(
+            "Look up the newest hsync-server release on GitHub at startup and "
+            "every 24 hours. Off by default: the lookup reveals this server's "
+            "address to github.com. The console's button checks on demand either way."
+        ),
+    )
 
     # Development
     reload: bool = Field(
@@ -938,6 +946,11 @@ def get_webui_enabled() -> bool:
 def get_expose_version_headers() -> bool:
     """Get the response version-header disclosure flag (late binding)."""
     return get_settings().expose_version_headers
+
+
+def get_update_check() -> bool:
+    """Get the automatic release-check flag (late binding)."""
+    return get_settings().update_check
 
 
 def get_tombstone_ttl_days() -> int:

@@ -38,6 +38,17 @@ export const OVERVIEW = {
   disk: null,
 };
 
+/** The release check before any answer. */
+export const UPDATE = {
+  current_version: "1.0.0",
+  latest_version: null,
+  update_available: false,
+  release_url: null,
+  checked_at: null,
+  failed: false,
+  automatic: false,
+};
+
 /**
  * Answer the console's requests from *routes* ("METHOD /path"), on top of a
  * signed-in session and empty lists. Unknown routes answer 404.
@@ -50,6 +61,7 @@ export function serve(routes: Record<string, Handler> = {}): void {
     "GET /api/v1/admin/buckets": () => json({ buckets: [] }),
     "GET /api/v1/admin/config": () => json({ entries: [], restart_required: false }),
     "GET /api/v1/admin/activity": () => json({ interval_seconds: 30, samples: [] }),
+    "GET /api/v1/admin/update": () => json(UPDATE),
     ...routes,
   };
   vi.mocked(fetchMock).mockReset();

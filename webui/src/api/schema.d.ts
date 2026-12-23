@@ -441,6 +441,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Update
+         * @description The answer of the last release check, without asking GitHub.
+         */
+        get: operations["get_update_api_v1_admin_update_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Update
+         * @description Look the newest release up on GitHub now; a failure is reported in ``failed``.
+         */
+        post: operations["check_update_api_v1_admin_update_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/buckets": {
         parameters: {
             query?: never;
@@ -1946,6 +1986,41 @@ export interface components {
              */
             name?: string | null;
         };
+        /** UpdateInfo */
+        UpdateInfo: {
+            /**
+             * Automatic
+             * @description HSYNC_UPDATE_CHECK: checked at startup and every 24 hours
+             */
+            automatic: boolean;
+            /**
+             * Checked At
+             * @description Last check (Unix UTC), successful or not; null before one
+             */
+            checked_at?: number | null;
+            /** Current Version */
+            current_version: string;
+            /**
+             * Failed
+             * @description The last check could not read the newest release
+             */
+            failed: boolean;
+            /**
+             * Latest Version
+             * @description Newest release found by a successful check; null before one
+             */
+            latest_version?: string | null;
+            /**
+             * Release Url
+             * @description Release page of latest_version
+             */
+            release_url?: string | null;
+            /**
+             * Update Available
+             * @description latest_version is newer than this server
+             */
+            update_available: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -2690,6 +2765,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_update_api_v1_admin_update_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+        };
+    };
+    check_update_api_v1_admin_update_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
             };
         };
     };

@@ -137,6 +137,7 @@ always wins over it.
 | `HSYNC_ENABLE_DOCS` | `false` (app default) | Expose `/docs` (Swagger UI) and `/redoc`. Set it to `true` in your env-file to browse the API interactively (`prod.env.example` leaves it off) |
 | `HSYNC_WEBUI_ENABLED` | `true` | Serve the web admin console under `/admin/` and its session endpoints. It answers only to `HSYNC_ADMIN_ALLOWED_NETWORKS`, or to loopback when that list is empty |
 | `HSYNC_EXPOSE_VERSION_HEADERS` | `false` | Advertise `X-Server-Version`/`X-Protocol-Version` on responses. Off by default so an unauthenticated caller cannot read the exact build |
+| `HSYNC_UPDATE_CHECK` | `false` | Look up the newest hsync-server release on GitHub at startup and every 24 hours, for the console's dashboard. Off by default because each check shows the server's address to github.com; the console's **Check now** works either way ([web console](web-console.md#release-check)) |
 
 > **Packaged installs**: the frozen binary of the `.deb`/`.rpm` loads
 > `/etc/hsync-server/hsync-server.conf` at startup (the same file the systemd

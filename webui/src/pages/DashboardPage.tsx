@@ -5,7 +5,7 @@ import { CheckCircle2, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Schemas } from "../api/client";
-import { useAccounts, useBuckets, useConfig, useOverview } from "../api/queries";
+import { useAccounts, useBuckets, useConfig, useOverview, useUpdate } from "../api/queries";
 import { RelativeTime, RichText } from "../components/common";
 import { Badge, Card, PageHeader } from "../components/ui/surface";
 import { ErrorState, LoadingState, Spinner } from "../components/ui/states";
@@ -15,6 +15,7 @@ import { keyExpired } from "../lib/accounts";
 import { errorText } from "../lib/errors";
 import { formatBytes, formatDuration, formatRelative } from "../lib/format";
 import { settingText } from "./SettingsPage";
+import { UpdateSection } from "./UpdateSection";
 
 const DAY = 86_400;
 // Matches the server's own startup warning (hsync_server.__main__._CERT_EXPIRY_WARN_DAYS).
@@ -97,6 +98,7 @@ export function DashboardPage() {
   const accounts = useAccounts();
   const buckets = useBuckets();
   const config = useConfig();
+  const update = useUpdate();
 
   if (overview.isPending) return <LoadingState />;
   if (overview.isError) return <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />;
@@ -110,6 +112,13 @@ export function DashboardPage() {
       ? collectAlerts(data, accounts.data, buckets.data, config.data, t, language)
       : [];
   if (failed) alerts.push({ key: "failed", message: t("dashboard.alertsFailed", { error: errorText(failed, t) }) });
+  const release = update.data;
+  if (release?.update_available && release.latest_version) {
+    alerts.push({
+      key: "update",
+      message: t("dashboard.update.newer", { latest: release.latest_version, current: release.current_version }),
+    });
+  }
 
   return (
     <>
@@ -184,6 +193,7 @@ export function DashboardPage() {
           </dl>
         ) : null}
       </Card>
+      <UpdateSection />
     </>
   );
 }

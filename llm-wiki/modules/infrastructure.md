@@ -22,6 +22,7 @@ there first.
 | Locks / arbitration | `hsync_server/file_lock_manager.py::FileLockManager`, `hsync_server/versions.py`, `hsync_server/arbitration.py::arbitrate_upload` | per-path serialization, causal decision |
 | Maintenance | `hsync_server/maintenance.py`, `hsync_server/history.py`, `hsync_server/history_maintenance.py`, `hsync_server/state_maintenance.py` | sweeps, history, vacuum |
 | Metrics | `hsync_server/metrics.py::metrics_endpoint` | Prometheus, delta metrics |
+| Release check | `hsync_server/update_check.py::check_now`, `hsync_server/update_check.py::run_periodic_check` | newest GitHub release for the console (ADR-0068) |
 
 ## Invariants & gotchas
 
@@ -106,6 +107,11 @@ there first.
 
 **State-DB maintenance (`hsync_server/state_maintenance.py`, ADR-0025)**
 - Full `VACUUM` at startup/shutdown is safe only because no request is in flight; the startup one is gated on the freelist size. `run_periodic_incremental_vacuum` runs on a worker thread; the lifespan starts and cancels both tasks.
+
+**Release check (`hsync_server/update_check.py`, ADR-0068)**
+- Discovery only, through `hsync-common/hsync_common/releases.py::fetch_latest_release` on the pinned `hsync_server/update_check.py::LATEST_RELEASE_URL`; nothing is downloaded. The answer is in memory, so a restart is the startup check.
+- The loop polls the live `HSYNC_UPDATE_CHECK` every minute and asks GitHub only when `CHECK_INTERVAL_S` passed since the last answer (monotonic clock), manual ones included; an attempt that raises spends the interval too, so a broken lookup never retries every tick. Concurrent `check_now` callers share one shielded task.
+- Off by default: it is a request to a third party (github.com), and the tests never enable it without replacing the lookup.
 
 **Metrics**: Prometheus delta metrics live in `hsync_server/metrics.py`; `/metrics` is admin-only because the exposition aggregates every tenant.
 
