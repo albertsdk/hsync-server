@@ -30,6 +30,7 @@ Examples: "100/minute", "1000/hour", "10/second"
 import ipaddress
 import re
 import threading
+from functools import lru_cache
 
 from fastapi import Request
 from hsync_common.net import normalize_peer_ip
@@ -104,6 +105,14 @@ def _rightmost_untrusted_hop(forwarded_for: str, trusted: frozenset[str]) -> str
 IPV6_BUDGET_PREFIX = 64
 
 
+# Distinct client addresses whose budget key is remembered. The key is a pure
+# function of the address, and parsing it with ``ipaddress`` was the dearest
+# step of the per-request gate (~5 µs IPv4, ~30 µs IPv6); a scan from more
+# addresses than this only evicts, it cannot grow the cache.
+_BUDGET_KEY_CACHE_SIZE = 4096
+
+
+@lru_cache(maxsize=_BUDGET_KEY_CACHE_SIZE)
 def client_budget_key(address: str) -> str:
     """The key per-client budgets are charged to: the address, or its IPv6 /64.
 

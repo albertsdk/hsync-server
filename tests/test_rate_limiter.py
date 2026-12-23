@@ -174,6 +174,17 @@ class TestClientBudgetKey:
     def test_non_ip_passes_through(self):
         assert client_budget_key("unknown") == "unknown"
 
+    def test_the_memoized_keys_are_bounded(self):
+        """Many distinct addresses only evict: the cache cannot grow without bound."""
+        client_budget_key.cache_clear()
+        for i in range(5000):
+            client_budget_key(f"10.{i // 65536}.{(i // 256) % 256}.{i % 256}")
+
+        info = client_budget_key.cache_info()
+        assert info.maxsize == 4096
+        assert info.currsize == 4096
+        assert client_budget_key("2001:db8:1:2::9") == "2001:db8:1:2::/64"
+
 
 class TestAuthAttemptLimiter:
     def test_budget_is_per_key_and_reports_retry_after(self):
