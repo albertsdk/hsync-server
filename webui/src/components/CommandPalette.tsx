@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { Database, LogOut, Search, User } from "lucide-react";
+import { Database, LogOut, Search, Settings, User } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ComponentType, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router";
@@ -10,7 +10,7 @@ import { useAccounts, useBuckets } from "../api/queries";
 import { useSession } from "../auth/session";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
-import { NAV } from "./nav";
+import { NAV, SETTINGS_SECTIONS } from "./nav";
 
 const MAX_RESULTS = 50;
 
@@ -70,6 +70,13 @@ function useCommands(close: () => void): Command[] {
       label: t(label),
       icon,
       run: go(to),
+    })),
+    ...SETTINGS_SECTIONS.map((section) => ({
+      id: `settings:${section}`,
+      group: "palette.pages" as const,
+      label: `${t("nav.settings")} › ${t(`settings.group.${section}`)}`,
+      icon: Settings,
+      run: go(`/settings/${section}`),
     })),
     ...(accounts.data ?? []).map((account) => ({
       id: `account:${account.id}`,

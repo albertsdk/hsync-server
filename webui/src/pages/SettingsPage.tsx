@@ -4,6 +4,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Lock, RotateCcw, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
+import { Link, Navigate, useParams } from "react-router";
 
 import { ApiError, type Schemas } from "../api/client";
 import { useConfig, useOverview, useUpdateConfig } from "../api/queries";
@@ -12,25 +13,16 @@ import { Button } from "../components/ui/button";
 import { Checkbox, Input, Select } from "../components/ui/field";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Badge, Card, PageHeader } from "../components/ui/surface";
+import { SETTINGS_SECTIONS } from "../components/nav";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
-import type { MessageKey } from "../i18n/en";
+import { en, type MessageKey } from "../i18n/en";
 import { formatBytes } from "../lib/format";
 
 type Entry = Schemas["ConfigEntry"];
 type Group = Entry["group"];
 
-const GROUPS: readonly Group[] = [
-  "network",
-  "security",
-  "tls",
-  "storage",
-  "transfers",
-  "rate_limits",
-  "websocket",
-  "logging",
-  "development",
-];
+const GROUPS: readonly Group[] = SETTINGS_SECTIONS;
 
 /** Byte multiples offered next to a size, binary as the server's sizes are. */
 export const BYTE_UNITS = [
@@ -110,11 +102,18 @@ function useDraft() {
   return [draft, setDraft] as const;
 }
 
-function shownValue(entry: Entry, value: unknown, language: string, unset: string): string {
+interface ValueWords {
+  unset: string;
+  on: string;
+  off: string;
+}
+
+function shownValue(entry: Entry, value: unknown, language: string, words: ValueWords): string {
+  if (typeof value === "boolean") return value ? words.on : words.off;
   if (entry.kind === "bytes" && typeof value === "number") {
     return value === 0 ? "0" : formatBytes(value, language);
   }
-  return formatSetting(value) ?? unset;
+  return formatSetting(value) ?? words.unset;
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -263,6 +262,19 @@ function Control({
   }
 }
 
+/**
+ * The setting's label and help in the console's language; a setting the
+ * console has no text for shows its variable and the server's description.
+ */
+export function settingText(
+  t: (key: MessageKey) => string,
+  entry: Pick<Entry, "name" | "description">,
+): { label: string; help: string | null } {
+  const key = `setting.${entry.name}`;
+  if (!(key in en)) return { label: entry.name, help: entry.description };
+  return { label: t(key as MessageKey), help: t(`${key}.help` as MessageKey) };
+}
+
 function LockBadge({ label, hint }: { label: string; hint: string }) {
   return (
     <span title={hint}>
@@ -312,7 +324,8 @@ function SettingRow({
 }) {
   const { t, language } = useI18n();
   const id = useId();
-  const unset = t("settings.unset");
+  const unset = { unset: t("settings.unset"), on: t("settings.on"), off: t("settings.off") };
+  const text = settingText(t, entry);
   const shown = edit ? (edit.reset ? editOf(entry, entry.default) : edit) : editOf(entry, entry.value);
   const describedBy = [`${id}-description`, error ? `${id}-error` : null].filter(Boolean).join(" ");
 
@@ -321,11 +334,11 @@ function SettingRow({
       <div className="min-w-0 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           {entry.editable ? (
-            <label htmlFor={id} className="break-all font-mono text-xs font-semibold">
-              {entry.name}
+            <label htmlFor={id} className="text-sm font-medium">
+              {text.label}
             </label>
           ) : (
-            <h3 className="break-all font-mono text-xs font-semibold">{entry.name}</h3>
+            <h3 className="text-sm font-medium">{text.label}</h3>
           )}
           {edit ? <Badge tone="info">{t("settings.badge.unsaved")}</Badge> : null}
           {!edit && entry.source === "console" ? <Badge tone="info">{t("settings.badge.changed")}</Badge> : null}
@@ -342,8 +355,9 @@ function SettingRow({
             </span>
           ) : null}
         </div>
+        <code className="block break-all font-mono text-xs text-zinc-500">{entry.name}</code>
         <div id={`${id}-description`} className="space-y-1 text-xs text-zinc-500">
-          {entry.description ? <p className="max-w-prose">{entry.description}</p> : null}
+          {text.help ? <p className="max-w-prose text-zinc-600 dark:text-zinc-400">{text.help}</p> : null}
           <p>
             {t("settings.defaultValue", { value: shownValue(entry, entry.default, language, unset) })}
             {entry.pending_restart
@@ -400,11 +414,7 @@ function groupHint(group: Group): MessageKey {
   return `settings.group.${group}.hint` as MessageKey;
 }
 
-function sectionId(group: Group): string {
-  return `settings-${group}`;
-}
-
-function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
+function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section: Group }) {
   const { t } = useI18n();
   const toast = useToast();
   const update = useUpdateConfig();
@@ -428,21 +438,27 @@ function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
     });
   }, [byName, setDraft]);
 
+  const needle = filter.trim().toLowerCase();
+  const searching = needle !== "" || onlyChanged;
   const sections = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
+    const matches = (entry: Entry) => {
+      if (onlyChanged && entry.source === "default" && !(entry.name in draft)) return false;
+      if (needle === "") return true;
+      const text = settingText(t, entry);
+      return [entry.name, text.label, text.help ?? "", entry.description ?? ""].some((value) =>
+        value.toLowerCase().includes(needle),
+      );
+    };
+    if (!searching) return [{ group: section, entries: view.entries.filter((entry) => entry.group === section) }];
     return GROUPS.map((group) => ({
       group,
-      entries: view.entries.filter(
-        (entry) =>
-          entry.group === group &&
-          (!onlyChanged || entry.source !== "default" || entry.name in draft) &&
-          (needle === "" ||
-            entry.name.toLowerCase().includes(needle) ||
-            (entry.description ?? "").toLowerCase().includes(needle) ||
-            t(groupTitle(group)).toLowerCase().includes(needle)),
-      ),
-    }));
-  }, [view.entries, filter, onlyChanged, draft, t]);
+      entries: view.entries.filter((entry) => entry.group === group && matches(entry)),
+    })).filter(({ entries }) => entries.length > 0);
+  }, [view.entries, section, searching, needle, onlyChanged, draft, t]);
+
+  const unsavedIn = (group: Group) =>
+    Object.keys(draft).some((name) => byName.get(name)?.group === group);
+  const matchCount = (group: Group) => sections.find((s) => s.group === group)?.entries.length ?? 0;
 
   const pending = view.entries.filter((entry) => entry.pending_restart).map((entry) => entry.name);
   const count = Object.keys(draft).length;
@@ -479,31 +495,52 @@ function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
     });
   };
 
-  const visible = sections.filter((section) => section.entries.length > 0 || (section.group === "tls" && !onlyChanged && filter === ""));
-
   return (
-    <div className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)]">
-      <nav aria-label={t("settings.sections")} className="lg:sticky lg:top-6 lg:self-start">
-        <ul className="flex flex-wrap gap-1 lg:flex-col">
-          {visible.map(({ group, entries }) => (
-            <li key={group}>
-              <a
-                href={`#${sectionId(group)}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  document.getElementById(sectionId(group))?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-                }}
-                className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                <span>{t(groupTitle(group))}</span>
-                {entries.some((entry) => entry.name in draft) ? (
-                  <span aria-hidden className="size-1.5 rounded-full bg-sky-500" />
-                ) : null}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+    <div className="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <div className="space-y-3 lg:sticky lg:top-6 lg:self-start">
+        <Input
+          type="search"
+          aria-label={t("settings.filter")}
+          placeholder={t("settings.filter")}
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <Checkbox
+          label={t("settings.onlyChanged")}
+          checked={onlyChanged}
+          onChange={(event) => setOnlyChanged(event.target.checked)}
+        />
+        <nav aria-label={t("settings.sections")}>
+          <ul className="flex gap-1 overflow-x-auto lg:flex-col">
+            {GROUPS.map((group) => (
+              <li key={group} className="shrink-0">
+                <Link
+                  to={`/settings/${group}`}
+                  onClick={() => {
+                    setFilter("");
+                    setOnlyChanged(false);
+                  }}
+                  aria-current={!searching && group === section ? "page" : undefined}
+                  className={
+                    "flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors " +
+                    (!searching && group === section
+                      ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-50"
+                      : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100")
+                  }
+                >
+                  <span>{t(groupTitle(group))}</span>
+                  <span className="flex items-center gap-1.5">
+                    {searching && matchCount(group) > 0 ? (
+                      <span className="text-xs text-zinc-500">{matchCount(group)}</span>
+                    ) : null}
+                    {unsavedIn(group) ? <span aria-hidden className="size-1.5 rounded-full bg-sky-500" /> : null}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </div>
 
       <div className="min-w-0 space-y-6">
         {pending.length > 0 ? (
@@ -515,36 +552,18 @@ function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-4">
-          <Input
-            type="search"
-            aria-label={t("settings.filter")}
-            placeholder={t("settings.filter")}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            className="max-w-xs"
-          />
-          <Checkbox
-            label={t("settings.onlyChanged")}
-            checked={onlyChanged}
-            onChange={(event) => setOnlyChanged(event.target.checked)}
-          />
-        </div>
+        {sections.length === 0 ? <EmptyState message={t("settings.empty")} /> : null}
 
-        <Legend />
-
-        {visible.length === 0 ? <EmptyState message={t("settings.empty")} /> : null}
-
-        {visible.map(({ group, entries }) => (
-          <section key={group} id={sectionId(group)} aria-labelledby={`${sectionId(group)}-title`} className="scroll-mt-6 space-y-2">
+        {sections.map(({ group, entries }) => (
+          <section key={group} aria-labelledby={`settings-${group}-title`} className="space-y-3">
             <div>
-              <h2 id={`${sectionId(group)}-title`} className="text-sm font-semibold">
+              <h2 id={`settings-${group}-title`} className={searching ? "text-sm font-semibold" : "text-lg font-semibold"}>
                 {t(groupTitle(group))}
               </h2>
-              <p className="text-xs text-zinc-500">{t(groupHint(group))}</p>
+              <p className="text-sm text-zinc-500">{t(groupHint(group))}</p>
             </div>
             <Card className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {group === "tls" && !onlyChanged && filter === "" ? <TlsCard /> : null}
+              {group === "tls" && !searching ? <TlsCard /> : null}
               {entries.map((entry) => (
                 <SettingRow
                   key={entry.name}
@@ -558,6 +577,8 @@ function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
             </Card>
           </section>
         ))}
+
+        <Legend />
 
         {count > 0 ? (
           <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white p-3 shadow-lg ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-700">
@@ -586,9 +607,15 @@ function SettingsForm({ view }: { view: Schemas["ConfigView"] }) {
   );
 }
 
+export function isSettingsSection(value: string | undefined): value is Group {
+  return GROUPS.includes(value as Group);
+}
+
 export function SettingsPage() {
   const { t } = useI18n();
   const config = useConfig();
+  const { section } = useParams();
+  if (!isSettingsSection(section)) return <Navigate to={`/settings/${GROUPS[0]}`} replace />;
   return (
     <>
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")} />
@@ -597,7 +624,7 @@ export function SettingsPage() {
       ) : config.isError ? (
         <ErrorState error={config.error} onRetry={() => void config.refetch()} />
       ) : (
-        <SettingsForm view={config.data} />
+        <SettingsForm view={config.data} section={section} />
       )}
     </>
   );

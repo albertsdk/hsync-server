@@ -125,6 +125,16 @@ class TestStartupOptions:
         _, kwargs = mock_run.call_args
         assert kwargs["server_header"] is False
 
+    def test_uvicorn_keeps_the_server_log_format(self):
+        """uvicorn's access and startup lines go through loguru, not its own config."""
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
+            result = runner.invoke(cli.app, [])
+
+        assert result.exit_code == 0
+        _, kwargs = mock_run.call_args
+        assert kwargs["log_config"] is None
+
     def test_docs_on_public_bind_warns(self):
         """API docs on a wildcard bind map the whole API to a remote caller."""
         run_p, log_p, ssl_p, reload_p = _patches(reload=False)

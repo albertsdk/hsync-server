@@ -45,9 +45,9 @@ test("the session survives a reload over http://127.0.0.1 and ends at logout", a
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 
   // A deep link is served by the SPA fallback and routed client-side.
-  await page.goto("/admin/settings");
+  await page.goto("/admin/settings/security");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "HSYNC_ADMIN_KEY" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Built-in admin key" })).toBeVisible();
 
   await page.getByRole("button", { name: "Log out" }).first().click();
   await expect(page.getByLabel("Admin token")).toBeVisible();
@@ -124,31 +124,39 @@ test("an operator changes settings, live and at restart, then restores them", as
   const faults = watchForFaults(page);
   await signIn(page);
   await page.getByRole("link", { name: "Settings" }).click();
+  const sections = page.getByRole("navigation", { name: "Sections" });
+  const delta = page.getByRole("switch", { name: "Delta transfers" });
+  const format = page.getByLabel("Log format");
 
-  // Set in the environment: shown, locked.
-  await expect(page.getByRole("heading", { name: "HSYNC_LOG_LEVEL" })).toBeVisible();
-
-  const delta = page.getByRole("switch", { name: "HSYNC_DELTA_ENABLED" });
-  const format = page.getByLabel("HSYNC_LOG_FORMAT");
+  await sections.getByRole("link", { name: "Transfers" }).click();
   await expect(delta).toBeChecked();
   await delta.click();
+
+  // Set in the environment: shown, locked.
+  await sections.getByRole("link", { name: "Logging" }).click();
+  await expect(page.getByRole("heading", { name: "Log level" })).toBeVisible();
   await format.selectOption("json");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Settings saved. Some apply at the next restart.")).toBeVisible();
   await expect(page.getByText(/^Some changes apply at the next restart: HSYNC_LOG_FORMAT\./)).toBeVisible();
 
-  // Stored on the server.
+  // Stored on the server; the search reaches every section.
   await page.reload();
-  await expect(delta).not.toBeChecked();
   await expect(format).toHaveValue("json");
+  await page.getByRole("searchbox", { name: "Filter settings" }).fill("delta");
+  await expect(delta).not.toBeChecked();
 
-  for (const name of ["HSYNC_DELTA_ENABLED", "HSYNC_LOG_FORMAT"]) {
-    const row = page.locator("div.grid", { has: page.getByLabel(name, { exact: true }) }).last();
+  await page.getByRole("searchbox", { name: "Filter settings" }).fill("");
+  await page.getByLabel("Only changed").check();
+  for (const label of ["Delta transfers", "Log format"]) {
+    const row = page.locator("div.grid", { has: page.getByLabel(label, { exact: true }) }).last();
     await row.getByRole("button", { name: "Restore default" }).click();
   }
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+  await page.getByLabel("Only changed").uncheck();
+  await sections.getByRole("link", { name: "Transfers" }).click();
   await expect(delta).toBeChecked();
   await expect(page.getByText(/^Some changes apply at the next restart/)).toHaveCount(0);
   expect(faults).toEqual([]);

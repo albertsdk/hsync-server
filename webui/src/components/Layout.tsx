@@ -85,7 +85,9 @@ export function Layout() {
       >
         {t("app.skipToContent")}
       </a>
-      <aside className="border-b border-zinc-200 bg-white md:flex md:w-60 md:shrink-0 md:flex-col md:border-b-0 md:border-r dark:border-zinc-800 dark:bg-zinc-900">
+      {/* Pinned to the viewport on wide screens: the account, preferences and
+          logout stay in view however long the page is. */}
+      <aside className="border-b border-zinc-200 bg-white md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-b-0 md:border-r dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex h-14 items-center px-4">
           <Logo className="h-5" />
           <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
@@ -104,7 +106,7 @@ export function Layout() {
             <kbd className="font-sans text-xs text-zinc-400">{SHORTCUT_LABEL}</kbd>
           </button>
         </div>
-        <nav aria-label={t("nav.main")} className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:pb-0">
+        <nav aria-label={t("nav.main")} className="flex gap-1 overflow-x-auto px-2 pb-2 md:min-h-0 md:flex-1 md:flex-col md:overflow-y-auto md:pb-0">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === "/"} className={navItem}>
               <Icon aria-hidden className="size-4" />

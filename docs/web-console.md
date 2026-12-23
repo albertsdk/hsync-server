@@ -58,7 +58,7 @@ answers with a session cookie that JavaScript cannot read.
 | **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |
 | **Maintenance** | Delete old conflict copies and leftover overwrite backups, and prune preserved versions past an age or a size budget. Each action previews what it would delete first. |
 | **Audit log** | Every change made through the admin API, by whom, from where and with what result. |
-| **Settings** | Every server setting by section (network, security, TLS, storage, transfers, rate limits, WebSocket, logging, development), with search and "only changed". Change the editable ones and save them together; see [Change settings](#change-settings). Also the TLS certificate clients pin (fingerprint and expiry). Secrets are never shown. |
+| **Settings** | Every server setting, one section per page (network, security, TLS, storage, transfers, rate limits, WebSocket, logging, development; also reachable from the search, Ctrl K). Each setting shows a label and help in your language, with its `HSYNC_*` variable underneath. The filter and "only changed" search every section. Change the editable settings and save them together; see [Change settings](#change-settings). The TLS section also shows the certificate clients pin (fingerprint and expiry). Secrets are never shown. |
 
 The account you are signed in with cannot rotate its own key, be disabled or be
 deleted from the console, since each would end the session: use another admin
@@ -81,7 +81,8 @@ Edit a setting, then choose **Save changes** in the bar that appears: all the
 edits are saved together, or none if one is not valid (its message appears next
 to it). **Discard** drops the unsaved edits; **Restore default** drops a change
 saved from the console. Unsaved edits survive moving to another page of the
-console, not signing out or closing the tab.
+console or another settings section, not signing out or closing the tab; a dot
+next to a section marks its unsaved edits.
 
 | Badge | Meaning |
 | --- | --- |

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { Schemas } from "../api/client";
 import { json } from "../test/fetch";
 import { renderAt, sent, serve } from "../test/harness";
-import { editOf, formatSetting, splitBytes, toPayload } from "./SettingsPage";
+import { editOf, formatSetting, settingText, splitBytes, toPayload } from "./SettingsPage";
 
 type Entry = Schemas["ConfigEntry"];
 
@@ -83,20 +83,36 @@ describe("setting values", () => {
     expect(toPayload(DELTA, { reset: true })).toBeNull();
     expect(editOf(DELTA, false)).toEqual({ input: false, factor: 1 });
   });
+
+  it("labels a setting in the console's language, or by its variable when it has no text", () => {
+    const t = (key: string) => `t:${key}`;
+    expect(settingText(t as never, PORT)).toEqual({ label: "t:setting.HSYNC_PORT", help: "t:setting.HSYNC_PORT.help" });
+    expect(settingText(t as never, { name: "HSYNC_NEW", description: "From the server" })).toEqual({
+      label: "HSYNC_NEW",
+      help: "From the server",
+    });
+  });
 });
 
 describe("settings page", () => {
-  it("groups the settings and says which ones the console cannot change", async () => {
+  it("shows one section at a time, labels first, the variable below", async () => {
     serve({ "GET /api/v1/admin/config": () => json(view([PORT, DOWNLOADS, LEVEL])) });
+    const user = userEvent.setup();
     renderAt("/settings");
     const network = await screen.findByRole("region", { name: "Network" });
-    expect(within(network).getByRole("heading", { name: "HSYNC_PORT" })).toBeInTheDocument();
-    expect(within(network).getByText("9753")).toBeInTheDocument();
+    expect(within(network).getByRole("heading", { name: "Port" })).toBeInTheDocument();
+    expect(within(network).getByText("HSYNC_PORT")).toBeInTheDocument();
     expect(within(network).getByText("Environment only")).toBeInTheDocument();
+    expect(within(network).getByText("9753")).toBeInTheDocument();
     expect(within(network).queryByRole("textbox")).not.toBeInTheDocument();
-    const logging = screen.getByRole("region", { name: "Logging" });
+    expect(screen.queryByRole("region", { name: "Logging" })).not.toBeInTheDocument();
+
+    const sections = screen.getByRole("navigation", { name: "Sections" });
+    await user.click(within(sections).getByRole("link", { name: "Logging" }));
+    const logging = await screen.findByRole("region", { name: "Logging" });
+    expect(within(logging).getByRole("heading", { name: "Log level" })).toBeInTheDocument();
     expect(within(logging).getByText("Set in the environment")).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Network" })).not.toBeInTheDocument();
   });
 
   it("saves the edits in one request and applies the answer", async () => {
@@ -109,8 +125,8 @@ describe("settings page", () => {
       [PATCH]: () => json(saved),
     });
     const user = userEvent.setup();
-    renderAt("/settings");
-    const downloads = await screen.findByLabelText("HSYNC_MAX_CONCURRENT_DOWNLOADS");
+    renderAt("/settings/transfers");
+    const downloads = await screen.findByLabelText("Concurrent downloads");
     await user.clear(downloads);
     await user.type(downloads, "8");
     await user.selectOptions(screen.getByRole("combobox", { name: "Unit" }), "TB");
@@ -123,6 +139,21 @@ describe("settings page", () => {
     expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument();
     expect(screen.getAllByText("Changed")).toHaveLength(2);
     expect(screen.getByText("Restart pending")).toBeInTheDocument();
+  });
+
+  it("keeps unsaved edits across sections", async () => {
+    serve({ "GET /api/v1/admin/config": () => json(view([PORT, DOWNLOADS])) });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    const downloads = await screen.findByLabelText("Concurrent downloads");
+    await user.clear(downloads);
+    await user.type(downloads, "8");
+    const sections = screen.getByRole("navigation", { name: "Sections" });
+    await user.click(within(sections).getByRole("link", { name: "Network" }));
+    expect(await screen.findByRole("region", { name: "Network" })).toBeInTheDocument();
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+    await user.click(within(sections).getByRole("link", { name: "Transfers" }));
+    expect(await screen.findByLabelText("Concurrent downloads")).toHaveValue(8);
   });
 
   it("shows the server's message next to each refused setting and keeps the edits", async () => {
@@ -139,8 +170,8 @@ describe("settings page", () => {
         ),
     });
     const user = userEvent.setup();
-    renderAt("/settings");
-    const downloads = await screen.findByLabelText("HSYNC_MAX_CONCURRENT_DOWNLOADS");
+    renderAt("/settings/transfers");
+    const downloads = await screen.findByLabelText("Concurrent downloads");
     await user.clear(downloads);
     await user.type(downloads, "-1");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -153,8 +184,8 @@ describe("settings page", () => {
   it("restores a default, and an edit back to the current value is no edit", async () => {
     serve({ "GET /api/v1/admin/config": () => json(view([DELTA])), [PATCH]: () => json(view([DELTA])) });
     const user = userEvent.setup();
-    renderAt("/settings");
-    const toggle = await screen.findByRole("switch", { name: "HSYNC_DELTA_ENABLED" });
+    renderAt("/settings/transfers");
+    const toggle = await screen.findByRole("switch", { name: "Delta transfers" });
     await user.click(toggle);
     expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
     await user.click(toggle);
@@ -166,25 +197,37 @@ describe("settings page", () => {
     expect(await sent(PATCH)[0]!.clone().json()).toEqual({ values: { HSYNC_DELTA_ENABLED: null } });
   });
 
-  it("names the settings that wait for a restart", async () => {
+  it("names the settings that wait for a restart, on every section", async () => {
     serve({
       "GET /api/v1/admin/config": () =>
-        json(view([{ ...UPLOAD, value: 20 * 1024 ** 3, source: "console", pending_restart: true, running_value: 10 * 1024 ** 3 }])),
+        json(view([PORT, { ...UPLOAD, value: 20 * 1024 ** 3, source: "console", pending_restart: true, running_value: 10 * 1024 ** 3 }])),
     });
-    renderAt("/settings");
+    renderAt("/settings/network");
     expect(await screen.findByText(/^Some changes apply at the next restart: HSYNC_MAX_UPLOAD_SIZE\./)).toBeInTheDocument();
-    expect(screen.getByText("Restart pending")).toBeInTheDocument();
   });
 
-  it("filters to the changed settings", async () => {
-    serve({ "GET /api/v1/admin/config": () => json(view([DOWNLOADS, DELTA])) });
+  it("searches every section by label, variable or help, and filters to the changed ones", async () => {
+    serve({ "GET /api/v1/admin/config": () => json(view([PORT, DOWNLOADS, DELTA])) });
     const user = userEvent.setup();
-    renderAt("/settings");
-    expect(await screen.findByLabelText("HSYNC_MAX_CONCURRENT_DOWNLOADS")).toBeInTheDocument();
+    renderAt("/settings/network");
+    await screen.findByRole("region", { name: "Network" });
+    const search = screen.getByRole("searchbox", { name: "Filter settings" });
+
+    await user.type(search, "downloads");
+    expect(screen.getByRole("region", { name: "Transfers" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Concurrent downloads")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Network" })).not.toBeInTheDocument();
+
+    await user.clear(search);
+    await user.type(search, "hsync_port");
+    expect(screen.getByRole("heading", { name: "Port" })).toBeInTheDocument();
+
+    await user.clear(search);
     await user.click(screen.getByLabelText("Only changed"));
-    expect(screen.queryByLabelText("HSYNC_MAX_CONCURRENT_DOWNLOADS")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("HSYNC_DELTA_ENABLED")).toBeInTheDocument();
-    await user.type(screen.getByRole("searchbox", { name: "Filter settings" }), "nothing-like-this");
+    expect(screen.getByRole("switch", { name: "Delta transfers" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Concurrent downloads")).not.toBeInTheDocument();
+
+    await user.type(search, "nothing-like-this");
     expect(screen.getByText("No setting matches.")).toBeInTheDocument();
   });
 });

@@ -41,6 +41,15 @@ files instead of naming their symbols.
   `hs_HsyncAdminBuiltinId01_<key>`, mirroring
   `hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`. Outside a secure
   context it warns that the `Secure` cookie will be dropped.
+- **Settings are one route per section** (`/settings/:section`, `/settings`
+  redirects to the first); `components/nav.ts::SETTINGS_SECTIONS` mirrors
+  `hsync_server/settings_overrides.py::GROUPS` and also feeds the command
+  palette. The filter and "only changed" search every section. Labels and help
+  are console i18n keys `setting.<HSYNC_NAME>` and `setting.<HSYNC_NAME>.help`
+  (`pages/SettingsPage.tsx::settingText`); a setting without them shows its
+  variable and the server's English description.
+- **The sidebar is pinned to the viewport** on wide screens
+  (`components/Layout.tsx::Layout`), so preferences and logout stay in view.
 - **Settings drafts live in the query cache** (`pages/SettingsPage.tsx::useDraft`,
   key `settings-draft`): they survive navigation and are dropped on sign-out with
   the rest of the cache. An edit equal to the saved value is removed, and a

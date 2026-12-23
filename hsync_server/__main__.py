@@ -451,6 +451,9 @@ def main(
         # No ``Server: uvicorn``: the header identifies the stack to every probe
         # and is consumed by no client.
         server_header=False,
+        # Keep the loggers setup_logging routed to loguru: uvicorn's own config
+        # would give its startup and access lines a format of their own.
+        log_config=None,
         # The shared frame ceiling (the clients enforce the same one): uvicorn's
         # 16 MiB default would let an unauthenticated socket make the server
         # buffer and parse a giant auth frame.

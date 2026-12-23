@@ -78,6 +78,7 @@ there first.
 **Errors and logging**
 - Exceptions descend from `hsync_server/exceptions.py::HSyncError`; `EXCEPTION_STATUS_CODES` maps them to HTTP. 404/405 answer `{"error": …}` (the `Allow` header is preserved); other `HTTPException`s keep FastAPI's `{"detail": …}` body and headers (401 + `WWW-Authenticate`). The validation handler returns a generic envelope; field-level `validation_errors` stay in the log.
 - An unwritable `HSYNC_LOG_FILE` becomes a one-line CLI error in `main`, not a loguru traceback. Timestamps use the configured IANA timezone. Log labels, colorization and markup escaping come from `hsync_common.labels`/`hsync_common.logger` (no server-local label table), so lines look like the client's. Request ids: `hsync_server/logger.py::get_request_id`, set by `RequestIdMiddleware`.
+- uvicorn's startup and access lines go through the same loguru sinks: `hsync_server/logger.py::setup_logging` routes the `uvicorn*` loggers, and `hsync_server/__main__.py::main` passes `log_config=None` so uvicorn does not install its own formatter over them at startup.
 
 **Path validation**: all primitives come from `hsync_common.path_validation`; the server keeps no local copy. Per-bucket confinement is `hsync_server/api/paths.py::resolve_within_bucket`, endpoints use `::require_within_bucket` (→ `InvalidPathError`, 400).
 

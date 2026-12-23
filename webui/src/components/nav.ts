@@ -16,3 +16,18 @@ export const NAV: { to: string; label: MessageKey; icon: ComponentType<{ classNa
   { to: "/audit", label: "nav.audit", icon: ScrollText },
   { to: "/settings", label: "nav.settings", icon: Settings },
 ];
+
+/** The settings sections, in the server's order (``hsync_server/settings_overrides.py::GROUPS``). */
+export const SETTINGS_SECTIONS = [
+  "network",
+  "security",
+  "tls",
+  "storage",
+  "transfers",
+  "rate_limits",
+  "websocket",
+  "logging",
+  "development",
+] as const;
+
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
