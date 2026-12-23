@@ -10,7 +10,9 @@ the web console observes, including which requests the audit trail records.
 
 from __future__ import annotations
 
+import json
 import os
+import stat
 import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -140,18 +142,151 @@ class TestConfig:
         monkeypatch.setenv("HSYNC_ADMIN_KEY", TEST_ADMIN_SECRET)
         monkeypatch.setenv("HSYNC_TOMBSTONE_TTL_DAYS", "7")
         get_settings.cache_clear()
-        entries = {e["name"]: e for e in (await admin.get(REST_ADMIN_CONFIG_PATH)).json()}
+        view = (await admin.get(REST_ADMIN_CONFIG_PATH)).json()
+        entries = {e["name"]: e for e in view["entries"]}
+        assert view["restart_required"] is False
         assert entries["HSYNC_ADMIN_KEY"]["value"] == "<redacted>"
-        assert TEST_ADMIN_SECRET not in str(entries)
-        assert entries["HSYNC_TOMBSTONE_TTL_DAYS"]["value"] == 7
-        assert entries["HSYNC_TOMBSTONE_TTL_DAYS"]["overridden"] is True
+        assert entries["HSYNC_ADMIN_KEY"]["kind"] == "secret"
+        assert TEST_ADMIN_SECRET not in str(view)
+        ttl = entries["HSYNC_TOMBSTONE_TTL_DAYS"]
+        assert (ttl["value"], ttl["source"], ttl["editable"]) == (7, "environment", False)
         assert entries["HSYNC_WEBUI_ENABLED"] == {
             "name": "HSYNC_WEBUI_ENABLED",
+            "group": "security",
+            "kind": "boolean",
+            "choices": None,
+            "minimum": None,
+            "maximum": None,
             "value": True,
             "default": True,
-            "overridden": False,
+            "source": "default",
+            "fixed": True,
+            "editable": False,
+            "apply": "restart",
+            "pending_restart": False,
+            "running_value": None,
             "description": entries["HSYNC_WEBUI_ENABLED"]["description"],
         }
+
+    async def test_entries_describe_how_to_edit_them(self, admin):
+        view = (await admin.get(REST_ADMIN_CONFIG_PATH)).json()
+        entries = {e["name"]: e for e in view["entries"]}
+        assert [e["group"] for e in view["entries"]][0] == "network"
+        assert entries["HSYNC_LOG_LEVEL"]["kind"] == "choice"
+        assert entries["HSYNC_LOG_LEVEL"]["choices"] == [
+            "debug",
+            "info",
+            "warning",
+            "error",
+            "critical",
+        ]
+        assert entries["HSYNC_MAX_UPLOAD_SIZE"]["kind"] == "bytes"
+        heartbeat = entries["HSYNC_WS_HEARTBEAT_INTERVAL"]
+        assert (heartbeat["kind"], heartbeat["minimum"], heartbeat["apply"]) == (
+            "integer",
+            5,
+            "live",
+        )
+        assert entries["HSYNC_PORT"]["maximum"] == 65535
+
+    async def test_a_live_change_applies_at_once_and_is_stored(self, admin):
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_MAX_CONCURRENT_DOWNLOADS": "8"}}
+        )
+        assert response.status_code == 200
+        entry = _entry(response.json(), "HSYNC_MAX_CONCURRENT_DOWNLOADS")
+        assert (entry["value"], entry["source"], entry["editable"]) == (8, "console", True)
+        assert get_settings().max_concurrent_downloads == 8
+        stored = config.overrides_path()
+        assert json.loads(stored.read_text()) == {"HSYNC_MAX_CONCURRENT_DOWNLOADS": 8}
+        assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+
+    async def test_null_restores_the_default(self, admin):
+        await admin.patch(REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_DELTA_ENABLED": False}})
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_DELTA_ENABLED": None}}
+        )
+        entry = _entry(response.json(), "HSYNC_DELTA_ENABLED")
+        assert (entry["value"], entry["source"]) == (True, "default")
+        assert not config.overrides_path().exists()
+
+    async def test_a_restart_setting_reports_the_pending_restart(self, admin):
+        config.mark_running()
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_RATE_LIMIT_UPLOAD": "50/minute"}}
+        )
+        view = response.json()
+        entry = _entry(view, "HSYNC_RATE_LIMIT_UPLOAD")
+        assert view["restart_required"] is True
+        assert (entry["value"], entry["pending_restart"], entry["running_value"]) == (
+            "50/minute",
+            True,
+            "200/minute",
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "reason"),
+        [
+            ("HSYNC_ADMIN_ALLOWED_NETWORKS", "environment or env-file"),
+            ("HSYNC_BUCKETS", "environment or env-file"),
+            ("HSYNC_NOPE", "Unknown setting"),
+        ],
+    )
+    async def test_critical_and_unknown_settings_are_refused(self, admin, name, reason):
+        response = await admin.patch(REST_ADMIN_CONFIG_PATH, json={"values": {name: "x"}})
+        assert response.status_code == 400
+        assert reason in response.json()["details"]["fields"][name]
+        assert not config.overrides_path().exists()
+
+    async def test_a_setting_from_the_environment_is_locked(self, admin, monkeypatch):
+        monkeypatch.setenv("HSYNC_DELTA_ENABLED", "false")
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_DELTA_ENABLED": True}}
+        )
+        assert response.status_code == 400
+        assert "HSYNC_DELTA_ENABLED" in response.json()["details"]["fields"]["HSYNC_DELTA_ENABLED"]
+
+    async def test_invalid_values_change_nothing(self, admin):
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH,
+            json={
+                "values": {
+                    "HSYNC_RATE_LIMIT_DEFAULT": "lots",
+                    "HSYNC_WS_HEARTBEAT_INTERVAL": 1,
+                    "HSYNC_COMPRESSION_ENABLED": False,
+                }
+            },
+        )
+        assert response.status_code == 400
+        fields = response.json()["details"]["fields"]
+        assert set(fields) == {"HSYNC_RATE_LIMIT_DEFAULT", "HSYNC_WS_HEARTBEAT_INTERVAL"}
+        assert fields["HSYNC_RATE_LIMIT_DEFAULT"].startswith("expected")
+        assert not config.overrides_path().exists()
+        assert get_settings().compression_enabled is True
+
+
+class TestStoredSettings:
+    def test_the_environment_wins_over_the_console(self, monkeypatch):
+        config.overrides_path().write_text(json.dumps({"HSYNC_WS_AUTH_TIMEOUT": 20}))
+        get_settings.cache_clear()
+        assert get_settings().ws_auth_timeout == 20
+        monkeypatch.setenv("HSYNC_WS_AUTH_TIMEOUT", "30")
+        get_settings.cache_clear()
+        assert get_settings().ws_auth_timeout == 30
+
+    def test_critical_settings_are_never_read_from_the_file(self):
+        config.overrides_path().write_text(json.dumps({"HSYNC_PORT": 1234}))
+        get_settings.cache_clear()
+        assert get_settings().port != 1234
+
+    def test_an_unreadable_file_is_ignored(self):
+        config.overrides_path().write_text("{not json")
+        get_settings.cache_clear()
+        assert get_settings().ws_auth_timeout == 10
+
+
+def _entry(view: dict, name: str) -> dict:
+    return next(entry for entry in view["entries"] if entry["name"] == name)
 
 
 class TestConnections:

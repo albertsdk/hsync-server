@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 
 import { json } from "../test/fetch";
 import { renderAt, sent, serve } from "../test/harness";
-import { formatSetting } from "./SettingsPage";
 
 describe("connections", () => {
   it("disconnects one session by bucket and id", async () => {
@@ -63,33 +62,6 @@ describe("audit log", () => {
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findByText("actor1")).toBeInTheDocument();
     expect(screen.getByText("No older entries.")).toBeInTheDocument();
-  });
-});
-
-describe("settings", () => {
-  it("formats values as an env-file would", () => {
-    expect(formatSetting(null)).toBeNull();
-    expect(formatSetting("")).toBeNull();
-    expect(formatSetting("<redacted>")).toBe("<redacted>");
-    expect(formatSetting(9753)).toBe("9753");
-    expect(formatSetting(false)).toBe("false");
-    expect(formatSetting(["a", "b"])).toBe('["a","b"]');
-  });
-
-  it("filters to the changed settings", async () => {
-    serve({
-      "GET /api/v1/admin/config": () =>
-        json([
-          { name: "HSYNC_PORT", value: 9753, default: 9753, overridden: false, description: "Port" },
-          { name: "HSYNC_ADMIN_KEY", value: "<redacted>", default: null, overridden: true, description: null },
-        ]),
-    });
-    const user = userEvent.setup();
-    renderAt("/settings");
-    expect(await screen.findByText("HSYNC_PORT")).toBeInTheDocument();
-    await user.click(screen.getByLabelText("Only changed"));
-    expect(screen.queryByText("HSYNC_PORT")).not.toBeInTheDocument();
-    expect(screen.getByText("<redacted>")).toBeInTheDocument();
   });
 });
 

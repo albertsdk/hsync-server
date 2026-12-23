@@ -5,16 +5,18 @@
 Configuration module for HSYNC Server.
 
 This module uses pydantic-settings for type-safe configuration management.
-All configuration values are loaded from environment variables with sensible
-defaults. Environment variables can be set via dev.env or prod.env files.
+Each value comes from the first of: the environment (an env-file is loaded into
+it), the settings changed from the web console (``<state_dir>/settings.json``,
+see :mod:`hsync_server.settings_overrides`), the default.
 """
 
 import ipaddress
+import os
 import re
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from hsync_common.constants import DELTA_TOKEN_TTL, SERVER_DEFAULT_PORT
 from hsync_common.defaults import MIN_FREE_DISK_SPACE_DEFAULT
@@ -26,10 +28,13 @@ from hsync_common.models.folder import (
     state_db_override,
 )
 from hsync_common.models.tombstone import TOMBSTONE_TTL_DAYS_DEFAULT
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from limits import parse_many
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
+from pydantic.fields import FieldInfo
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from hsync_server.constants import DEFAULT_BIND_ADDRESS
+from hsync_server.settings_overrides import CATALOGUE, SETTINGS_FILE_NAME, read_overrides
 
 # =============================================================================
 # Constants
@@ -90,6 +95,58 @@ def load_env_file(file_path: str) -> None:
 
 
 # =============================================================================
+# Settings changed from the web console
+# =============================================================================
+
+ENV_PREFIX: Final[str] = "HSYNC_"
+
+
+def env_name(field: str) -> str:
+    """The environment variable of a ``Settings`` field (``max_upload_size`` ->
+    ``HSYNC_MAX_UPLOAD_SIZE``)."""
+    return f"{ENV_PREFIX}{field}".upper()
+
+
+def environment_value(name: str) -> str | None:
+    """The value of environment variable *name*, matched case-insensitively.
+
+    pydantic-settings reads ``HSYNC_*`` variables case-insensitively, so a
+    setting counts as set by the environment under any spelling.
+    """
+    wanted = name.upper()
+    for key, value in os.environ.items():
+        if key.upper() == wanted:
+            return value
+    return None
+
+
+def overrides_path() -> Path:
+    """``<state_dir>/settings.json``, the file the console writes its changes to.
+
+    Resolved from the environment, not from :func:`get_settings`, because the
+    settings are built from this file: ``HSYNC_STATE_DIR`` is never read from it.
+    """
+    state_dir = environment_value(env_name("state_dir")) or f"{_STORAGE_ROOT}/state"
+    return Path(state_dir).resolve() / SETTINGS_FILE_NAME
+
+
+class _ConsoleOverridesSource(PydanticBaseSettingsSource):
+    """The editable settings stored by the console, below the environment."""
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        # Unused: __call__ returns the whole mapping at once.
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        stored = read_overrides(overrides_path())
+        return {
+            field: stored[env_name(field)]
+            for field, spec in CATALOGUE.items()
+            if spec.editable and env_name(field) in stored
+        }
+
+
+# =============================================================================
 # Pydantic Settings
 # =============================================================================
 
@@ -98,14 +155,33 @@ class Settings(BaseSettings):
     """
     Server configuration using pydantic-settings.
 
-    All settings are loaded from environment variables with HSYNC_ prefix.
+    Values come from ``HSYNC_*`` environment variables, then from the settings
+    the console changed, then from the defaults.
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="HSYNC_",
+        env_prefix=ENV_PREFIX,
         env_file_encoding="utf-8",
         populate_by_name=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Environment first, then the console's changes, then the defaults."""
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            _ConsoleOverridesSource(settings_cls),
+            file_secret_settings,
+        )
 
     # Server Configuration
     port: int = Field(default=SERVER_DEFAULT_PORT, ge=1, le=65535, description="Server port")
@@ -386,12 +462,40 @@ class Settings(BaseSettings):
         """Same size grammar as ``HSYNC_MIN_FREE_DISK_SPACE``; empty means unlimited."""
         return _size_setting("HSYNC_MAX_STORAGE_PER_ACCOUNT", v, 0)
 
-    @field_validator("rate_limit_auth", mode="after")
+    @field_validator("rate_limit_auth", "rate_limit_ws_messages", mode="after")
     @classmethod
-    def validate_rate_limit_auth(cls, v: str) -> str:
-        """Reject a malformed rate at load time instead of on the first login."""
+    def validate_simple_rate(cls, v: str, info: ValidationInfo) -> str:
+        """Reject a malformed rate at load time instead of on first use."""
         if not _RATE_RE.fullmatch(v.strip()):
-            raise ValueError("HSYNC_RATE_LIMIT_AUTH: expected '<count>/<second|minute|hour|day>'")
+            raise ValueError(
+                f"{env_name(str(info.field_name))}: expected "
+                "'<count>/<second|minute|hour|day>', such as '30/minute'"
+            )
+        return v.strip()
+
+    @field_validator(
+        "rate_limit_default",
+        "rate_limit_upload",
+        "rate_limit_download",
+        "rate_limit_delta",
+        "rate_limit_admin",
+        mode="after",
+    )
+    @classmethod
+    def validate_request_rate(cls, v: str, info: ValidationInfo) -> str:
+        """Reject a rate the request limiter cannot parse, before it is first applied.
+
+        The grammar is the limiter's: ``100/minute``, ``100 per minute``, several
+        joined with ``;`` (``10/second;500/hour``).
+        """
+        try:
+            parse_many(v)
+        except ValueError as exc:
+            raise ValueError(
+                f"{env_name(str(info.field_name))}: expected "
+                "'<count>/<second|minute|hour|day>', such as '100/minute' "
+                "(several separated by ';')"
+            ) from exc
         return v.strip()
 
     @field_validator("admin_allowed_networks", mode="after")
@@ -527,6 +631,24 @@ def _size_setting(name: str, v: object, empty_default: int) -> int:
         return parse_size(text, require_unit=True)
     except ValueError as exc:
         raise ValueError(f"{name}: {exc}") from exc
+
+
+_running: Settings | None = None
+
+
+def mark_running() -> None:
+    """Remember the settings this process started with.
+
+    A setting that applies at restart keeps its startup value until then; the
+    console compares it with the configured one to report a pending restart.
+    """
+    global _running
+    _running = get_settings()
+
+
+def running_settings() -> Settings | None:
+    """The settings this process started with (``None`` before the server starts)."""
+    return _running
 
 
 @lru_cache

@@ -249,7 +249,7 @@ export interface paths {
         };
         /**
          * Get Config
-         * @description The effective configuration, read-only; secrets are never returned.
+         * @description Every setting with its value, source and how a change applies; secrets are redacted.
          */
         get: operations["get_config_api_v1_admin_config_get"];
         put?: never;
@@ -257,7 +257,14 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Config
+         * @description Change settings, or restore their default with ``null``; all or nothing.
+         *
+         *     The values are stored in ``<state_dir>/settings.json``. Live settings apply
+         *     at once, the others at the next start.
+         */
+        patch: operations["update_config_api_v1_admin_config_patch"];
         trace?: never;
     };
     "/api/v1/admin/connections": {
@@ -1382,22 +1389,95 @@ export interface components {
         };
         /** ConfigEntry */
         ConfigEntry: {
+            /**
+             * Apply
+             * @description When a change takes effect
+             * @enum {string}
+             */
+            apply: "live" | "restart";
+            /**
+             * Choices
+             * @description Allowed values of a choice
+             */
+            choices?: string[] | null;
             /** Default */
             default: unknown;
             /** Description */
             description: string | null;
+            /**
+             * Editable
+             * @description The console may change it now
+             */
+            editable: boolean;
+            /**
+             * Fixed
+             * @description Critical: changed only in the environment
+             */
+            fixed: boolean;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "network" | "security" | "tls" | "storage" | "transfers" | "rate_limits" | "websocket" | "logging" | "development";
+            /**
+             * Kind
+             * @description Value type; bytes are integers
+             * @enum {string}
+             */
+            kind: "boolean" | "integer" | "number" | "bytes" | "string" | "choice" | "secret";
+            /** Maximum */
+            maximum?: number | null;
+            /** Minimum */
+            minimum?: number | null;
             /**
              * Name
              * @description Environment variable
              */
             name: string;
             /**
-             * Overridden
-             * @description Set by the environment or an env-file
+             * Pending Restart
+             * @description Configured value differs from the one the process runs with
              */
-            overridden: boolean;
-            /** Value */
+            pending_restart: boolean;
+            /**
+             * Running Value
+             * @description Value in effect, when a restart is pending
+             */
+            running_value?: unknown;
+            /**
+             * Source
+             * @description Where the value comes from: the environment (or env-file) wins over the console, which wins over the default
+             * @enum {string}
+             */
+            source: "default" | "environment" | "console";
+            /**
+             * Value
+             * @description Configured value; secrets are redacted
+             */
             value: unknown;
+        };
+        /** ConfigUpdate */
+        ConfigUpdate: {
+            /**
+             * Values
+             * @description New values by environment variable; null restores the default
+             */
+            values: {
+                [key: string]: unknown;
+            };
+        };
+        /** ConfigView */
+        ConfigView: {
+            /**
+             * Entries
+             * @description Grouped, in display order
+             */
+            entries: components["schemas"]["ConfigEntry"][];
+            /**
+             * Restart Required
+             * @description Some change waits for a restart
+             */
+            restart_required: boolean;
         };
         /** ConnectionInfo */
         ConnectionInfo: {
@@ -2218,7 +2298,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConfigEntry"][];
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    update_config_api_v1_admin_config_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

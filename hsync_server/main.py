@@ -28,7 +28,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from . import server_info
+from . import config, server_info
 from .activity import ActivityMiddleware, run_periodic_sampling
 from .api import admin as admin_api
 from .api import (  # noqa: F401
@@ -119,6 +119,8 @@ async def _serve() -> AsyncIterator[None]:
     """Built-in admin account, warm up server state, start background tasks."""
     start = time.time()
     server_info.mark_started()
+    # The settings this process runs with, for the console's pending restarts.
+    config.mark_running()
 
     # Create the built-in admin account (one is created if the table is empty).
     from .config import get_admin_key

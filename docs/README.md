@@ -76,10 +76,13 @@ the bucket and grant access; the full command reference is in
 
 ## Environment Variables
 
-The server is configured entirely through `HSYNC_*` environment variables.
+The server is configured through `HSYNC_*` environment variables.
 Copy [`dev.env.example`](../dev.env.example) or
 [`prod.env.example`](../prod.env.example) to `dev.env` / `prod.env` and
-customize it.
+customize it. Most settings can also be changed from the
+[web admin console](web-console.md#change-settings), which stores them in
+`<state_dir>/settings.json`; a variable set in the environment or the env-file
+always wins over it.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

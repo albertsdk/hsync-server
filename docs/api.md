@@ -128,7 +128,8 @@ lifecycle.
 | `GET` | `/api/v1/admin/session` | Describe the current console session | 20/min |
 | `DELETE` | `/api/v1/admin/session` | Log out of the web console | 20/min |
 | `GET` | `/api/v1/admin/overview` | Version, uptime, served TLS certificate, disk, counts | 20/min |
-| `GET` | `/api/v1/admin/config` | Effective configuration (secrets redacted) | 20/min |
+| `GET` | `/api/v1/admin/config` | Every setting: value, source, how a change applies (secrets redacted) | 20/min |
+| `PATCH` | `/api/v1/admin/config` | Change settings or restore their defaults | 20/min |
 | `GET` | `/api/v1/admin/connections` | Live WebSocket sessions | 20/min |
 | `DELETE` | `/api/v1/admin/connections/{bucket}/{cid}` | Close one WebSocket session | 20/min |
 | `POST` | `/api/v1/admin/maintenance/prune-conflicts` | Delete old conflicted copies | 20/min |
@@ -179,11 +180,30 @@ never published. An unknown entry or bucket answers `404`, a failed write
 clients pin; after `admin tls rotate` it changes only once the server restarts.
 `disk` is `null` when the buckets volume cannot be read.
 
-`GET /api/v1/admin/config` lists every `HSYNC_*` setting with its effective
-`value`, its `default`, whether the environment or an env-file `overridden` it,
-and a `description`. Secrets are reported as `"<redacted>"` (or `null` when
-unset), never in clear. The configuration is read-only: change it in the
-env-file and restart.
+`GET /api/v1/admin/config` returns `{"entries": [...], "restart_required": bool}`.
+Each entry describes one `HSYNC_*` setting, grouped and in display order:
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `description` | The environment variable and what it does |
+| `group` | `network`, `security`, `tls`, `storage`, `transfers`, `rate_limits`, `websocket`, `logging` or `development` |
+| `kind` | `boolean`, `integer`, `number`, `bytes` (an integer byte count), `string`, `choice` (one of `choices`) or `secret`; `minimum`/`maximum` bound numbers |
+| `value`, `default` | Configured and default value |
+| `source` | `environment` (environment or env-file), `console` (saved through this API) or `default` |
+| `fixed` | A critical setting, changed only in the environment |
+| `editable` | Not fixed and not set by the environment |
+| `apply` | `live` (in effect at once) or `restart` (from the next start) |
+| `pending_restart`, `running_value` | A `restart` setting whose configured value differs from the one the process runs with, and that value |
+
+Secrets are reported as `"<redacted>"` (or `null` when unset), never in clear.
+
+`PATCH /api/v1/admin/config` takes `{"values": {"HSYNC_MAX_CONCURRENT_DOWNLOADS": 8,
+"HSYNC_DELTA_ENABLED": null}}`: a value sets the setting, `null` restores its
+default. The change is all or nothing and answers with the new view. A refused
+change answers `400` with a message per setting in `details.fields`: the
+setting is unknown, fixed, set by the environment, or the value is not valid.
+The values are stored in `<state_dir>/settings.json`, which the server reads
+after the environment and before the defaults.
 
 `GET /api/v1/admin/activity` returns the last hour of activity, one sample
 every `interval_seconds` (30), oldest first:

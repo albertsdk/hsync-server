@@ -2,8 +2,8 @@
 # Copyright (c) 2025 Alberto Basso
 
 """
-Admin REST API: server overview, effective configuration, live connections and
-storage maintenance (ADR-0067).
+Admin REST API: server overview, configuration, live connections and storage
+maintenance (ADR-0067).
 
 These are the views and actions the web console needs beyond account and bucket
 management. Maintenance runs the same functions as ``hsync-server admin
@@ -16,10 +16,12 @@ Consumers: ``hsync_server.main`` (imported before ``admin_router`` is included).
 
 from __future__ import annotations
 
+import threading
 import time
+import typing
 from asyncio import to_thread
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Query, Request, status
 from fastapi.responses import Response
@@ -37,18 +39,37 @@ from hsync_common.protocol.rest import (
 )
 from loguru import logger as log
 from pydantic import BaseModel, Field, SecretStr
+from pydantic import ValidationError as SettingsValidationError
 
-from hsync_server import history, server_info
+from hsync_server import config, history, server_info
 from hsync_server.activity import SAMPLE_INTERVAL_S, activity
 from hsync_server.api.admin import StoreDep, admin_router
 from hsync_server.api.authz import bucket_path
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.responses import not_found_response
-from hsync_server.config import Settings, get_buckets_path, get_settings, get_ssl_enabled
+from hsync_server.config import (
+    Settings,
+    env_name,
+    environment_value,
+    get_buckets_path,
+    get_settings,
+    get_ssl_enabled,
+    running_settings,
+)
 from hsync_server.constants import HSYNC_VERSION
+from hsync_server.exceptions import FileOperationError, ValidationError
 from hsync_server.history_maintenance import bounds_with, prune_now
 from hsync_server.maintenance import prune_conflicted_copies, prune_orphaned_backups
 from hsync_server.rate_limiter import RATE_LIMIT_ADMIN, limiter
+from hsync_server.settings_overrides import (
+    BYTE_SIZES,
+    CATALOGUE,
+    GROUPS,
+    Apply,
+    Group,
+    read_overrides,
+    write_overrides,
+)
 
 _REDACTED = "<redacted>"
 
@@ -103,12 +124,44 @@ class Overview(BaseModel):
     history_bytes: int
 
 
+SettingKind = Literal["boolean", "integer", "number", "bytes", "string", "choice", "secret"]
+SettingSource = Literal["default", "environment", "console"]
+
+
 class ConfigEntry(BaseModel):
     name: str = Field(..., description="Environment variable")
-    value: Any
+    group: Group
+    kind: SettingKind = Field(..., description="Value type; bytes are integers")
+    choices: list[str] | None = Field(None, description="Allowed values of a choice")
+    minimum: float | None = None
+    maximum: float | None = None
+    value: Any = Field(..., description="Configured value; secrets are redacted")
     default: Any
-    overridden: bool = Field(..., description="Set by the environment or an env-file")
+    source: SettingSource = Field(
+        ...,
+        description="Where the value comes from: the environment (or env-file) wins "
+        "over the console, which wins over the default",
+    )
+    fixed: bool = Field(..., description="Critical: changed only in the environment")
+    editable: bool = Field(..., description="The console may change it now")
+    apply: Apply = Field(..., description="When a change takes effect")
+    pending_restart: bool = Field(
+        ..., description="Configured value differs from the one the process runs with"
+    )
+    running_value: Any = Field(None, description="Value in effect, when a restart is pending")
     description: str | None
+
+
+class ConfigView(BaseModel):
+    entries: list[ConfigEntry] = Field(..., description="Grouped, in display order")
+    restart_required: bool = Field(..., description="Some change waits for a restart")
+
+
+class ConfigUpdate(BaseModel):
+    values: dict[str, Any] = Field(
+        ...,
+        description="New values by environment variable; null restores the default",
+    )
 
 
 class ConnectionInfo(BaseModel):
@@ -216,34 +269,171 @@ async def get_overview(request: Request, response: Response, store: StoreDep) ->
     )
 
 
-def config_entries(settings: Settings) -> list[ConfigEntry]:
-    """The effective settings as the operator names them, secrets redacted."""
-    prefix = settings.model_config.get("env_prefix", "")
+def _shown(value: Any) -> Any:
+    if isinstance(value, SecretStr):
+        return _REDACTED if value.get_secret_value() else None
+    return value
+
+
+def _kind(field: str) -> tuple[SettingKind, list[str] | None]:
+    annotation = Settings.model_fields[field].annotation
+    if field in BYTE_SIZES:
+        return "bytes", None
+    if typing.get_origin(annotation) is Literal:
+        return "choice", [str(arg) for arg in typing.get_args(annotation)]
+    if annotation is bool:
+        return "boolean", None
+    if annotation is int:
+        return "integer", None
+    if annotation is float:
+        return "number", None
+    if annotation is str:
+        return "string", None
+    return "secret", None
+
+
+def _bounds(field: str) -> tuple[float | None, float | None]:
+    minimum = maximum = None
+    for constraint in Settings.model_fields[field].metadata:
+        minimum = getattr(constraint, "ge", minimum)
+        maximum = getattr(constraint, "le", maximum)
+    return minimum, maximum
+
+
+def config_view(settings: Settings, running: Settings | None, stored: dict[str, Any]) -> ConfigView:
+    """Every setting as the operator names it, where it comes from, secrets redacted."""
     entries = []
-    for name, field in type(settings).model_fields.items():
-        value = getattr(settings, name)
-        if isinstance(value, SecretStr):
-            value = _REDACTED if value.get_secret_value() else None
-        default = field.get_default(call_default_factory=True)
-        if isinstance(default, SecretStr):
-            default = _REDACTED if default.get_secret_value() else None
+    for field, spec in sorted(CATALOGUE.items(), key=lambda item: GROUP_ORDER[item[1].group]):
+        name = env_name(field)
+        info = Settings.model_fields[field]
+        if environment_value(name) is not None:
+            source: SettingSource = "environment"
+        elif spec.editable and name in stored:
+            source = "console"
+        else:
+            source = "default"
+        kind, choices = _kind(field)
+        minimum, maximum = _bounds(field)
+        value = getattr(settings, field)
+        pending = (
+            spec.apply == "restart" and running is not None and getattr(running, field) != value
+        )
         entries.append(
             ConfigEntry(
-                name=f"{prefix}{name}".upper(),
-                value=value,
-                default=default,
-                overridden=name in settings.model_fields_set,
-                description=field.description,
+                name=name,
+                group=spec.group,
+                kind=kind,
+                choices=choices,
+                minimum=minimum,
+                maximum=maximum,
+                value=_shown(value),
+                default=_shown(info.get_default(call_default_factory=True)),
+                source=source,
+                fixed=not spec.editable,
+                editable=spec.editable and source != "environment",
+                apply=spec.apply,
+                pending_restart=pending,
+                running_value=_shown(getattr(running, field)) if pending and running else None,
+                description=info.description,
             )
         )
-    return entries
+    return ConfigView(
+        entries=entries,
+        restart_required=any(entry.pending_restart for entry in entries),
+    )
+
+
+def _current_view() -> ConfigView:
+    return config_view(get_settings(), running_settings(), read_overrides(config.overrides_path()))
+
+
+_FIELDS_BY_NAME: dict[str, str] = {env_name(field): field for field in CATALOGUE}
+GROUP_ORDER: dict[Group, int] = {group: index for index, group in enumerate(GROUPS)}
+
+
+def _refusal(name: str) -> str | None:
+    """Why the console may not change *name*, or ``None`` if it may."""
+    field = _FIELDS_BY_NAME.get(name)
+    if field is None:
+        return "Unknown setting"
+    if not CATALOGUE[field].editable:
+        return "Changed only in the server environment or env-file"
+    if environment_value(name) is not None:
+        return f"Set by the environment variable {name}: change it there"
+    return None
+
+
+def _validation_message(message: str, name: str) -> str:
+    """A pydantic message without its type prefix or the variable name it repeats."""
+    message = message.removeprefix("Value error, ")
+    return message.removeprefix(f"{name}: ")
 
 
 @admin_router.get(REST_ADMIN_CONFIG_PATH)
 @limiter.limit(RATE_LIMIT_ADMIN)
-async def get_config(request: Request, response: Response) -> list[ConfigEntry]:
-    """The effective configuration, read-only; secrets are never returned."""
-    return config_entries(get_settings())
+async def get_config(request: Request, response: Response) -> ConfigView:
+    """Every setting with its value, source and how a change applies; secrets are redacted."""
+    return await to_thread(_current_view)
+
+
+@admin_router.patch(REST_ADMIN_CONFIG_PATH)
+@limiter.limit(RATE_LIMIT_ADMIN)
+async def update_config(request: Request, response: Response, update: ConfigUpdate) -> ConfigView:
+    """Change settings, or restore their default with ``null``; all or nothing.
+
+    The values are stored in ``<state_dir>/settings.json``. Live settings apply
+    at once, the others at the next start.
+    """
+    return await to_thread(_apply_update, update.values)
+
+
+# Serializes the read-merge-write of the settings file between concurrent saves.
+_update_lock = threading.Lock()
+
+
+def _apply_update(values: dict[str, Any]) -> ConfigView:
+    with _update_lock:
+        return _apply_update_locked(values)
+
+
+def _apply_update_locked(values: dict[str, Any]) -> ConfigView:
+    refused = {name: reason for name in values if (reason := _refusal(name)) is not None}
+    if refused:
+        raise ValidationError("Some settings cannot be changed here", details={"fields": refused})
+
+    path = config.overrides_path()
+    merged = {
+        name: value
+        for name, value in read_overrides(path).items()
+        if name in _FIELDS_BY_NAME and _refusal(name) is None
+    }
+    for name, value in values.items():
+        if value is None:
+            merged.pop(name, None)
+        else:
+            merged[name] = value
+
+    try:
+        candidate = Settings(**{_FIELDS_BY_NAME[name]: value for name, value in merged.items()})
+    except SettingsValidationError as exc:
+        invalid: dict[str, str] = {}
+        for error in exc.errors():
+            field = str(error["loc"][0]) if error["loc"] else ""
+            name = env_name(field)
+            invalid.setdefault(name, _validation_message(error["msg"], name))
+        raise ValidationError("Some values are not valid", details={"fields": invalid}) from None
+
+    normalized = {name: getattr(candidate, _FIELDS_BY_NAME[name]) for name in merged}
+    try:
+        write_overrides(path, normalized)
+    except OSError as exc:
+        log.error(f"[ADMIN] Cannot write the console settings to {path}: {exc}")
+        raise FileOperationError(
+            f"The settings could not be saved: {exc.strerror or exc}"
+        ) from None
+    get_settings.cache_clear()
+    log.info(f"[ADMIN] Settings changed from the console: {', '.join(sorted(values))}")
+    return _current_view()
 
 
 @admin_router.get(REST_ADMIN_AUDIT_PATH)

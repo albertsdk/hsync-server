@@ -20,13 +20,27 @@ const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
+  /** Per-field messages of a refused change, keyed by field name. */
+  readonly fields: Record<string, string>;
 
-  constructor(status: number, code: string | null, message: string) {
+  constructor(status: number, code: string | null, message: string, fields: Record<string, string> = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.fields = fields;
   }
+}
+
+function fieldMessages(details: unknown): Record<string, string> {
+  if (!details || typeof details !== "object") return {};
+  const fields = (details as Record<string, unknown>).fields;
+  if (!fields || typeof fields !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(fields as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
 }
 
 /** Build an ApiError from any of the server's error bodies. */
@@ -39,7 +53,7 @@ export function toApiError(status: number, body: unknown): ApiError {
     const code = typeof record.error === "string" && record.error.startsWith("HSYNC-")
       ? record.error
       : null;
-    return new ApiError(status, code, message ?? `HTTP ${status}`);
+    return new ApiError(status, code, message ?? `HTTP ${status}`, fieldMessages(record.details));
   }
   return new ApiError(status, null, `HTTP ${status}`);
 }

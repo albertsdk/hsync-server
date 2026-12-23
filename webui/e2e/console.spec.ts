@@ -47,7 +47,7 @@ test("the session survives a reload over http://127.0.0.1 and ends at logout", a
   // A deep link is served by the SPA fallback and routed client-side.
   await page.goto("/admin/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(page.getByText("HSYNC_ADMIN_KEY")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "HSYNC_ADMIN_KEY" })).toBeVisible();
 
   await page.getByRole("button", { name: "Log out" }).first().click();
   await expect(page.getByLabel("Admin token")).toBeVisible();
@@ -117,6 +117,40 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
   await expect(page.getByText("DELETE /api/v1/buckets/photos")).toBeVisible();
   // The account created, then the refused duplicate: refusals are recorded too.
   await expect(page.getByText("POST /api/v1/admin/clients")).toHaveCount(2);
+  expect(faults).toEqual([]);
+});
+
+test("an operator changes settings, live and at restart, then restores them", async ({ page }) => {
+  const faults = watchForFaults(page);
+  await signIn(page);
+  await page.getByRole("link", { name: "Settings" }).click();
+
+  // Set in the environment: shown, locked.
+  await expect(page.getByRole("heading", { name: "HSYNC_LOG_LEVEL" })).toBeVisible();
+
+  const delta = page.getByRole("switch", { name: "HSYNC_DELTA_ENABLED" });
+  const format = page.getByLabel("HSYNC_LOG_FORMAT");
+  await expect(delta).toBeChecked();
+  await delta.click();
+  await format.selectOption("json");
+  await expect(page.getByText("2 unsaved changes")).toBeVisible();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Settings saved. Some apply at the next restart.")).toBeVisible();
+  await expect(page.getByText(/^Some changes apply at the next restart: HSYNC_LOG_FORMAT\./)).toBeVisible();
+
+  // Stored on the server.
+  await page.reload();
+  await expect(delta).not.toBeChecked();
+  await expect(format).toHaveValue("json");
+
+  for (const name of ["HSYNC_DELTA_ENABLED", "HSYNC_LOG_FORMAT"]) {
+    const row = page.locator("div.grid", { has: page.getByLabel(name, { exact: true }) }).last();
+    await row.getByRole("button", { name: "Restore default" }).click();
+  }
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+  await expect(delta).toBeChecked();
+  await expect(page.getByText(/^Some changes apply at the next restart/)).toHaveCount(0);
   expect(faults).toEqual([]);
 });
 

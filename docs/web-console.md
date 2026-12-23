@@ -58,7 +58,7 @@ answers with a session cookie that JavaScript cannot read.
 | **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |
 | **Maintenance** | Delete old conflict copies and leftover overwrite backups, and prune preserved versions past an age or a size budget. Each action previews what it would delete first. |
 | **Audit log** | Every change made through the admin API, by whom, from where and with what result. |
-| **Settings** | The TLS certificate clients pin (fingerprint and expiry) and the effective configuration, read-only, with secrets redacted. |
+| **Settings** | Every server setting by section (network, security, TLS, storage, transfers, rate limits, WebSocket, logging, development), with search and "only changed". Change the editable ones and save them together; see [Change settings](#change-settings). Also the TLS certificate clients pin (fingerprint and expiry). Secrets are never shown. |
 
 The account you are signed in with cannot rotate its own key, be disabled or be
 deleted from the console, since each would end the session: use another admin
@@ -72,8 +72,32 @@ Restoring a version puts it back at its path as a new change that clients sync;
 if a file is there now, the restore is refused unless you choose to replace it,
 and the replaced content is preserved first.
 
-The console does not change the configuration or rotate the TLS certificate:
-edit the env-file and restart, and use `hsync-server admin tls rotate`.
+The console does not rotate the TLS certificate: use
+`hsync-server admin tls rotate`.
+
+## Change settings
+
+Edit a setting, then choose **Save changes** in the bar that appears: all the
+edits are saved together, or none if one is not valid (its message appears next
+to it). **Discard** drops the unsaved edits; **Restore default** drops a change
+saved from the console. Unsaved edits survive moving to another page of the
+console, not signing out or closing the tab.
+
+| Badge | Meaning |
+| --- | --- |
+| **Changed** | Saved from the console. |
+| **Set in the environment** | The environment or the env-file sets it, and wins over the console: change it there and restart the server. |
+| **Environment only** | A critical setting (admin key and networks, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file): change it in the env-file and restart. |
+| **Applies at restart** | Saved at once, in effect from the next start. |
+| **Restart pending** | Saved, but the server still runs with the value shown next to it. A banner lists these settings until you restart the server. |
+
+The other settings apply at once. The console never restarts the server: for a
+package install, `sudo systemctl restart hsync-server`.
+
+The changes are stored in `<state_dir>/settings.json`
+(`/var/lib/hsync-server/state/settings.json` for a package install), readable by
+the server's user only. Delete the file and restart to return every setting to
+the env-file and the defaults.
 
 Destructive actions ask for confirmation, and deleting a bucket or an account
 asks you to type its name. Every change made through the console is recorded in

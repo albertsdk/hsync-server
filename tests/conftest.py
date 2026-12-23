@@ -281,6 +281,10 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
 
     # Patch get_state_dir and get_buckets_path everywhere they're imported.
     _isolate_config_accessors(monkeypatch, state, buckets)
+    import hsync_server.config as _config
+
+    monkeypatch.setattr(_config, "overrides_path", lambda: Path(state) / "settings.json")
+    monkeypatch.setattr(_config, "_running", None)
 
     # --- Clear caches ---
     auth_store.reset_auth_cache()

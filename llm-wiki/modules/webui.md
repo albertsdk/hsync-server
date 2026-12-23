@@ -41,6 +41,13 @@ files instead of naming their symbols.
   `hs_HsyncAdminBuiltinId01_<key>`, mirroring
   `hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`. Outside a secure
   context it warns that the `Secure` cookie will be dropped.
+- **Settings drafts live in the query cache** (`pages/SettingsPage.tsx::useDraft`,
+  key `settings-draft`): they survive navigation and are dropped on sign-out with
+  the rest of the cache. An edit equal to the saved value is removed, and a
+  setting that becomes locked drops its edit. Groups and kinds come from the
+  server (`hsync_server/api/admin_server.py::config_view`); a byte size is
+  edited as an amount and a binary unit and sent as an integer; a number that
+  does not parse is sent as typed so the server's message explains it.
 - **Refusals outside the console networks are a page, not JSON**
   (`hsync_server/webui.py::_refuse_outside_console_networks`): it names the
   caller's address, a network to list in `HSYNC_ADMIN_ALLOWED_NETWORKS` and the

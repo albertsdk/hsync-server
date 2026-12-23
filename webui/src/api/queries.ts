@@ -215,8 +215,16 @@ export function useConfig() {
   return useQuery({
     queryKey: queryKeys.config,
     queryFn: () => unwrap(api.GET("/api/v1/admin/config")),
-    // The configuration changes only with a restart.
-    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** Change settings (null restores a default); the answer is the new view. */
+export function useUpdateConfig() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (values: Record<string, unknown>) =>
+      unwrap(api.PATCH("/api/v1/admin/config", { body: { values } })),
+    onSuccess: (view) => client.setQueryData(queryKeys.config, view),
   });
 }
 
