@@ -181,6 +181,32 @@ describe("settings page", () => {
     expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
   });
 
+  it("opens the section of a refused setting saved from another section", async () => {
+    serve({
+      "GET /api/v1/admin/config": () => json(view([PORT, DOWNLOADS])),
+      [PATCH]: () =>
+        json(
+          {
+            error: "HSYNC-1000",
+            message: "Some values are not valid",
+            details: { fields: { HSYNC_MAX_CONCURRENT_DOWNLOADS: "Too many" } },
+          },
+          400,
+        ),
+    });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    const downloads = await screen.findByLabelText("Concurrent downloads");
+    await user.clear(downloads);
+    await user.type(downloads, "9");
+    const sections = screen.getByRole("navigation", { name: "Sections" });
+    await user.click(within(sections).getByRole("link", { name: "Network" }));
+    await screen.findByRole("region", { name: "Network" });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Too many")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Transfers" })).toBeInTheDocument();
+  });
+
   it("restores a default, and an edit back to the current value is no edit", async () => {
     serve({ "GET /api/v1/admin/config": () => json(view([DELTA])), [PATCH]: () => json(view([DELTA])) });
     const user = userEvent.setup();
@@ -203,7 +229,7 @@ describe("settings page", () => {
         json(view([PORT, { ...UPLOAD, value: 20 * 1024 ** 3, source: "console", pending_restart: true, running_value: 10 * 1024 ** 3 }])),
     });
     renderAt("/settings/network");
-    expect(await screen.findByText(/^Some changes apply at the next restart: HSYNC_MAX_UPLOAD_SIZE\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^Some changes apply at the next restart: Largest file\./)).toBeInTheDocument();
   });
 
   it("searches every section by label, variable or help, and filters to the changed ones", async () => {

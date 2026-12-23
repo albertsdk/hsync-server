@@ -4,7 +4,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Lock, RotateCcw, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { Link, Navigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 
 import { ApiError, type Schemas } from "../api/client";
 import { useConfig, useOverview, useUpdateConfig } from "../api/queries";
@@ -418,6 +418,7 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
   const { t } = useI18n();
   const toast = useToast();
   const update = useUpdateConfig();
+  const navigate = useNavigate();
   const [draft, setDraft] = useDraft();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState("");
@@ -460,7 +461,11 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
     Object.keys(draft).some((name) => byName.get(name)?.group === group);
   const matchCount = (group: Group) => sections.find((s) => s.group === group)?.entries.length ?? 0;
 
-  const pending = view.entries.filter((entry) => entry.pending_restart).map((entry) => entry.name);
+  const pending = view.entries
+    .filter((entry) => entry.pending_restart)
+    .map((entry) => settingText(t, entry).label);
+  const invalidIn = (group: Group) =>
+    Object.keys(errors).some((name) => byName.get(name)?.group === group);
   const count = Object.keys(draft).length;
 
   const edit = (entry: Entry, next: Edit) => {
@@ -488,6 +493,12 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
         if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
           setErrors(error.fields);
           toast.error(t("settings.saveFailed"));
+          // Show a refused setting: the one being looked at may be fine.
+          const groups = Object.keys(error.fields).flatMap((name) => byName.get(name)?.group ?? []);
+          const shown = searching ? sections.map((s) => s.group) : [section];
+          if (groups.length > 0 && !groups.some((group) => shown.includes(group))) {
+            void navigate(`/settings/${groups[0]}`);
+          }
         } else {
           toast.error(error instanceof Error ? error.message : String(error));
         }
@@ -533,7 +544,11 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
                     {searching && matchCount(group) > 0 ? (
                       <span className="text-xs text-zinc-500">{matchCount(group)}</span>
                     ) : null}
-                    {unsavedIn(group) ? <span aria-hidden className="size-1.5 rounded-full bg-sky-500" /> : null}
+                    {invalidIn(group) ? (
+                      <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+                    ) : unsavedIn(group) ? (
+                      <span aria-hidden className="size-1.5 rounded-full bg-sky-500" />
+                    ) : null}
                   </span>
                 </Link>
               </li>

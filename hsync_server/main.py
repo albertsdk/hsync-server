@@ -69,6 +69,7 @@ from .instance_lock import (
     acquire_instance_lock,
     release_instance_lock,
 )
+from .logger import logging_configured, setup_logging
 from .middleware import (
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
@@ -118,6 +119,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _serve() -> AsyncIterator[None]:
     """Built-in admin account, warm up server state, start background tasks."""
     start = time.time()
+    # With auto-reload uvicorn serves from a child process that never ran the
+    # CLI's setup_logging; uvicorn's own logging config is off (log_config=None),
+    # so without this the child would drop its access lines.
+    if config.get_reload() and not logging_configured():
+        setup_logging(level=config.get_log_level())
     server_info.mark_started()
     # The settings this process runs with, for the console's pending restarts.
     config.mark_running()

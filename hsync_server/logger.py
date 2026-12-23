@@ -133,6 +133,14 @@ def _build_formatters():
     return colored, plain
 
 
+_configured = False
+
+
+def logging_configured() -> bool:
+    """Whether :func:`setup_logging` ran in this process."""
+    return _configured
+
+
 def setup_logging(
     level: str = "info",
     log_format: str | None = None,
@@ -199,5 +207,7 @@ def setup_logging(
             "hsync_server",
         ),
     )
+    global _configured
+    _configured = True
 
     return logger

@@ -139,7 +139,7 @@ test("an operator changes settings, live and at restart, then restores them", as
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Settings saved. Some apply at the next restart.")).toBeVisible();
-  await expect(page.getByText(/^Some changes apply at the next restart: HSYNC_LOG_FORMAT\./)).toBeVisible();
+  await expect(page.getByText(/^Some changes apply at the next restart: Log format\./)).toBeVisible();
 
   // Stored on the server; the search reaches every section.
   await page.reload();

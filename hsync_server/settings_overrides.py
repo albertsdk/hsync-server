@@ -163,6 +163,15 @@ BYTE_SIZES: Final[frozenset[str]] = frozenset(
 _write_lock = threading.Lock()
 
 
+def _fsync_directory(directory: Path) -> None:
+    """Make the rename durable: a crash right after it must not undo the save."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def read_overrides(path: Path) -> dict[str, Any]:
     """The stored changes, keyed by environment variable; ``{}`` if none can be read.
 
@@ -206,6 +215,7 @@ def write_overrides(path: Path, values: dict[str, Any]) -> None:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, path)
+            _fsync_directory(path.parent)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)

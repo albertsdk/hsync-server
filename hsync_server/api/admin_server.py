@@ -277,6 +277,8 @@ def _shown(value: Any) -> Any:
 
 def _kind(field: str) -> tuple[SettingKind, list[str] | None]:
     annotation = Settings.model_fields[field].annotation
+    if SecretStr in (annotation, *typing.get_args(annotation)):
+        return "secret", None
     if field in BYTE_SIZES:
         return "bytes", None
     if typing.get_origin(annotation) is Literal:
@@ -287,9 +289,7 @@ def _kind(field: str) -> tuple[SettingKind, list[str] | None]:
         return "integer", None
     if annotation is float:
         return "number", None
-    if annotation is str:
-        return "string", None
-    return "secret", None
+    return "string", None
 
 
 def _bounds(field: str) -> tuple[float | None, float | None]:
@@ -402,10 +402,12 @@ def _apply_update_locked(values: dict[str, Any]) -> ConfigView:
         raise ValidationError("Some settings cannot be changed here", details={"fields": refused})
 
     path = config.overrides_path()
+    # A stored value the environment now overrides is kept: it applies again
+    # once the variable is removed from the environment.
     merged = {
         name: value
         for name, value in read_overrides(path).items()
-        if name in _FIELDS_BY_NAME and _refusal(name) is None
+        if name in _FIELDS_BY_NAME and CATALOGUE[_FIELDS_BY_NAME[name]].editable
     }
     for name, value in values.items():
         if value is None:

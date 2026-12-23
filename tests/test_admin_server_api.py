@@ -246,6 +246,20 @@ class TestConfig:
         assert response.status_code == 400
         assert "HSYNC_DELTA_ENABLED" in response.json()["details"]["fields"]["HSYNC_DELTA_ENABLED"]
 
+    async def test_a_stored_value_the_environment_overrides_is_kept(self, admin, monkeypatch):
+        config.overrides_path().write_text(json.dumps({"HSYNC_WS_AUTH_TIMEOUT": 20}))
+        monkeypatch.setenv("HSYNC_WS_AUTH_TIMEOUT", "30")
+        get_settings.cache_clear()
+        response = await admin.patch(
+            REST_ADMIN_CONFIG_PATH, json={"values": {"HSYNC_DELTA_ENABLED": False}}
+        )
+        assert response.status_code == 200
+        assert _entry(response.json(), "HSYNC_WS_AUTH_TIMEOUT")["source"] == "environment"
+        assert json.loads(config.overrides_path().read_text()) == {
+            "HSYNC_DELTA_ENABLED": False,
+            "HSYNC_WS_AUTH_TIMEOUT": 20,
+        }
+
     async def test_invalid_values_change_nothing(self, admin):
         response = await admin.patch(
             REST_ADMIN_CONFIG_PATH,
