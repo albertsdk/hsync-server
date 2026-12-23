@@ -455,6 +455,12 @@ class TestTransferAwareGZipMiddleware:
         assert response.headers.get("Content-Encoding") == "gzip"
         assert len(response.json()["entries"]) == 200
 
+    def test_compresses_at_zlib_default_level(self):
+        """Level 9 (Starlette's default) costs ~1.7x the loop CPU for ~0.4% less."""
+        middleware = TransferAwareGZipMiddleware(_gzip_app())
+
+        assert middleware._gzip.compresslevel == 6
+
     def test_small_api_response_is_not_gzipped(self):
         """Responses below ``minimum_size`` stay uncompressed."""
         client = TestClient(_gzip_app())

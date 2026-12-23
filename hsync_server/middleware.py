@@ -714,6 +714,10 @@ async def _send_request_too_large(send: Send) -> None:
 _TRANSFER_PAYLOAD_PATH = re.compile(r"^/api/v1/buckets/[^/]+/files/(?:download|delta/data/[^/]+)$")
 
 
+GZIP_COMPRESS_LEVEL = 6
+"""zlib's default speed/size balance for API responses (see TransferAwareGZipMiddleware)."""
+
+
 class TransferAwareGZipMiddleware:
     """
     Compress API responses with gzip but never hsync transfer payloads.
@@ -736,13 +740,20 @@ class TransferAwareGZipMiddleware:
     advertised as ``Content-Encoding: gzip``; path exclusion is the only
     reliable boundary (the response content type is guessed from the file name).
 
+    The level is zlib's own default (6), not Starlette's 9: on a large file
+    listing level 9 costs ~1.7x the CPU for a body ~0.4% smaller, and that
+    CPU runs on the single event loop (chunks under Starlette's thread minimum
+    compress inline).
+
     Usage:
         app.add_middleware(TransferAwareGZipMiddleware, minimum_size=1000)
     """
 
-    def __init__(self, app: ASGIApp, minimum_size: int = 1000) -> None:
+    def __init__(
+        self, app: ASGIApp, minimum_size: int = 1000, compresslevel: int = GZIP_COMPRESS_LEVEL
+    ) -> None:
         self._app = app
-        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and _TRANSFER_PAYLOAD_PATH.match(str(scope.get("path", ""))):

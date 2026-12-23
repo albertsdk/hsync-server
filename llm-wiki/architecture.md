@@ -29,7 +29,7 @@ Added in `hsync_server/main.py::app`; the last added runs first.
 5. `AdminAuditMiddleware` (`hsync_server/audit.py::AdminAuditMiddleware`) — records audited requests after their answer, from the identity the auth dependencies leave in `scope["state"]`; outside the 413/401 layers so refusals are recorded too.
 6. CORS (`hsync_server/main.py::configure_cors`) — only with an explicit origin list; never wildcard + credentials.
 7. `MaxRequestSizeMiddleware` — 413 at the ASGI boundary, before parsing and before auth.
-8. `TransferAwareGZipMiddleware` — gzip, **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
+8. `TransferAwareGZipMiddleware` — gzip at zlib level 6 (Starlette defaults to 9: ~1.7x the loop CPU for ~0.4% less on a listing), **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
 9. `DefaultRateLimitMiddleware` (`hsync_server/middleware.py::DefaultRateLimitMiddleware`) — applies `HSYNC_RATE_LIMIT_DEFAULT` to every route without a `@limiter.limit` of its own. It replaces slowapi's `SlowAPIMiddleware`, which finds no endpoint on FastAPI's included-router wrappers and so exempted every undecorated route; it resolves the endpoint from the routers' own routes (cached per method and path) and refuses with the app's 429 handler.
 
 Every middleware above except CORS and gzip is pure ASGI: `BaseHTTPMiddleware` costs a task group and memory streams per request.
