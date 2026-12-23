@@ -40,7 +40,6 @@ from hsync_common.constants import (
 )
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.delta import (
-    MISMATCH_HASH,
     DeltaError,
     ReconstructionMismatch,
     reconstruct_and_verify,
@@ -60,7 +59,6 @@ from hsync_common.models.event import Event, EventName
 from hsync_common.models.version import decode_wire_vclock, relpath_in_bucket
 from hsync_common.permissions import is_valid_octal_permissions
 from hsync_common.protocol.rest import REST_DELTA_APPLY_SUFFIX, rest_bucket_template
-from hsync_common.time_utils import conflict_timestamp
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
@@ -416,8 +414,7 @@ async def _publish_delta(
         delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
         and Path(file_location).exists()
     ):
-        ts = conflict_timestamp()
-        conflicted = conflicted_copy_name(file_location, delta_result.loser_cid, ts)
+        conflicted = conflicted_copy_name(file_location, delta_result.loser_cid)
         # Preserve the previous (losing) content before overwriting.
         copy2(file_location, conflicted)
         log.warning(
@@ -539,8 +536,7 @@ async def delta_apply(
                     instructions.new_size,
                 )
             except ReconstructionMismatch as mismatch:
-                details = dict(mismatch.details)
-                reason = str(details.pop("reason", MISMATCH_HASH))
+                reason, details = mismatch.reason_and_details()
                 return _unprocessable(reason, **details)
             rebuild_duration = time.time() - rebuild_start
 

@@ -49,7 +49,6 @@ from hsync_common.permissions import (
     sanitize_remote_permissions,
 )
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
-from hsync_common.time_utils import conflict_timestamp
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
@@ -543,8 +542,7 @@ async def _arbitrate_publish_upload(
             and backup_path
             and Path(backup_path).exists()
         ):
-            ts = conflict_timestamp()
-            conflicted = conflicted_copy_name(file_location, result.loser_cid, ts)
+            conflicted = conflicted_copy_name(file_location, result.loser_cid)
             replace(backup_path, conflicted)
             log.warning(
                 f'{ActionLabel.UPLOAD} Conflict detected on "{bucket}/{path}/{file.filename}" '
