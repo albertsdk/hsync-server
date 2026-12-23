@@ -89,7 +89,7 @@ export function Layout() {
           logout stay in view however long the page is. */}
       <aside className="border-b border-zinc-200 bg-white md:sticky md:top-0 md:flex md:h-dvh md:w-60 md:shrink-0 md:flex-col md:border-b-0 md:border-r dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex h-14 items-center px-4">
-          <Logo className="h-5" />
+          <Logo className="h-9" />
           <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
             Admin
           </span>
