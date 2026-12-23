@@ -336,9 +336,9 @@ def prune_orphaned_backups(
     dry_run: bool = False,
     now: float | None = None,
 ) -> list[Path]:
-    """Delete ``<path>.backup`` snapshots that outlived their publish.
+    """Delete ``<path>.backup.part.part`` snapshots that outlived their publish.
 
-    An overwrite snapshots the previous bytes to ``<path>.backup`` and removes the
+    An overwrite snapshots the previous bytes to ``<path>.backup.part.part`` and removes the
     snapshot once the new content is published, so one still present after
     *older_than_s* was left by a publish interrupted after that rename. Such a
     snapshot is **kept while its primary is missing**: ``download.py`` serves it

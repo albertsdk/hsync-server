@@ -16,7 +16,7 @@ class TestBackupExistingFile:
     def test_prefers_hard_link(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
 
         _backup_existing_file(str(src), str(backup))
 
@@ -34,7 +34,7 @@ class TestBackupExistingFile:
     def test_falls_back_to_copy_when_link_unsupported(self, tmp_path, monkeypatch):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
 
         def _no_link(*args, **kwargs):
             raise OSError("links unsupported")
@@ -48,7 +48,7 @@ class TestBackupExistingFile:
     def test_stale_backup_is_replaced(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
         backup.write_bytes(b"stale")
 
         # A pre-existing backup makes link fail with FileExistsError; the copy
@@ -60,7 +60,7 @@ class TestBackupExistingFile:
     def test_stale_self_link_is_reused(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
         # Simulate a crash between the link and the atomic publish: the stale
         # snapshot is the same inode as the target.
         os.link(src, backup)

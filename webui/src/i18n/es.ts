@@ -360,7 +360,7 @@ export const es: Dictionary = {
   "maintenance.conflicts.body": "Archivos llamados «…_conflicted_copy_…», guardados cuando dos dispositivos cambiaron el mismo archivo. Elimina los que nadie resolvió.",
   "maintenance.conflicts.confirmBody": "Se eliminan ahora en el servidor, y en los clientes en su próxima sincronización. No se puede deshacer.",
   "maintenance.backups.title": "Copias de sobrescritura",
-  "maintenance.backups.body": "Instantáneas «<archivo>.backup» sobrantes, guardadas solo en el servidor, de una sobrescritura interrumpida. Una instantánea cuyo archivo falta es la última copia completa y nunca se elimina.",
+  "maintenance.backups.body": "Instantáneas «<archivo>.backup.part.part» sobrantes, guardadas solo en el servidor, de una sobrescritura interrumpida. Una instantánea cuyo archivo falta es la última copia completa y nunca se elimina.",
   "maintenance.backups.confirmBody": "Solo se eliminan las instantáneas sobrantes del servidor: los archivos se conservan. No se puede deshacer.",
   "maintenance.history.title": "Versiones conservadas",
   "maintenance.history.body": "Los datos que el servidor guarda de los archivos sobrescritos y eliminados, para poder restaurarlos. Pódalos pasada una antigüedad o un límite de tamaño.",

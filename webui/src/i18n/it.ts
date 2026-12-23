@@ -360,7 +360,7 @@ export const it: Dictionary = {
   "maintenance.conflicts.body": "File con nome «…_conflicted_copy_…», conservati quando due dispositivi hanno modificato lo stesso file. Elimina quelli che nessuno ha riconciliato.",
   "maintenance.conflicts.confirmBody": "Vengono eliminati subito sul server e sui client alla prossima sincronizzazione. L'operazione non si può annullare.",
   "maintenance.backups.title": "Backup di sovrascrittura",
-  "maintenance.backups.body": "Copie «<file>.backup», presenti solo sul server, rimaste da una sovrascrittura interrotta. Una copia il cui file manca è l'ultima copia completa e non viene mai rimossa.",
+  "maintenance.backups.body": "Copie «<file>.backup.part.part», presenti solo sul server, rimaste da una sovrascrittura interrotta. Una copia il cui file manca è l'ultima copia completa e non viene mai rimossa.",
   "maintenance.backups.confirmBody": "Vengono rimosse solo le copie rimaste sul server: i file restano. L'operazione non si può annullare.",
   "maintenance.history.title": "Versioni conservate",
   "maintenance.history.body": "Contenuti che il server conserva per i file sovrascritti ed eliminati, così da poterli ripristinare. Eliminali oltre un'età o uno spazio massimo.",

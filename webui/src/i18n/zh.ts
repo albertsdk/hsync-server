@@ -361,7 +361,7 @@ export const zh: Dictionary = {
   "maintenance.conflicts.body": "名为“…_conflicted_copy_…”的文件，在两台设备修改同一文件时保留。删除那些无人处理的副本。",
   "maintenance.conflicts.confirmBody": "它们会立即在服务器上删除，并在客户端下次同步时删除。此操作无法撤销。",
   "maintenance.backups.title": "覆盖备份",
-  "maintenance.backups.body": "中断的覆盖操作留下的“<文件>.backup”快照，仅保存在服务器上。对应文件缺失的快照是最后一份完整副本，永远不会被删除。",
+  "maintenance.backups.body": "中断的覆盖操作留下的“<文件>.backup.part.part”快照，仅保存在服务器上。对应文件缺失的快照是最后一份完整副本，永远不会被删除。",
   "maintenance.backups.confirmBody": "只删除服务器上残留的快照：文件本身保留。此操作无法撤销。",
   "maintenance.history.title": "保留的版本",
   "maintenance.history.body": "服务器为被覆盖和被删除的文件保留的数据，以便恢复。可按存放时间或容量上限清理。",

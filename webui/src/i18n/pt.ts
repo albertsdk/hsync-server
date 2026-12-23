@@ -361,7 +361,7 @@ export const pt: Dictionary = {
   "maintenance.conflicts.body": "Arquivos chamados “…_conflicted_copy_…”, mantidos quando dois dispositivos alteraram o mesmo arquivo. Exclua os que ninguém reconciliou.",
   "maintenance.conflicts.confirmBody": "Eles são excluídos no servidor agora, e nos clientes na próxima sincronização. Não é possível desfazer.",
   "maintenance.backups.title": "Backups de sobrescrita",
-  "maintenance.backups.body": "Snapshots “<arquivo>.backup” que sobraram, mantidos só no servidor, de uma sobrescrita interrompida. Um snapshot cujo arquivo falta é a última cópia completa e nunca é removido.",
+  "maintenance.backups.body": "Snapshots “<arquivo>.backup.part.part” que sobraram, mantidos só no servidor, de uma sobrescrita interrompida. Um snapshot cujo arquivo falta é a última cópia completa e nunca é removido.",
   "maintenance.backups.confirmBody": "Só os snapshots que sobraram no servidor são removidos: os arquivos em si permanecem. Não é possível desfazer.",
   "maintenance.history.title": "Versões preservadas",
   "maintenance.history.body": "Os dados que o servidor guarda dos arquivos sobrescritos e excluídos, para que possam ser restaurados. Remova-os além de uma idade ou de um limite de tamanho.",

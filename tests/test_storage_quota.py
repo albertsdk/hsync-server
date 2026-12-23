@@ -30,6 +30,6 @@ class TestWalkSize:
 
     def test_a_hard_linked_inode_is_counted_once(self, tmp_path: Path):
         (tmp_path / "f.bin").write_bytes(b"f" * 9)
-        os.link(tmp_path / "f.bin", tmp_path / "f.bin.backup")
+        os.link(tmp_path / "f.bin", tmp_path / "f.bin.backup.part.part")
 
         assert _walk_size(tmp_path) == 9

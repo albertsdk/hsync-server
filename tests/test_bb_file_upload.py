@@ -15,6 +15,8 @@ import httpx
 import pytest
 import zstandard as zstd
 
+from tests.conftest import BB_CLIENT_CID
+
 _BB_SERVER_ENABLED = os.environ.get("HSYNC_BB_SERVER") == "1"
 _BB_SERVER_REASON = "Black-box server-mode tests require HSYNC_BB_SERVER=1"
 
@@ -687,3 +689,52 @@ class TestCompressedUploadBombGuard:
 
         # And nothing is stored
         assert bb_http.get(f"/api/v1/buckets/{bb_bucket}/files").json() == []
+
+
+class TestUserFileNamedLikeAServerArtifact:
+    """A user file ``<name>.backup`` is ordinary content, never the server's snapshot."""
+
+    def _listed(self, bb_http: httpx.Client, bucket: str) -> set[str]:
+        return {e["filepath"] for e in bb_http.get(f"/api/v1/buckets/{bucket}/files").json()}
+
+    def _download(self, bb_http: httpx.Client, bucket: str, name: str) -> httpx.Response:
+        return bb_http.get(f"/api/v1/buckets/{bucket}/files/download", params={"filename": name})
+
+    def test_backup_named_file_survives_its_sibling(
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str
+    ):
+        # Given a user file named after another file plus ".backup"
+        mine = b"my own backup copy\n"
+        assert bb_upload(bb_http, bb_bucket, "notes.txt.backup", mine).status_code == 201
+
+        # Then it is listed like any other file
+        assert "notes.txt.backup" in self._listed(bb_http, bb_bucket)
+
+        # When the sibling is created, overwritten and deleted
+        assert bb_upload(bb_http, bb_bucket, "notes.txt", b"v1\n").status_code == 201
+        assert bb_upload(bb_http, bb_bucket, "notes.txt", b"v2\n").status_code == 201
+        r = bb_http.request(
+            "DELETE",
+            f"/api/v1/buckets/{bb_bucket}/files",
+            data={"cid": BB_CLIENT_CID, "filename": "notes.txt"},
+        )
+        assert r.status_code == 200, r.text
+
+        # Then the user's file is untouched and still listed (the second upload,
+        # sent without a causal clock, may also leave a conflicted copy)
+        assert self._download(bb_http, bb_bucket, "notes.txt.backup").content == mine
+        listed = self._listed(bb_http, bb_bucket)
+        assert "notes.txt.backup" in listed
+        assert "notes.txt" not in listed
+
+    def test_backup_named_file_is_not_served_for_a_missing_file(
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str
+    ):
+        # Given only "report.pdf.backup" in the bucket
+        assert bb_upload(bb_http, bb_bucket, "report.pdf.backup", b"planted\n").status_code == 201
+
+        # When downloading "report.pdf", which does not exist
+        r = self._download(bb_http, bb_bucket, "report.pdf")
+
+        # Then nothing is served under the other name
+        assert r.status_code == 404

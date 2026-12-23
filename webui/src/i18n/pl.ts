@@ -360,7 +360,7 @@ export const pl: Dictionary = {
   "maintenance.conflicts.body": "Pliki o nazwie „…_conflicted_copy_…”, zachowane, gdy dwa urządzenia zmieniły ten sam plik. Usuń te, których nikt nie uzgodnił.",
   "maintenance.conflicts.confirmBody": "Zostaną usunięte teraz na serwerze, a na klientach przy ich następnej synchronizacji. Tej operacji nie można cofnąć.",
   "maintenance.backups.title": "Kopie przy nadpisywaniu",
-  "maintenance.backups.body": "Pozostałe migawki „<plik>.backup”, przechowywane tylko na serwerze, po przerwanym nadpisywaniu. Migawka, której pliku brakuje, jest ostatnią pełną kopią i nigdy nie jest usuwana.",
+  "maintenance.backups.body": "Pozostałe migawki „<plik>.backup.part.part”, przechowywane tylko na serwerze, po przerwanym nadpisywaniu. Migawka, której pliku brakuje, jest ostatnią pełną kopią i nigdy nie jest usuwana.",
   "maintenance.backups.confirmBody": "Usuwane są tylko pozostałe migawki serwera: same pliki zostają. Tej operacji nie można cofnąć.",
   "maintenance.history.title": "Zachowane wersje",
   "maintenance.history.body": "Dane, które serwer przechowuje dla nadpisanych i usuniętych plików, aby można je było przywrócić. Przycinaj je po przekroczeniu wieku lub limitu rozmiaru.",

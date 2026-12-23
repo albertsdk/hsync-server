@@ -474,7 +474,7 @@ Without a shell, use the admin API: see
 
 ### Interrupted overwrite snapshots
 
-An overwrite keeps the previous bytes in `<path>.backup` until the new content is
+An overwrite keeps the previous bytes in `<path>.backup.part.part` until the new content is
 published. If the process dies in that window the snapshot stays behind, hidden
 from listings. While the file itself is missing the snapshot is the **last
 complete copy** (the server serves it as a fallback), so the sweep below only

@@ -360,7 +360,7 @@ export const fr: Dictionary = {
   "maintenance.conflicts.body": "Fichiers nommés « …_conflicted_copy_… », conservés quand deux appareils ont modifié le même fichier. Supprimez ceux que personne n’a réconciliés.",
   "maintenance.conflicts.confirmBody": "Ils sont supprimés sur le serveur maintenant, et sur les clients à leur prochaine synchronisation. Cette action est irréversible.",
   "maintenance.backups.title": "Sauvegardes d’écrasement",
-  "maintenance.backups.body": "Instantanés « <fichier>.backup » restants, gardés sur le serveur seulement, d’un écrasement interrompu. Un instantané dont le fichier manque est la dernière copie complète et n’est jamais supprimé.",
+  "maintenance.backups.body": "Instantanés « <fichier>.backup.part.part » restants, gardés sur le serveur seulement, d’un écrasement interrompu. Un instantané dont le fichier manque est la dernière copie complète et n’est jamais supprimé.",
   "maintenance.backups.confirmBody": "Seuls les instantanés restants du serveur sont supprimés : les fichiers eux-mêmes restent. Cette action est irréversible.",
   "maintenance.history.title": "Versions conservées",
   "maintenance.history.body": "Les données que le serveur garde pour les fichiers écrasés et supprimés, afin de pouvoir les restaurer. Élaguez-les au-delà d’un âge ou d’un budget de taille.",

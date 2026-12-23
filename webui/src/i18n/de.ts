@@ -360,7 +360,7 @@ export const de: Dictionary = {
   "maintenance.conflicts.body": "Dateien namens „…_conflicted_copy_…“, die entstehen, wenn zwei Geräte dieselbe Datei geändert haben. Löschen Sie die, die niemand zusammengeführt hat.",
   "maintenance.conflicts.confirmBody": "Sie werden jetzt auf dem Server gelöscht und auf den Clients bei deren nächster Synchronisierung. Dies kann nicht rückgängig gemacht werden.",
   "maintenance.backups.title": "Überschreib-Sicherungen",
-  "maintenance.backups.body": "Übrig gebliebene „<Datei>.backup“-Schnappschüsse eines unterbrochenen Überschreibens, nur auf dem Server. Ein Schnappschuss, dessen Datei fehlt, ist die letzte vollständige Kopie und wird nie entfernt.",
+  "maintenance.backups.body": "Übrig gebliebene „<Datei>.backup.part.part“-Schnappschüsse eines unterbrochenen Überschreibens, nur auf dem Server. Ein Schnappschuss, dessen Datei fehlt, ist die letzte vollständige Kopie und wird nie entfernt.",
   "maintenance.backups.confirmBody": "Nur die übrig gebliebenen Schnappschüsse des Servers werden entfernt: Die Dateien selbst bleiben. Dies kann nicht rückgängig gemacht werden.",
   "maintenance.history.title": "Aufbewahrte Versionen",
   "maintenance.history.body": "Daten, die der Server für überschriebene und gelöschte Dateien aufbewahrt, damit sie wiederhergestellt werden können. Bereinigen Sie sie nach Alter oder Größenbudget.",

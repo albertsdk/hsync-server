@@ -360,7 +360,7 @@ export const ja: Dictionary = {
   "maintenance.conflicts.body": "2 台のデバイスが同じファイルを変更したときに残る「…_conflicted_copy_…」という名前のファイル。誰も解決していないものを削除します。",
   "maintenance.conflicts.confirmBody": "サーバー上ではすぐに、クライアントでは次回の同期時に削除されます。元に戻すことはできません。",
   "maintenance.backups.title": "上書きバックアップ",
-  "maintenance.backups.body": "中断された上書きで残った「<ファイル>.backup」スナップショット（サーバー上のみ）。元のファイルがないスナップショットは最後の完全なコピーなので、削除されません。",
+  "maintenance.backups.body": "中断された上書きで残った「<ファイル>.backup.part.part」スナップショット（サーバー上のみ）。元のファイルがないスナップショットは最後の完全なコピーなので、削除されません。",
   "maintenance.backups.confirmBody": "削除されるのはサーバーに残ったスナップショットだけで、ファイル自体は残ります。元に戻すことはできません。",
   "maintenance.history.title": "保存されたバージョン",
   "maintenance.history.body": "上書き・削除されたファイルを復元できるようサーバーが保持しているデータ。経過日数またはサイズ上限を超えた分を整理します。",

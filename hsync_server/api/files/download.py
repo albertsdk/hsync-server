@@ -137,7 +137,7 @@ async def download_file(
     # atomic same-directory ``replace``, so a concurrent overwrite is observed
     # as either the old or the new inode, never a partial one — serving it
     # already returns the complete previous version while an upload is in
-    # flight. The transient ``<path>.backup`` snapshot (created at the start of
+    # flight. The transient ``<path>.backup.part.part`` snapshot (created at the start of
     # an overwrite, removed once its publish completes) is thus only a fallback
     # for the rare case where the primary itself is absent. Preferring the
     # backup was a TOCTOU: the uploader could remove it between the existence
@@ -155,7 +155,7 @@ async def download_file(
     try:
         stream, st = await asyncio.to_thread(_open_serving_file, bucket, filename)
     except OSError:
-        # The transient ``<path>.backup`` sidecar is service-owned: its name is
+        # The transient ``<path>.backup.part.part`` sidecar is service-owned: its name is
         # derived from the already-validated path (and may be a compacted alias
         # for a 255-byte name), so it is opened by path rather than through the
         # wire-path walk.

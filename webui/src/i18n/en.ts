@@ -366,7 +366,7 @@ export const en = {
   "maintenance.conflicts.body": "Files named “…_conflicted_copy_…”, kept when two devices changed the same file. Delete the ones nobody reconciled.",
   "maintenance.conflicts.confirmBody": "They are deleted on the server now, and on the clients at their next sync. This cannot be undone.",
   "maintenance.backups.title": "Overwrite backups",
-  "maintenance.backups.body": "Leftover “<file>.backup” snapshots, kept on the server only, from an overwrite that was interrupted. A snapshot whose file is missing is the last complete copy and is never removed.",
+  "maintenance.backups.body": "Leftover “<file>.backup.part.part” snapshots, kept on the server only, from an overwrite that was interrupted. A snapshot whose file is missing is the last complete copy and is never removed.",
   "maintenance.backups.confirmBody": "Only the server's leftover snapshots are removed: the files themselves stay. This cannot be undone.",
   "maintenance.history.title": "Preserved versions",
   "maintenance.history.body": "Bytes the server keeps for overwritten and deleted files, so they can be restored. Prune them past an age or a size budget.",

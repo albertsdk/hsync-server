@@ -360,7 +360,7 @@ export const nl: Dictionary = {
   "maintenance.conflicts.body": "Bestanden met de naam “…_conflicted_copy_…”, bewaard wanneer twee apparaten hetzelfde bestand wijzigden. Verwijder de kopieën die niemand heeft samengevoegd.",
   "maintenance.conflicts.confirmBody": "Ze worden nu op de server verwijderd, en op de clients bij hun volgende synchronisatie. Dit kan niet ongedaan worden gemaakt.",
   "maintenance.backups.title": "Overschrijfback-ups",
-  "maintenance.backups.body": "Achtergebleven “<bestand>.backup”-snapshots van een onderbroken overschrijving, alleen op de server. Een snapshot waarvan het bestand ontbreekt is de laatste volledige kopie en wordt nooit verwijderd.",
+  "maintenance.backups.body": "Achtergebleven “<bestand>.backup.part.part”-snapshots van een onderbroken overschrijving, alleen op de server. Een snapshot waarvan het bestand ontbreekt is de laatste volledige kopie en wordt nooit verwijderd.",
   "maintenance.backups.confirmBody": "Alleen de achtergebleven snapshots van de server worden verwijderd: de bestanden zelf blijven. Dit kan niet ongedaan worden gemaakt.",
   "maintenance.history.title": "Bewaarde versies",
   "maintenance.history.body": "De gegevens die de server bewaart van overschreven en verwijderde bestanden, zodat ze kunnen worden hersteld. Snoei ze voorbij een leeftijd of een groottebudget.",

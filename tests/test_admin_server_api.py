@@ -397,11 +397,11 @@ class TestPruneConflicts:
 class TestPruneBackups:
     async def test_snapshot_whose_primary_survives_is_pruned(self, admin, bucket_root):
         (bucket_root / "a.txt").write_bytes(b"live")
-        snapshot = _old_file(bucket_root / "a.txt.backup")
+        snapshot = _old_file(bucket_root / "a.txt.backup.part.part")
         response = await admin.post(
             REST_ADMIN_PRUNE_BACKUPS_PATH, json={"older_than_days": 1, "dry_run": False}
         )
-        assert response.json()["paths"] == [{"bucket": BUCKET, "path": "a.txt.backup"}]
+        assert response.json()["paths"] == [{"bucket": BUCKET, "path": "a.txt.backup.part.part"}]
         assert not snapshot.exists()
 
 

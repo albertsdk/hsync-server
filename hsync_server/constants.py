@@ -54,8 +54,13 @@ DEFAULT_BIND_ADDRESS = "127.0.0.1"
 DEFAULT_FILE_PERMISSIONS = "664"
 
 # Transient backup-file suffix: an in-place upload first copies the existing
-# file to ``<name>.backup`` so readers keep seeing the complete original.
-BACKUP_SUFFIX = ".backup"
+# file to ``<name>.backup.part.part`` so readers keep seeing the complete
+# original. The snapshot is served, listed-out and deleted by name, so no wire
+# path may produce it: a name ending in ``.part`` is refused from every peer
+# (``is_internal_name``), and the doubled ``.part`` keeps it apart from the
+# resumable ``.part`` of any legal name (that name would itself end in ``.part``).
+# A user file ``<name>.backup`` is therefore ordinary content.
+BACKUP_SUFFIX = ".backup.part.part"
 
 # Prefix of the in-flight upload temp beside its destination (dot-prefixed, so
 # never listed). The temp also carries the reserved ``.part`` suffix, a name no

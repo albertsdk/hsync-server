@@ -102,7 +102,7 @@ def test_backup_sweep_keeps_the_only_copy_of_a_crashed_publish(tmp_path):
     now = 10_000_000.0
     stale = now - 30 * 86400
 
-    orphan = root / "photos" / "lost.txt.backup"
+    orphan = root / "photos" / "lost.txt.backup.part.part"
     _touch(orphan, stale)
 
     assert maintenance.prune_orphaned_backups(buckets_root=root, older_than_s=86400, now=now) == []
@@ -117,9 +117,9 @@ def test_backup_sweep_removes_only_stale_snapshots_of_a_live_path(tmp_path):
 
     primary = root / "photos" / "photo.jpg"
     _touch(primary, stale)
-    old_snapshot = root / "photos" / "photo.jpg.backup"
+    old_snapshot = root / "photos" / "photo.jpg.backup.part.part"
     _touch(old_snapshot, stale)
-    fresh_snapshot = root / "docs" / "notes.txt.backup"
+    fresh_snapshot = root / "docs" / "notes.txt.backup.part.part"
     _touch(fresh_snapshot, recent)
     _touch(root / "docs" / "notes.txt", stale)
     # An ordinary file keeps the conflicted-copy sweep's territory.
@@ -143,12 +143,12 @@ def test_backup_sweep_can_be_restricted_to_one_bucket(tmp_path):
     moment = 1_000.0
     for name in ("a", "b"):
         _touch(root / name / "keep.txt", moment)
-        _touch(root / name / "keep.txt.backup", moment)
+        _touch(root / name / "keep.txt.backup.part.part", moment)
 
     assert maintenance.prune_orphaned_backups(
         buckets_root=root, bucket="a", older_than_s=0, now=moment + 1
-    ) == [root / "a" / "keep.txt.backup"]
-    assert (root / "b" / "keep.txt.backup").exists()
+    ) == [root / "a" / "keep.txt.backup.part.part"]
+    assert (root / "b" / "keep.txt.backup.part.part").exists()
 
 
 def test_compact_backup_pruned_only_while_primary_exists(tmp_path):

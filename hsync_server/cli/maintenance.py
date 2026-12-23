@@ -86,7 +86,7 @@ def maintenance_prune_backups(
         typer.Option("--dry-run", help="List the targets without deleting anything."),
     ] = False,
 ) -> None:
-    """Delete leftover ``<path>.backup`` overwrite snapshots (opt-in).
+    """Delete leftover ``<path>.backup.part.part`` overwrite snapshots (opt-in).
 
     A snapshot whose primary file is missing is the last complete copy left by an
     interrupted publish, so it is kept; only the residue of a publish that did
