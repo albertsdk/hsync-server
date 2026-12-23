@@ -1,0 +1,40 @@
+# HSYNC Server — Web admin console (`webui/`)
+
+The SPA served under `/admin/` (ADR-0067). Server side: `hsync_server/webui.py::webui_router`
+serves the bundle, `hsync_server/api/admin_session.py::session_router` the
+session; see [infrastructure.md](infrastructure.md). Developer commands and
+rules: [`webui/README.md`](../../webui/README.md).
+
+The `::symbol` anchor check covers Python only, so this page links TypeScript
+files instead of naming their symbols.
+
+## Map
+
+| Concern | Where | Notes |
+| --- | --- | --- |
+| Entry, providers | [`main.tsx`](../../webui/src/main.tsx), [`App.tsx`](../../webui/src/App.tsx) | `BrowserRouter` basename `/admin`; the session gate renders the login page or the layout routes |
+| API client | [`api/client.ts`](../../webui/src/api/client.ts) | openapi-fetch over the generated [`schema.d.ts`](../../webui/src/api/schema.d.ts); middleware adds the CSRF header to unsafe methods and reports a 401 (except on the session path) as a lost session |
+| Queries, mutations | [`api/queries.ts`](../../webui/src/api/queries.ts) | TanStack Query; every mutation invalidates its list and the overview |
+| Session | [`auth/session.tsx`](../../webui/src/auth/session.tsx) | CSRF token in memory only; recovered by `GET` on the session path at load |
+| i18n | [`i18n/`](../../webui/src/i18n/) | `en.ts` is the key source; other dictionaries are `Record<MessageKey, string>` |
+| Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
+| UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals |
+
+## Invariants
+
+- **Types are generated, not written.** `schema.d.ts` comes from the OpenAPI
+  snapshot (`hsync-common/hsync_common/protocol/rest/openapi.json`), so admin
+  endpoints must declare `response_model`: the server builds those bodies from
+  `hsync_server/api/admin_models.py` (and `hsync_server/api/admin_server.py`'s
+  own models). `npm run check:api` catches a stale `schema.d.ts`.
+- **CSP without `unsafe-inline`** (`hsync_server/webui.py::SECURITY_HEADERS`):
+  no injected `<style>`/`<script>`, which rules out CSS-in-JS and most headless
+  dialog/toast libraries. The theme is applied from the module script
+  ([`lib/theme.ts`](../../webui/src/lib/theme.ts)), not an inline script.
+- **The token is never stored**: the login form clears it whatever the outcome.
+- Path constants the client cannot import from Python (`CSRF_HEADER`,
+  `SESSION_PATH`) mirror `hsync-common/hsync_common/protocol/rest.py::HEADER_ADMIN_CSRF`
+  and `::REST_ADMIN_SESSION_PATH`; the generated path types catch a renamed route.
+- Vite writes to `hsync_server/webui_dist/` (git-ignored, packaged through the
+  poetry `include`); `hsync_server/webui.py::webui_available` turns its absence
+  into a 404 and a startup warning.

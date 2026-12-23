@@ -53,6 +53,7 @@ the bucket and grant access; the full command reference is in
 
 | Task | Guide |
 | --- | --- |
+| Administer from a browser | [Web Admin Console](web-console.md) |
 | Backup, restore, upgrade, monitoring | [Operations Guide](operations.md) |
 | Roles, permissions, keys, bucket membership | [Roles and Permissions](roles-and-permissions.md) |
 | Public Internet production | [Deployment Guide](deployment.md) |

@@ -94,6 +94,16 @@ Commands (inside the project, through its local virtualenv; `ruff` is not on
 .venv/bin/python -m mypy hsync_server
 ```
 
+## Web admin console (`webui/`)
+
+* Read [`webui/README.md`](webui/README.md) before changing the console.
+* A change to the admin API regenerates the OpenAPI snapshot in `hsync-common`
+  (`.venv/bin/python scripts/export_openapi.py`), then the console types
+  (`cd webui && npm run gen:api`), in the same task.
+* Console checks, from `webui/`: `npm run check:api`, `npm test`,
+  `npm run build`. Never commit `webui/node_modules/` or
+  `hsync_server/webui_dist/`.
+
 ## Changelog
 
 A user-facing change or bug fix may warrant one short line under

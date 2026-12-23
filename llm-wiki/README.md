@@ -25,6 +25,7 @@ or relative link that no longer resolves.
 | [modules/rest-api.md](modules/rest-api.md) | REST endpoints: buckets, upload/download, delta, rename, delete, listings, members | `hsync_server/api/` |
 | [modules/websocket.md](modules/websocket.md) | WS handshake, event handlers, connection registry, path safety | `hsync_server/api/events.py`, `hsync_server/api/events_handlers/`, `hsync_server/api/connection_manager.py` |
 | [modules/infrastructure.md](modules/infrastructure.md) | config, auth, rate limits, TLS, hash cache, compression, errors, quota, history, maintenance | `hsync_server/*.py`, `hsync_server/auth_store/` |
+| [modules/webui.md](modules/webui.md) | the web admin console SPA: API client, session, i18n, CSP constraints | `webui/` |
 | [data-models.md](data-models.md) | server-local state, on-disk layout, accounts/membership, tombstones, history | `hsync_server/tombstones.py`, `hsync_server/versions.py`, `hsync_server/history.py`, `hsync_server/auth_store/` |
 | [decisions.md](decisions.md) | before changing something that looks odd: ADR → code map and server-local rules | — |
 | [modules/benchmarks.md](modules/benchmarks.md) | only when measuring performance (bench suite and findings) | `bench/` |
