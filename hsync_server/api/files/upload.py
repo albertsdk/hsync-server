@@ -740,10 +740,26 @@ def _reject_covered_by_tree_delete(file_location: str, path: str, file: UploadFi
 
 
 def _restore_backup_on_failure(backup_path: str | None, file_location: str | None) -> None:
-    """Restore the pre-publish ``.backup`` snapshot after an upload failure."""
-    if backup_path and Path(backup_path).exists() and file_location:
-        replace(backup_path, file_location)
-        log.info(f"Restored backup for file: {file_location}")
+    """Restore the pre-publish ``.backup`` snapshot after an upload failure.
+
+    The snapshot is usually a hard link to the target's own inode (see
+    :func:`_backup_existing_file`). When the failure came before the publish,
+    the target is still that inode, and ``rename`` between two links to the
+    same file does nothing: the snapshot would stay behind as an orphan, on the
+    very path where the disk is likely full. The target already holds the
+    previous content then, so the snapshot is only removed.
+    """
+    if not (backup_path and file_location and Path(backup_path).exists()):
+        return
+    try:
+        unchanged = samefile(backup_path, file_location)
+    except OSError:
+        unchanged = False
+    if unchanged:
+        remove(backup_path)
+        return
+    replace(backup_path, file_location)
+    log.info(f"Restored backup for file: {file_location}")
 
 
 @dataclass(frozen=True, slots=True)
