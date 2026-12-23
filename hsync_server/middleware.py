@@ -11,19 +11,26 @@ This module provides middleware for request processing, including:
 - Bounded request-body size, in-flight budgets and receive-stall deadlines
 - Gzip compression of API responses that never touches transfer payloads
 - ``Cache-Control: no-store`` on every admin API answer
+- The limiter's default limits on routes that declare none of their own
 """
 
 import asyncio
 import json
 import re
 import uuid
+from collections.abc import Callable, Sequence
+from functools import lru_cache
+from typing import Any
 
-from fastapi import Request
 from hsync_common.protocol.rest import REST_API_PREFIX
 from loguru import logger as log
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.responses import JSONResponse, Response
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .auth import bearer_credentials, verify_token
@@ -40,7 +47,7 @@ from .constants import (
 from .error_handlers import get_status_code_for_exception, retry_after_headers
 from .exceptions import HSyncError
 from .logger import set_request_id
-from .rate_limiter import resolve_client_ip
+from .rate_limiter import rate_limit_exceeded_handler, resolve_client_ip
 
 _ADMIN_API_PREFIX = f"{REST_API_PREFIX}/admin/"
 
@@ -80,83 +87,107 @@ class AdminNoStoreMiddleware:
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
-class RequestIdMiddleware(BaseHTTPMiddleware):
+_CLIENT_NAME_KEY = HEADER_CLIENT_NAME.lower().encode("latin-1")
+_PROTOCOL_VERSION_KEY = HEADER_PROTOCOL_VERSION.lower().encode("latin-1")
+
+
+def _header(scope: Scope, name: bytes) -> str:
+    """First value of request header *name* (lowercase bytes), ``""`` if absent."""
+    for key, value in scope.get("headers", ()):
+        if key == name:
+            return value.decode("latin-1")
+    return ""
+
+
+def _with_headers(message: Message, extra: list[tuple[bytes, bytes]]) -> Message:
+    """A copy of a ``http.response.start`` *message* whose *extra* headers replace any same-named."""
+    names = {name for name, _ in extra}
+    headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in names]
+    return {**message, "headers": [*headers, *extra]}
+
+
+class RequestIdMiddleware:
     """
-    Middleware that generates and propagates request IDs for distributed tracing.
+    Pure ASGI middleware that generates and propagates request IDs for tracing.
 
-    This middleware:
-    1. Checks for an existing X-Request-ID header in the incoming request
-    2. Generates a new UUID if no X-Request-ID is present
-    3. Sets the request ID in the context for logging
-    4. Adds the X-Request-ID header to the response
+    1. Reuses a well-formed incoming ``X-Request-ID`` or generates a UUID.
+    2. Stores it in ``request.state.request_id`` and in the logging context
+       for the whole request, body streaming included.
+    3. Adds ``X-Request-ID`` to the response.
 
-    For unhandled exceptions (which bypass ``BaseHTTPMiddleware.dispatch``
-    because of Starlette's ``ServerErrorMiddleware``), the companion
-    ``register_exception_handlers`` function registers a global exception
-    handler that still injects the ``X-Request-ID`` header.
+    Pure ASGI rather than ``BaseHTTPMiddleware``: the latter runs the rest of
+    the stack in a task group with memory streams on every request, a fixed cost
+    measured on every endpoint (see ``llm-wiki/modules/benchmarks.md``).
+
+    For unhandled exceptions, Starlette's outermost ``ServerErrorMiddleware``
+    builds the 500 outside this layer, so ``register_exception_handlers``
+    installs a global handler that injects the header from
+    ``request.state.request_id``.
 
     Usage:
         app.add_middleware(RequestIdMiddleware)
     """
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        request_id = request.headers.get("X-Request-ID", "")
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request_id = _header(scope, b"x-request-id")
         if not _REQUEST_ID_RE.fullmatch(request_id):
             request_id = str(uuid.uuid4())
+        # Request.state is a view of scope["state"]: exception handlers read it
+        # even after the logging context is cleared below.
+        scope.setdefault("state", {})["request_id"] = request_id
+        response_header = [(b"x-request-id", request_id.encode("latin-1"))]
 
-        # Store on request state so exception handlers can retrieve it
-        # even after the context-local is cleared by this finally block.
-        request.state.request_id = request_id
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = _with_headers(message, response_header)
+            await send(message)
 
         set_request_id(request_id)
-
         try:
-            # Process the request
-            response = await call_next(request)
-
-            response.headers["X-Request-ID"] = request_id
-
-            return response
+            await self.app(scope, receive, send_with_id)
         finally:
             set_request_id(None)
 
 
-class VersionMiddleware(BaseHTTPMiddleware):
+class VersionMiddleware:
     """
-    Middleware that enforces the wire-protocol version between client and server.
+    Pure ASGI middleware that enforces the wire-protocol version.
 
-    This middleware:
-    1. Reads the X-Protocol-Version header from incoming requests
-    2. Hard-fails with 426 when it is present and differs from the server's
-       protocol version (there is no legacy protocol to negotiate down to)
-    3. Adds X-Server-Version and X-Protocol-Version to every response only when
-       ``HSYNC_EXPOSE_VERSION_HEADERS`` is enabled (default off: an exact build
-       identifier is what an unauthenticated caller needs to target a known CVE)
-    4. Validates the X-Client-Name slug when present: it must identify a
-       product ("hsync-client", "hsync-android"), never an internal module
-       or file, so values like "main_logic.py" are rejected with 400
+    1. Validates the ``X-Client-Name`` slug when present: it must identify a
+       product ("hsync-client", "hsync-android"), never an internal module or
+       file, so values like "main_logic.py" are rejected with 400.
+    2. Hard-fails with 426 when ``X-Protocol-Version`` is present and differs
+       from the server's protocol version (there is no legacy protocol to
+       negotiate down to).
+    3. Adds ``X-Server-Version`` and ``X-Protocol-Version`` to every response
+       only when ``HSYNC_EXPOSE_VERSION_HEADERS`` is enabled (default off: an
+       exact build identifier is what an unauthenticated caller needs to target
+       a known CVE).
 
     Missing headers are accepted so non-client consumers (health checks, the
     interactive docs, browsers) keep working; only an explicit mismatch or
-    malformed value is rejected.
+    malformed value is rejected. Pure ASGI for the reason given on
+    :class:`RequestIdMiddleware`.
 
     Usage:
         app.add_middleware(VersionMiddleware)
     """
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        """
-        Process the request, enforcing the wire-protocol version.
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
 
-        Args:
-            request: The incoming HTTP request.
-            call_next: The next middleware or route handler.
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-        Returns:
-            The HTTP response, with X-Server-Version and X-Protocol-Version when
-            disclosure is enabled, or 426 Upgrade Required on a protocol-version
-            mismatch.
-        """
         # Advertised only on request: the exact build identifier is otherwise
         # handed to every unauthenticated probe.
         version_headers = (
@@ -171,29 +202,27 @@ class VersionMiddleware(BaseHTTPMiddleware):
         # Validate the client-name slug first: a malformed product identifier
         # is rejected outright (400), regardless of its protocol version. The
         # validation rule is the SSOT in hsync_common.constants.
-        client_name = request.headers.get(HEADER_CLIENT_NAME, "")
+        client_name = _header(scope, _CLIENT_NAME_KEY)
         if client_name and not is_valid_client_name(client_name):
             log.warning(f"Rejecting client with malformed name {client_name!r}")
-            return JSONResponse(
+            refusal = JSONResponse(
                 status_code=400,
-                content={
-                    "error": "Malformed client name",
-                    "client_name": client_name,
-                },
+                content={"error": "Malformed client name", "client_name": client_name},
                 headers=version_headers,
             )
-
-        client_protocol = request.headers.get(HEADER_PROTOCOL_VERSION, "")
+            await refusal(scope, receive, send)
+            return
 
         # Hard-fail on an explicit mismatch; capabilities never bridge versions.
         # The echoed value is the caller's own input; the server's version stays
         # in the log, so the 426 body carries no server-side fact.
+        client_protocol = _header(scope, _PROTOCOL_VERSION_KEY)
         if client_protocol and client_protocol != PROTOCOL_VERSION_REST:
             log.warning(
                 f"Rejecting client with incompatible protocol {client_protocol} "
                 f"(server: {PROTOCOL_VERSION_REST})"
             )
-            return JSONResponse(
+            refusal = JSONResponse(
                 status_code=426,
                 content={
                     "error": "Protocol version incompatible",
@@ -201,13 +230,99 @@ class VersionMiddleware(BaseHTTPMiddleware):
                 },
                 headers=version_headers,
             )
+            await refusal(scope, receive, send)
+            return
 
-        # Process the request
-        response = await call_next(request)
+        if not version_headers:
+            await self.app(scope, receive, send)
+            return
 
-        response.headers.update(version_headers)
+        extra = [
+            (name.lower().encode("latin-1"), value.encode("latin-1"))
+            for name, value in version_headers.items()
+        ]
 
-        return response
+        async def send_with_versions(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = _with_headers(message, extra)
+            await send(message)
+
+        await self.app(scope, receive, send_with_versions)
+
+
+# Distinct (method, path) pairs whose endpoint is remembered. Paths carry bucket
+# names and ids, so the cache is bounded: a client cycling through paths only
+# costs itself a fresh match.
+_ROUTE_CACHE_SIZE = 4096
+
+
+class DefaultRateLimitMiddleware:
+    """Pure ASGI middleware: the limiter's default limits for undecorated routes.
+
+    A route with its own ``@limiter.limit`` is checked by that decorator; every
+    other HTTP route (bucket info and creation, file delete, membership,
+    ``/metrics``, ``/health``, the console pages) gets the limiter's
+    ``default_limits`` here, before its body is read. The 429 is the same one
+    the decorated routes answer (``rate_limiter.rate_limit_exceeded_handler``).
+
+    It replaces slowapi's ``SlowAPIMiddleware``, which finds the endpoint by
+    matching ``app.routes``: FastAPI lists only included-router wrappers there,
+    so it found no endpoint and exempted every route. The endpoint is therefore
+    matched against *routes*, the app's own leaf routes, and the result cached
+    per method and path. Pure ASGI also spares the per-request task group of
+    ``BaseHTTPMiddleware``.
+
+    Usage:
+        app.add_middleware(DefaultRateLimitMiddleware, routes=[...])
+    """
+
+    def __init__(self, app: ASGIApp, *, routes: Sequence[BaseRoute]) -> None:
+        self.app = app
+        self._routes = tuple(route for route in routes if hasattr(route, "endpoint"))
+        self._endpoint_for = lru_cache(maxsize=_ROUTE_CACHE_SIZE)(self._match_endpoint)
+
+    def _match_endpoint(self, method: str, path: str, root_path: str) -> Callable[..., Any] | None:
+        """The endpoint of the route that fully matches, or ``None``."""
+        probe: Scope = {"type": "http", "method": method, "path": path, "root_path": root_path}
+        for route in self._routes:
+            match, _ = route.matches(probe)
+            if match is Match.FULL:
+                return route.endpoint  # type: ignore[attr-defined, no-any-return]
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limiter: Limiter = scope["app"].state.limiter
+        endpoint = self._endpoint_for(scope["method"], scope["path"], scope.get("root_path", ""))
+        if not limiter.enabled or endpoint is None or not _uses_default_limits(limiter, endpoint):
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive)
+        try:
+            limiter._check_request_limit(request, endpoint, True)
+        except RateLimitExceeded as exc:
+            refusal = await rate_limit_exceeded_handler(request, exc)
+            await refusal(scope, receive, send)
+            return
+        current_limit = getattr(request.state, "view_rate_limit", None)
+
+        async def send_with_limit_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=list(message.get("headers", [])))
+                limiter._inject_asgi_headers(headers, current_limit)  # type: ignore[arg-type]
+                message = {**message, "headers": headers.raw}
+            await send(message)
+
+        await self.app(scope, receive, send_with_limit_headers)
+
+
+def _uses_default_limits(limiter: Limiter, endpoint: Callable[..., Any]) -> bool:
+    """True unless *endpoint* is exempt or declares its own limit (slowapi's rule)."""
+    name = f"{endpoint.__module__}.{endpoint.__name__}"
+    return name not in limiter._exempt_routes and name not in limiter._route_limits
 
 
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})

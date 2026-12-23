@@ -49,16 +49,19 @@ def bucket_dir() -> Path:
 def _admin_app() -> FastAPI:
     """Assemble a bare app mounting the admin router with its error handlers."""
     from slowapi.errors import RateLimitExceeded
-    from slowapi.middleware import SlowAPIMiddleware
 
+    from hsync_server.middleware import DefaultRateLimitMiddleware
     from hsync_server.rate_limiter import limiter, rate_limit_exceeded_handler
 
     app = FastAPI()
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-    app.add_middleware(SlowAPIMiddleware)
     register_exception_handlers(app)
     app.include_router(admin_api.admin_router)
+    app.add_middleware(
+        DefaultRateLimitMiddleware,
+        routes=[route for router in (admin_api.admin_router,) for route in router.routes],
+    )
     return app
 
 

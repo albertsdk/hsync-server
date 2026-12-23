@@ -26,7 +26,6 @@ from hsync_common.protocol.rest import (
 from loguru import logger as log
 from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
 
 from . import config, server_info
 from .activity import ActivityMiddleware, run_periodic_sampling
@@ -72,6 +71,7 @@ from .instance_lock import (
 from .logger import logging_configured, setup_logging
 from .middleware import (
     AdminNoStoreMiddleware,
+    DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
     RequestIdMiddleware,
@@ -238,24 +238,27 @@ app = FastAPI(
     openapi_url="/openapi.json" if _settings.enable_docs else None,
 )
 
-# Configure rate limiting
+# Public router: endpoints that don't require authentication; auth router:
+# account token authentication; admin router: admin role; the web admin console
+# (ADR-0067): session endpoints and static assets.
+_routers = [public_router, auth_router, admin_api.admin_router]
+if get_webui_enabled():
+    _routers += [admin_session.session_router, webui_router]
+
+# Configure rate limiting: decorated routes check their own limit, every other
+# route gets the default limits from the middleware, which matches the same
+# routers the app serves.
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(
+    DefaultRateLimitMiddleware, routes=[route for router in _routers for route in router.routes]
+)
 
 # Register custom exception handlers for standardized error responses
 register_exception_handlers(app)
 
-# Public router: endpoints that don't require authentication
-app.include_router(public_router)
-# Auth router: endpoints that require account token authentication
-app.include_router(auth_router)
-# Admin router: endpoints that require admin role
-app.include_router(admin_api.admin_router)
-# Web admin console (ADR-0067): session endpoints and static assets.
-if get_webui_enabled():
-    app.include_router(admin_session.session_router)
-    app.include_router(webui_router)
+for _router in _routers:
+    app.include_router(_router)
 
 # Add GZip compression middleware for responses larger than 1000 bytes.
 # Transfer payloads (file bytes and delta literals) are excluded: their coding

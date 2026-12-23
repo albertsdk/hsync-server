@@ -21,6 +21,7 @@ from hsync_server.constants import (
 from hsync_server.error_handlers import global_exception_handler
 from hsync_server.logger import get_request_id
 from hsync_server.middleware import (
+    DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
     RequestIdMiddleware,
@@ -1051,3 +1052,85 @@ class TestGateOrdering:
         )
 
         assert response.status_code == 413
+
+
+class TestDefaultRateLimitMiddleware:
+    """Default limits apply to undecorated routes of included routers, once."""
+
+    @staticmethod
+    def _app(default: str = "2/minute") -> TestClient:
+        from fastapi import APIRouter, Request, Response
+        from slowapi import Limiter
+        from slowapi.errors import RateLimitExceeded
+
+        from hsync_server.rate_limiter import rate_limit_exceeded_handler
+
+        limiter = Limiter(
+            key_func=lambda request: "client", default_limits=[default], headers_enabled=True
+        )
+        router = APIRouter()
+
+        @router.get("/plain/{name}")
+        async def plain(name: str):
+            return {"name": name}
+
+        @router.get("/own")
+        @limiter.limit("5/minute")
+        async def own(request: Request, response: Response):
+            return {"own": True}
+
+        @router.get("/stream")
+        async def stream():
+            async def chunks():
+                for part in (b"a" * 10, b"b" * 10, b"c" * 10):
+                    yield part
+
+            return StreamingResponse(chunks(), media_type="application/octet-stream")
+
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
+        # Included, as in the server: FastAPI then lists only the router wrapper
+        # in app.routes, which is what hid the endpoints from slowapi.
+        app.include_router(router)
+        app.add_middleware(DefaultRateLimitMiddleware, routes=router.routes)
+        return TestClient(app)
+
+    def test_an_undecorated_route_gets_the_default_limit(self):
+        client = self._app()
+
+        # The budget is per URL (slowapi's default key style).
+        codes = [client.get("/plain/x").status_code for _ in range(2)]
+        refused = client.get("/plain/x")
+
+        assert codes == [200, 200]
+        assert refused.status_code == 429
+        assert refused.json()["error"] == "Rate limit exceeded"
+        assert "retry-after" in refused.headers
+
+    def test_an_allowed_answer_carries_the_limit_headers(self):
+        response = self._app().get("/plain/x")
+
+        assert response.status_code == 200
+        assert response.headers["x-ratelimit-limit"] == "2"
+        assert response.headers["x-ratelimit-remaining"] == "1"
+
+    def test_a_decorated_route_is_left_to_its_own_limit(self):
+        client = self._app()
+
+        codes = [client.get("/own").status_code for _ in range(6)]
+
+        assert codes == [200] * 5 + [429]
+
+    def test_a_streamed_body_reaches_the_client_whole(self):
+        response = self._app().get("/stream")
+
+        assert response.status_code == 200
+        assert response.content == b"a" * 10 + b"b" * 10 + b"c" * 10
+
+    def test_an_unknown_path_is_not_limited(self):
+        client = self._app(default="1/minute")
+
+        codes = [client.get("/missing").status_code for _ in range(3)]
+
+        assert codes == [404, 404, 404]

@@ -172,6 +172,24 @@ class TestRateLimits:
                 assert 429 in codes
                 assert retry_after_seen, "429 responses must carry Retry-After"
 
+    def test_default_rate_limit_applies_to_routes_without_their_own(self, start_live_server):
+        # Given a server with a tiny default limit and one bucket
+        with start_live_server({"HSYNC_RATE_LIMIT_DEFAULT": "2/minute"}) as (base, api_key):
+            auth = {"Authorization": f"Bearer {api_key}"}
+            with httpx.Client(base_url=base, headers=auth, timeout=15.0) as c:
+                assert c.post("/api/v1/buckets", params={"bucket": "bbdl"}).status_code == 201
+
+                # When reading the bucket info (a route with no limit of its own)
+                # more often than the default allows
+                responses = [c.get("/api/v1/buckets/bbdl") for _ in range(4)]
+
+                # Then the default limit refuses the excess with Retry-After
+                codes = [r.status_code for r in responses]
+                assert codes[0] == 200
+                assert 429 in codes
+                refused = next(r for r in responses if r.status_code == 429)
+                assert "Retry-After" in refused.headers
+
     def test_download_rate_limit_returns_429(self, start_live_server, bb_upload):
         # Given a server with a tiny download rate limit and one uploaded file
         with start_live_server({"HSYNC_RATE_LIMIT_DOWNLOAD": "2/minute"}) as (base, api_key):

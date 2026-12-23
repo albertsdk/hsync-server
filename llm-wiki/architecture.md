@@ -30,7 +30,9 @@ Added in `hsync_server/main.py::app`; the last added runs first.
 6. CORS (`hsync_server/main.py::configure_cors`) — only with an explicit origin list; never wildcard + credentials.
 7. `MaxRequestSizeMiddleware` — 413 at the ASGI boundary, before parsing and before auth.
 8. `TransferAwareGZipMiddleware` — gzip, **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
-9. `SlowAPIMiddleware` — global rate limiting.
+9. `DefaultRateLimitMiddleware` (`hsync_server/middleware.py::DefaultRateLimitMiddleware`) — applies `HSYNC_RATE_LIMIT_DEFAULT` to every route without a `@limiter.limit` of its own. It replaces slowapi's `SlowAPIMiddleware`, which finds no endpoint on FastAPI's included-router wrappers and so exempted every undecorated route; it resolves the endpoint from the routers' own routes (cached per method and path) and refuses with the app's 429 handler.
+
+Every middleware above except CORS and gzip is pure ASGI: `BaseHTTPMiddleware` costs a task group and memory streams per request.
 
 `PreAuthBodyMiddleware` (auth before a transfer body is read) is described in
 [modules/infrastructure.md](modules/infrastructure.md). `/metrics` is

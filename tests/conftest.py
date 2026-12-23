@@ -358,15 +358,14 @@ def test_app() -> Generator[FastAPI]:
     autouse fixture; this fixture only assembles the router/handler stack.
     """
     from slowapi.errors import RateLimitExceeded
-    from slowapi.middleware import SlowAPIMiddleware
 
     from hsync_server.error_handlers import register_exception_handlers
+    from hsync_server.middleware import DefaultRateLimitMiddleware
     from hsync_server.rate_limiter import limiter, rate_limit_exceeded_handler
 
     app = FastAPI(title="HSYNC Test")
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-    app.add_middleware(SlowAPIMiddleware)
 
     register_exception_handlers(app)
 
@@ -453,6 +452,17 @@ def test_app() -> Generator[FastAPI]:
 
     app.include_router(test_public_router)
     app.include_router(test_auth_router)
+    app.add_middleware(
+        DefaultRateLimitMiddleware,
+        routes=[
+            route
+            for router in (
+                test_public_router,
+                test_auth_router,
+            )
+            for route in router.routes
+        ],
+    )
 
     yield app
 

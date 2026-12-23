@@ -45,17 +45,27 @@ REMOTE = ("192.0.2.10", 50000)
 
 def _console_app() -> FastAPI:
     from slowapi.errors import RateLimitExceeded
-    from slowapi.middleware import SlowAPIMiddleware
 
+    from hsync_server.middleware import DefaultRateLimitMiddleware
     from hsync_server.rate_limiter import limiter, rate_limit_exceeded_handler
 
     app = FastAPI()
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-    app.add_middleware(SlowAPIMiddleware)
     register_exception_handlers(app)
     app.include_router(admin_session.session_router)
     app.include_router(admin_api.admin_router)
+    app.add_middleware(
+        DefaultRateLimitMiddleware,
+        routes=[
+            route
+            for router in (
+                admin_session.session_router,
+                admin_api.admin_router,
+            )
+            for route in router.routes
+        ],
+    )
     return app
 
 
