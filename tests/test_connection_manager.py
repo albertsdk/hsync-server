@@ -54,8 +54,11 @@ class TestConnectionManager:
         assert "client1" not in manager.active_connections
 
     def test_disconnect_nonexistent(self, manager):
-        """Disconnecting non-existent client doesn't raise."""
-        manager.disconnect("nonexistent")  # Should not raise
+        """Disconnecting an unknown client leaves the connection table untouched."""
+        manager.active_connections["client1"] = _entry(MagicMock())
+
+        assert manager.disconnect("nonexistent") is None
+        assert set(manager.active_connections) == {"client1"}
 
     def test_disconnect_with_websocket_only_evicts_same_socket(self, manager):
         """Cleanup of an older socket must not evict a newer registration

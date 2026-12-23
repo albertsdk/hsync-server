@@ -131,13 +131,25 @@ class TestSetupLogging:
         assert hasattr(result, "error")
         assert hasattr(result, "bind")
 
-    def test_accepts_level_parameter(self):
-        """Test setup_logging accepts level parameter."""
-        # Should not raise
-        setup_logging(level="debug")
-        setup_logging(level="info")
-        setup_logging(level="warning")
-        setup_logging(level="error")
+    def test_accepts_level_parameter(self, capsys):
+        """The level parameter filters records below the configured severity."""
+        from hsync_server.logger import ColorMode
+
+        log = setup_logging(level="warning", color=ColorMode.NEVER)
+        log.info("filtered-info-marker")
+        log.warning("visible-warning-marker")
+
+        out = capsys.readouterr().out
+        assert "filtered-info-marker" not in out
+        assert "visible-warning-marker" in out
+
+    def test_debug_level_emits_debug_records(self, capsys):
+        from hsync_server.logger import ColorMode
+
+        log = setup_logging(level="debug", color=ColorMode.NEVER)
+        log.debug("visible-debug-marker")
+
+        assert "visible-debug-marker" in capsys.readouterr().out
 
     def test_invalid_level_raises(self):
         """Test invalid level raises ValueError."""
@@ -145,15 +157,30 @@ class TestSetupLogging:
             setup_logging(level="invalid")
         assert "Invalid log level" in str(exc_info.value)
 
-    def test_accepts_json_format(self):
-        """Test setup_logging accepts json format."""
-        # Should not raise
-        setup_logging(log_format="json")
+    def test_accepts_json_format(self, capsys):
+        """JSON mode emits one parseable JSON object per record."""
+        import json
 
-    def test_accepts_text_format(self):
-        """Test setup_logging accepts text format."""
-        # Should not raise
-        setup_logging(log_format="text")
+        from hsync_server.logger import ColorMode
+
+        log = setup_logging(level="info", log_format="json", color=ColorMode.NEVER)
+        log.info("json-marker")
+
+        line = capsys.readouterr().out.strip()
+        payload = json.loads(line)
+        assert payload["record"]["message"] == "json-marker"
+        assert payload["text"].startswith("json-marker")
+
+    def test_accepts_text_format(self, capsys):
+        """Text mode emits the message as plain text, not JSON."""
+        from hsync_server.logger import ColorMode
+
+        log = setup_logging(level="info", log_format="text", color=ColorMode.NEVER)
+        log.info("text-marker")
+
+        out = capsys.readouterr().out
+        assert "text-marker" in out
+        assert not out.lstrip().startswith("{")
 
     def test_uvicorn_loggers_configured(self):
         """Test uvicorn loggers are configured."""

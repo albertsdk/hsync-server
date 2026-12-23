@@ -40,27 +40,31 @@ class TestEnsureSentinelInDir:
         assert not sentinel_path.exists()
 
     def test_does_not_create_duplicate_sentinel(self, tmp_path):
-        """Sentinel is not duplicated if already exists."""
+        """An existing sentinel is left as the only entry in the directory."""
         from hsync_server.constants import HSYNCKEEP_FILENAME
 
-        (tmp_path / HSYNCKEEP_FILENAME).write_text("")
+        sentinel_path = tmp_path / HSYNCKEEP_FILENAME
+        sentinel_path.write_text("keep")
 
-        # Should not raise
-        file_utils.ensure_sentinel_in_dir(str(tmp_path))
+        assert file_utils.ensure_sentinel_in_dir(str(tmp_path)) is None
+        assert list(tmp_path.iterdir()) == [sentinel_path]
+        assert sentinel_path.read_text() == "keep"
 
     def test_handles_nonexistent_dir(self, tmp_path):
-        """Handles nonexistent directory gracefully."""
+        """A nonexistent directory is neither created nor populated."""
         nonexistent = tmp_path / "nonexistent"
-        # Should not raise
-        file_utils.ensure_sentinel_in_dir(str(nonexistent))
+
+        assert file_utils.ensure_sentinel_in_dir(str(nonexistent)) is None
+        assert not nonexistent.exists()
 
     def test_handles_file_instead_of_dir(self, tmp_path):
-        """Handles when path is a file instead of directory."""
+        """A path that is a regular file is left untouched."""
         file_path = tmp_path / "file.txt"
         file_path.write_text("content")
 
-        # Should not raise
-        file_utils.ensure_sentinel_in_dir(str(file_path))
+        assert file_utils.ensure_sentinel_in_dir(str(file_path)) is None
+        assert file_path.read_text() == "content"
+        assert [p.name for p in tmp_path.iterdir()] == ["file.txt"]
 
 
 class TestCleanupEmptyDir:
@@ -89,19 +93,20 @@ class TestCleanupEmptyDir:
         assert tmp_path.exists()
 
     def test_handles_nonexistent_dir(self, tmp_path):
-        """Handles nonexistent directory gracefully."""
+        """A nonexistent directory is a no-op and stays absent."""
         nonexistent = tmp_path / "nonexistent"
 
-        # Should not raise
-        file_utils.cleanup_empty_dir(str(nonexistent))
+        assert file_utils.cleanup_empty_dir(str(nonexistent)) is None
+        assert not nonexistent.exists()
 
     def test_handles_file_instead_of_dir(self, tmp_path):
-        """Handles when path is a file instead of directory."""
+        """A regular file is never deleted by the directory cleanup."""
         file_path = tmp_path / "file.txt"
         file_path.write_text("content")
 
-        # Should not raise
-        file_utils.cleanup_empty_dir(str(file_path))
+        assert file_utils.cleanup_empty_dir(str(file_path)) is None
+        assert file_path.is_file()
+        assert file_path.read_text() == "content"
 
     def test_does_not_remove_bucket_root(self, tmp_path):
         """Bucket root is preserved even when empty.
@@ -186,3 +191,14 @@ class TestUpdateFileTimestamp:
 
         # Should not change (utime not called)
         assert test_file.stat().st_mtime == original_mtime
+
+    def test_whitespace_only_mtime_is_ignored(self, tmp_path):
+        """A blank mtime parses to no epoch: the file is left untouched."""
+        test_file = tmp_path / "test.txt"
+        test_file.write_text("content")
+        original_mtime = test_file.stat().st_mtime
+
+        assert file_utils.update_file_timestamp(str(test_file), mtime="   ") is None
+
+        assert test_file.stat().st_mtime == original_mtime
+        assert test_file.read_text() == "content"

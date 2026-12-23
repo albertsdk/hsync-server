@@ -169,6 +169,7 @@ class TestDeltaTokenStoreHardening:
 
         for tok in list(store._tokens):
             store.consume(tok)
+        assert store._tokens == {}
 
 
 class TestSha256CacheHardening:
