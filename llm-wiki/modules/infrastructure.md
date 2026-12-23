@@ -10,7 +10,7 @@ there first.
 | --- | --- | --- |
 | Config | `hsync_server/config.py::Settings`, `hsync_server/config.py::get_settings` | pydantic-settings, all knobs are `HSYNC_*`; read through typed `get_*` accessors, never `Settings` directly |
 | Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/auth.py::verify_token`, `hsync_server/auth.py::require_admin` | token verify, admin gate |
-| Rate limiting | `hsync_server/rate_limiter.py::client_budget_key`, `hsync_server/rate_limiter.py::AuthAttemptLimiter` | per-network budgets |
+| Rate limiting | `hsync-common/hsync_common/net.py::source_budget_key`, `hsync_server/rate_limiter.py::AuthAttemptLimiter` | per-network budgets |
 | Body admission | `hsync_server/middleware.py::PreAuthBodyMiddleware`, `hsync_server/middleware.py::MaxRequestSizeMiddleware` | auth and caps before a body is parsed |
 | TLS | `hsync_server/ssl_utils.py::ensure_certificates`, `hsync_server/cli/tls.py::tls_rotate` | persisted self-signed identity |
 | Hash cache | `hsync_server/hashes.py` | bounded in-memory SHA-256 cache |
@@ -39,7 +39,7 @@ there first.
 - Every bucket directory path comes from the one validated helper `hsync_server/api/authz.py::bucket_path` (`::bucket_or_404` adds the 404), so a malformed name is the same 400 everywhere.
 
 **Rate limiting**
-- Budget keys collapse IPv6 to `/64` (a host owns a whole `/64`, so per-address keys would be free to rotate); every per-IP limit uses `client_budget_key`. The auth budget adds an aggregate per `/48`; the `/64` is charged first so a refused attempt never drains the `/48`. Exhausted → `AuthRateLimitedError` (429 + `Retry-After`). `AuthAttemptLimiter` is locked: called from worker threads and the loop.
+- Budget keys collapse IPv6 to `/64` (a host owns a whole `/64`, so per-address keys would be free to rotate); every per-IP limit uses `hsync-common/hsync_common/net.py::source_budget_key`. The auth budget adds an aggregate per `/48`; the `/64` is charged first so a refused attempt never drains the `/48`. Exhausted → `AuthRateLimitedError` (429 + `Retry-After`). `AuthAttemptLimiter` is locked: called from worker threads and the loop.
 - Client IP honors trusted proxies using the rightmost untrusted `X-Forwarded-For` hop (`hsync_server/rate_limiter.py::_rightmost_untrusted_hop`), so a client-supplied prefix cannot spoof it.
 
 **Body admission (`hsync_server/middleware.py`)**
