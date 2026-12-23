@@ -63,7 +63,7 @@ export function LoginPage({ expired }: { expired: boolean }) {
   return (
     <main className="flex min-h-dvh items-center justify-center p-4">
       <Card className="w-full max-w-md p-8">
-        <Logo className="mb-6 h-7" />
+        <Logo className="mb-6 h-9" />
         <h1 className="text-xl font-semibold tracking-tight">{t("login.title")}</h1>
         <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{t("login.subtitle")}</p>
         {expired && !error ? (
