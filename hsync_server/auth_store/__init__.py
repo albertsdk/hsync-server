@@ -12,6 +12,7 @@ admin bootstrap.  The implementation is split by responsibility:
 * ``accounts`` — account lifecycle (``AccountsMixin``)
 * ``membership`` — membership/ownership (``MembershipMixin``)
 * ``buckets`` — bucket inventory and deletion (``BucketsMixin``)
+* ``audit`` — administrative audit trail (``AuditMixin``)
 * ``store`` — the composed ``AuthStore`` and its process-wide cache
 
 Every public name is re-exported here, so ``from hsync_server.auth_store
@@ -25,6 +26,7 @@ Consumers: ``hsync_server.auth`` (verify + AuthContext), ``hsync_server.api``
 from hsync_server.exceptions import ConflictError, ForbiddenError
 
 from .accounts import AccountsMixin
+from .audit import AUDIT_MAX_ROWS, AuditMixin, AuditRecord
 from .buckets import BucketsMixin, _iter_bucket_dirs
 from .credentials import (
     ACCOUNT_ID_ALPHABET,
@@ -52,6 +54,7 @@ from .store import AuthStore, get_auth_store, reset_auth_cache
 __all__ = [
     "ACCOUNT_ID_ALPHABET",
     "ACCOUNT_ID_LEN",
+    "AUDIT_MAX_ROWS",
     "BUILTIN_ADMIN_ID",
     "BUILTIN_ADMIN_NAME",
     "KEY_PREFIX_LEN",
@@ -60,6 +63,8 @@ __all__ = [
     "TOKEN_PREFIX",
     "AccountRow",
     "AccountsMixin",
+    "AuditMixin",
+    "AuditRecord",
     "AuthStore",
     "BucketsMixin",
     "ConflictError",

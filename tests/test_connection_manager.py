@@ -27,7 +27,9 @@ def _entry(ws, account_id="acct1", gen=1, bucket="bucket1", key_kind="active", p
         key_kind=key_kind,
         prior_expires_at=prior_expires,
     )
-    return ConnectionEntry(websocket=ws, ctx=ctx, bucket=bucket)
+    return ConnectionEntry(
+        websocket=ws, ctx=ctx, bucket=bucket, address="127.0.0.1", connected_at=0.0
+    )
 
 
 class TestConnectionManager:
@@ -331,8 +333,12 @@ class TestCidOwnership:
         owner_socket = MagicMock()
         attacker_socket = MagicMock()
 
-        assert _register_client(manager, "b", "shared-cid", owner_socket, self._ctx("acct1"))
-        assert not _register_client(manager, "b", "shared-cid", attacker_socket, self._ctx("acct2"))
+        assert _register_client(
+            manager, "b", "shared-cid", owner_socket, self._ctx("acct1"), "127.0.0.1"
+        )
+        assert not _register_client(
+            manager, "b", "shared-cid", attacker_socket, self._ctx("acct2"), "127.0.0.1"
+        )
 
         entry = manager.active_connections["shared-cid"]
         assert entry.account_id == "acct1"
@@ -344,8 +350,8 @@ class TestCidOwnership:
         manager = ConnectionManager()
         first, second = MagicMock(), MagicMock()
 
-        assert _register_client(manager, "b", "cid", first, self._ctx("acct1"))
-        assert _register_client(manager, "b", "cid", second, self._ctx("acct1"))
+        assert _register_client(manager, "b", "cid", first, self._ctx("acct1"), "127.0.0.1")
+        assert _register_client(manager, "b", "cid", second, self._ctx("acct1"), "127.0.0.1")
         await asyncio.sleep(0)
 
         assert manager.active_connections["cid"].websocket is second

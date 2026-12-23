@@ -13,6 +13,7 @@ from hsync_common.models.sqlstore import reset_state_db_cache
 from hsync_server.config import get_auth_db_path
 
 from .accounts import AccountsMixin
+from .audit import AuditMixin
 from .buckets import BucketsMixin
 from .db import DbMixin
 from .membership import MembershipMixin
@@ -20,11 +21,11 @@ from .membership import MembershipMixin
 __all__ = ["AuthStore", "get_auth_store", "reset_auth_cache"]
 
 
-class AuthStore(DbMixin, AccountsMixin, MembershipMixin, BucketsMixin):
+class AuthStore(DbMixin, AccountsMixin, MembershipMixin, BucketsMixin, AuditMixin):
     """Account and membership store on ``state DB``.
 
     All mutations run inside ``BEGIN IMMEDIATE`` transactions.  The operations are grouped by responsibility into
-    mixins (db / accounts / membership / buckets); this class only composes
+    mixins (db / accounts / membership / buckets / audit); this class only composes
     them onto one connection-bearing instance.
     """
 

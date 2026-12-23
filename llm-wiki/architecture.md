@@ -24,10 +24,11 @@ Added in `hsync_server/main.py::app`; the last added runs first.
 
 1. `VersionMiddleware` (`hsync_server/middleware.py::VersionMiddleware`) — hard-fail 426 on REST protocol mismatch (body echoes only the caller's own value), 400 on a malformed `X-Client-Name`; version headers only with `HSYNC_EXPOSE_VERSION_HEADERS`.
 2. `RequestIdMiddleware` (`hsync_server/middleware.py::RequestIdMiddleware`) — tracing id.
-3. CORS (`hsync_server/main.py::configure_cors`) — only with an explicit origin list; never wildcard + credentials.
-4. `MaxRequestSizeMiddleware` — 413 at the ASGI boundary, before parsing and before auth.
-5. `TransferAwareGZipMiddleware` — gzip, **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
-6. `SlowAPIMiddleware` — global rate limiting.
+3. `AdminAuditMiddleware` (`hsync_server/audit.py::AdminAuditMiddleware`) — records audited requests after their answer, from the identity the auth dependencies leave in `scope["state"]`; outside the 413/401 layers so refusals are recorded too.
+4. CORS (`hsync_server/main.py::configure_cors`) — only with an explicit origin list; never wildcard + credentials.
+5. `MaxRequestSizeMiddleware` — 413 at the ASGI boundary, before parsing and before auth.
+6. `TransferAwareGZipMiddleware` — gzip, **except** transfer payload paths (download, delta data) whose coding is the sync protocol's own (identity | zstd) and must arrive byte-identical.
+7. `SlowAPIMiddleware` — global rate limiting.
 
 `PreAuthBodyMiddleware` (auth before a transfer body is read) is described in
 [modules/infrastructure.md](modules/infrastructure.md). `/metrics` is

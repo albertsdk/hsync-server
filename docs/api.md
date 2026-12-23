@@ -127,6 +127,14 @@ lifecycle.
 | `POST` | `/api/v1/admin/session` | Log in to the web console: exchange an admin token for a session cookie | 20/min |
 | `GET` | `/api/v1/admin/session` | Describe the current console session | 20/min |
 | `DELETE` | `/api/v1/admin/session` | Log out of the web console | 20/min |
+| `GET` | `/api/v1/admin/overview` | Version, uptime, served TLS certificate, disk, counts | 20/min |
+| `GET` | `/api/v1/admin/config` | Effective configuration (secrets redacted) | 20/min |
+| `GET` | `/api/v1/admin/connections` | Live WebSocket sessions | 20/min |
+| `DELETE` | `/api/v1/admin/connections/{bucket}/{cid}` | Close one WebSocket session | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-conflicts` | Delete old conflicted copies | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-backups` | Delete leftover overwrite snapshots | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-history` | Delete preserved versions past the retention bounds | 20/min |
+| `GET` | `/api/v1/admin/audit` | Administrative audit trail | 20/min |
 
 The history endpoints are the remote form of `hsync-server admin history
 list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
@@ -153,6 +161,72 @@ body `{"overwrite": true}`, which preserves the content being replaced first. A
 copy that no longer matches its recorded checksum also answers `409` and is
 never published. An unknown entry or bucket answers `404`, a failed write
 `500`.
+
+#### Operator views and maintenance
+
+`GET /api/v1/admin/overview` answers what an operator checks first:
+
+```json
+{"version": "1.2.6", "started_at": 1700000000, "uptime_seconds": 3600,
+ "tls": {"enabled": true, "fingerprint": "sha256:...", "not_valid_after": 2331000000},
+ "disk": {"total_bytes": 500000000000, "free_bytes": 120000000000, "reserve_bytes": 524288000},
+ "accounts": {"total": 4, "active": 3, "admins": 1},
+ "buckets": 2, "connections": 3, "history_bytes": 1048576}
+```
+
+`tls` describes the certificate the running process serves, which is what
+clients pin; after `admin tls rotate` it changes only once the server restarts.
+`disk` is `null` when the buckets volume cannot be read.
+
+`GET /api/v1/admin/config` lists every `HSYNC_*` setting with its effective
+`value`, its `default`, whether the environment or an env-file `overridden` it,
+and a `description`. Secrets are reported as `"<redacted>"` (or `null` when
+unset), never in clear. The configuration is read-only: change it in the
+env-file and restart.
+
+`GET /api/v1/admin/connections` lists the live WebSocket sessions (`cid`,
+`bucket`, `account_id`, `account_name`, `address`, `connected_at`).
+`DELETE /api/v1/admin/connections/{bucket}/{cid}` closes one with code `1012`,
+so the client reconnects; to keep an account out, disable it instead. An
+unknown session answers `404`.
+
+The maintenance endpoints run the same cleanup as `hsync-server admin
+maintenance` and `admin history prune`, and **default to a dry run**: they
+delete only when the body says `"dry_run": false`.
+
+```http
+POST /api/v1/admin/maintenance/prune-conflicts
+{"older_than_days": 30, "bucket": "photos", "dry_run": false}
+
+{"dry_run": false, "count": 1,
+ "paths": [{"bucket": "photos", "path": "docs/a_conflicted_copy_20200101T000000Z_cid1.txt"}]}
+```
+
+`prune-backups` takes the same body and answers the same shape. Without
+`bucket` they sweep every bucket; a malformed name answers `400`, a missing
+bucket `404`. `prune-history` takes `bucket`, `older_than_days` and `max_bytes`
+(each optional, defaulting to the retention policy; `max_bytes: 0` applies the
+age bound only) and answers `{"dry_run", "removed", "freed_bytes",
+"storage_bytes"}`.
+
+`GET /api/v1/admin/audit?limit=100&before=ID` pages through the audit trail,
+newest first. It records every `POST`, `PATCH`, `PUT` and `DELETE` to
+`/api/v1/admin/*`, including refused console logins, and every bucket,
+membership or ownership change made by an `admin` account, whatever the
+outcome:
+
+```json
+{"entries": [{"id": 42, "at": 1700000000, "actor_id": "...", "actor_name": "admin",
+              "via": "session", "method": "POST", "path": "/api/v1/admin/clients",
+              "status": 201, "address": "10.0.0.5"}],
+ "next_before": 42}
+```
+
+`via` is `token` or `session` (`null` for an unauthenticated request).
+`next_before` is set when more entries may follow. Request bodies are never
+recorded. The trail keeps the most recent 10,000 entries and survives the
+deletion of the accounts it names. Changes made with the `hsync-server admin`
+CLI act on the files directly and are not part of it.
 
 #### Admin console session
 

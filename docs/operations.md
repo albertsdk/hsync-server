@@ -469,6 +469,9 @@ sudo hsync-server admin maintenance prune-conflicts --older-than-days 30
 sudo hsync-server admin maintenance prune-conflicts --bucket photos --older-than-days 30 --dry-run
 ```
 
+Without a shell, use the admin API: see
+[API → Operator views and maintenance](api.md#operator-views-and-maintenance).
+
 ### Interrupted overwrite snapshots
 
 An overwrite keeps the previous bytes in `<path>.backup` until the new content is
@@ -481,6 +484,9 @@ removes snapshots whose file exists again:
 sudo hsync-server admin maintenance prune-backups --older-than-days 7
 sudo hsync-server admin maintenance prune-backups --bucket photos --older-than-days 7 --dry-run
 ```
+
+Without a shell, use the admin API: see
+[API → Operator views and maintenance](api.md#operator-views-and-maintenance).
 
 ### Preserved versions (history)
 

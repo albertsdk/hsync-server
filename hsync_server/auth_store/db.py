@@ -3,7 +3,7 @@
 
 """SQLite connection, schema and transaction mixin for the auth store.
 
-The tables ``clients`` and ``bucket_members`` live on the same SQLite file used
+The tables ``clients``, ``bucket_members`` and ``admin_audit`` live on the same SQLite file used
 for causal versions (ADR-0025), but their schema is **not** part of
 ``hsync_common.models.sqlstore._SCHEMA_SQL``: the common store is mirrored by
 Android and must not carry server auth state.
@@ -85,6 +85,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_bucket_owner
 -- its ON DELETE CASCADE): the primary key leads with bucket and cannot serve them.
 CREATE INDEX IF NOT EXISTS idx_bucket_members_client
   ON bucket_members (client_id);
+
+-- Administrative audit trail: no foreign key, so it outlives deleted accounts.
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          INTEGER NOT NULL,
+  actor_id    TEXT,
+  actor_name  TEXT,
+  via         TEXT CHECK (via IN ('token','session')),
+  method      TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  status      INTEGER NOT NULL,
+  address     TEXT NOT NULL
+);
 """
 
 

@@ -70,6 +70,20 @@ def default_bounds() -> PruneBounds:
     )
 
 
+def bounds_with(retention_days: int | None, max_bytes: int | None) -> PruneBounds:
+    """The deployment policy with an operator's overrides; ``None`` keeps a default.
+
+    ``max_bytes=0`` keeps the age bound alone.
+
+    Consumers: ``hsync-server`` (admin CLI ``history prune``, ``api/admin_server.py``).
+    """
+    defaults = default_bounds()
+    return PruneBounds(
+        retention_days=defaults.retention_days if retention_days is None else retention_days,
+        max_bytes=defaults.max_bytes if max_bytes is None else max_bytes or None,
+    )
+
+
 def prune_now(
     bounds: PruneBounds | None = None,
     *,

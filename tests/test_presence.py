@@ -20,6 +20,8 @@ def _entry(account_id: str, bucket: str = "bucket1") -> ConnectionEntry:
         websocket=MagicMock(),
         ctx=AuthContext(id=account_id, name=account_id, role="client", key_generation=1),
         bucket=bucket,
+        address="127.0.0.1",
+        connected_at=0.0,
     )
 
 

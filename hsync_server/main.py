@@ -28,8 +28,10 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from . import server_info
 from .api import admin as admin_api
 from .api import (  # noqa: F401
+    admin_server,
     admin_session,
     buckets,
     events,
@@ -38,6 +40,7 @@ from .api import (  # noqa: F401
     members,
     presence,
 )
+from .audit import AdminAuditMiddleware
 from .auth_store import get_auth_store
 from .config import (
     get_body_stall_timeout_seconds,
@@ -114,6 +117,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _serve() -> AsyncIterator[None]:
     """Built-in admin account, warm up server state, start background tasks."""
     start = time.time()
+    server_info.mark_started()
 
     # Create the built-in admin account (one is created if the table is empty).
     from .config import get_admin_key
@@ -276,6 +280,9 @@ app.add_middleware(
 
 # Add CORS middleware only for an explicit origin allow-list (see helper).
 configure_cors(app, enabled=get_cors_enabled(), origins=get_cors_origins())
+
+# Record administrative changes once their answer is known (ADR-0067).
+app.add_middleware(AdminAuditMiddleware)
 
 # Add Request ID middleware for distributed tracing
 # This must be added after other middleware to ensure request_id is set first

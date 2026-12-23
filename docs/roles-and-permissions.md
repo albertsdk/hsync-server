@@ -320,6 +320,8 @@ administrative endpoints map to the roles above:
 | --- | --- | --- | --- |
 | Account management | `GET|POST /api/v1/admin/clients`, `rotate-key`, `expiry`, `disable`, `enable`, `DELETE /clients/{id}` | `admin` | [api.md → Admin](api.md#admin) |
 | Bucket inventory | `GET|POST /api/v1/admin/buckets` | `admin` | [api.md → Admin](api.md#admin) |
+| Server operations | `GET /api/v1/admin/overview`, `config`, `connections`, `audit`; `maintenance/prune-*` | `admin` | [api.md → Operator views and maintenance](api.md#operator-views-and-maintenance) |
+| Web console session | `POST|GET|DELETE /api/v1/admin/session` | `admin` | [api.md → Admin console session](api.md#admin-console-session) |
 | Bucket ops (create/list/delete) | `/api/v1/buckets…` | creator becomes owner; delete `admin` | [api.md → Buckets](api.md#buckets) |
 | Membership & ownership | `GET|POST /api/v1/buckets/{bucket}/members`, `POST …/owner` | `owner`/`admin` | [api.md → Membership and Ownership](api.md#membership-and-ownership) |
 

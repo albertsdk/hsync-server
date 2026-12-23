@@ -15,6 +15,9 @@ SQLite stores and the history store.
 | Tombstones (per bucket) | `hsync_server/tombstones.py::get_tombstone_store` | cached + `tombstones` table of `server/<bucket>.db` |
 | Versions (per bucket) | `hsync_server/versions.py::server_version_info` | cached + `versions` table of `server/<bucket>.db` |
 | Accounts + membership | `hsync_server/auth_store/store.py::AuthStore` | global `server/_auth.db` (`clients`, `bucket_members`) |
+| Audit trail | `hsync_server/auth_store/audit.py::AuditMixin` | `admin_audit` table of `server/_auth.db`, bounded to `AUDIT_MAX_ROWS` |
+| Console sessions | `hsync_server/admin_sessions.py::admin_sessions` | memory only, SHA-256 of the id; lost on restart (ADR-0067) |
+| Served certificate, start time | `hsync_server/server_info.py` | memory, recorded at bind/startup for the admin overview |
 | History | `hsync_server/history.py` | files under `<state dir>/history`, outside every served bucket |
 
 ## On-disk layout
@@ -22,7 +25,7 @@ SQLite stores and the history store.
 ```
 <buckets_path>/<bucket>/...          real files; .hsynckeep keeps empty dirs alive
 <state_dir>/server/<bucket>.db       versions + tombstones (ADR-0025)
-<state_dir>/server/_auth.db          accounts + membership
+<state_dir>/server/_auth.db          accounts + membership + admin audit trail
 <state_dir>/server/.server.lock      single-process instance lock
 <state_dir>/.hsyncnodeid             reserved server node cid
 <state_dir>/history/<bucket>/<id>/   preserved bytes (ADR-0057)

@@ -12,13 +12,12 @@ from __future__ import annotations
 import atexit
 import os
 import sys
-from datetime import UTC, datetime
+import time
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import uvicorn
-from cryptography import x509
 from hsync_common.constants import WS_MAX_MESSAGE_BYTES
 from hsync_common.endpoint import parse_host_port
 from hsync_common.net import is_loopback_host
@@ -42,6 +41,7 @@ from hsync_server.config import (
 )
 from hsync_server.constants import HSYNC_VERSION, SYSTEM_CONFIG_FILE
 from hsync_server.logger import VALID_LOG_LEVELS, setup_logging
+from hsync_server.server_info import read_certificate_summary, set_served_certificate
 from hsync_server.ssl_utils import get_ssl_config
 from hsync_server.state_maintenance import close_shared_state
 
@@ -128,26 +128,21 @@ def _resolve_bind_host_port(host: str | None, port: int | None) -> tuple[str, in
     return bind_host, bind_port
 
 
-def _warn_if_certificate_expiring(cert_path: str | None, log) -> None:
-    """Log a warning when the served TLS certificate is near or past expiry.
+def _record_served_certificate(cert_path: str | None, log) -> None:
+    """Record the served TLS certificate and warn when it is near or past expiry.
 
     A pinned service identity lives for 20 years (ADR-0037), so an expiring
     certificate means the deployment is old and should be rotated with
-    ``admin tls rotate``.
+    ``admin tls rotate``. The record feeds the admin overview.
     """
-    if not cert_path:
+    summary = read_certificate_summary(cert_path) if cert_path else None
+    set_served_certificate(summary)
+    if summary is None:
         return
-    path = Path(cert_path)
-    if not path.is_file():
-        return
-    try:
-        cert = x509.load_pem_x509_certificate(path.read_bytes())
-    except (OSError, ValueError):
-        return
-    days_left = (cert.not_valid_after_utc - datetime.now(UTC)).days
+    days_left = int((summary.not_valid_after - time.time()) // 86400)
     if days_left <= _CERT_EXPIRY_WARN_DAYS:
         log.warning(
-            f"TLS certificate {path} expires in {days_left} day(s); rotate it with "
+            f"TLS certificate {cert_path} expires in {days_left} day(s); rotate it with "
             "'hsync-server admin tls rotate'."
         )
 
@@ -395,10 +390,10 @@ def main(
         ssl_cert_dir=effective_ssl_cert_dir,
     )
 
-    # Warn when the persisted certificate is near or past expiry (a pinned
-    # identity lives 20 years, so an expiring one means the deployment is old
-    # and the operator must rotate it — see `admin tls rotate`).
-    _warn_if_certificate_expiring(ssl_config.get("ssl_certfile") if ssl_config else None, log)
+    # Record the certificate this process serves (the admin overview reports it)
+    # and warn when it is near or past expiry: a pinned identity lives 20
+    # years, so an expiring one means the operator must `admin tls rotate`.
+    _record_served_certificate(ssl_config.get("ssl_certfile") if ssl_config else None, log)
 
     # Fail closed: a cleartext API on a routable interface puts the bearer token
     # and the payload on the network. The three sanctioned setups are loopback,

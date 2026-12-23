@@ -1,0 +1,340 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025 Alberto Basso
+
+"""Operator views and actions of the admin API (ADR-0067).
+
+Server overview, effective configuration, live connections, maintenance and the
+audit trail, driven through the real application over ASGI: what an operator or
+the web console observes, including which requests the audit trail records.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from hsync_common.protocol.rest import (
+    HEADER_ADMIN_CSRF,
+    REST_ADMIN_AUDIT_PATH,
+    REST_ADMIN_CLIENTS_PATH,
+    REST_ADMIN_CONFIG_PATH,
+    REST_ADMIN_CONNECTIONS_PATH,
+    REST_ADMIN_HISTORY_PRUNE_PATH,
+    REST_ADMIN_OVERVIEW_PATH,
+    REST_ADMIN_PRUNE_BACKUPS_PATH,
+    REST_ADMIN_PRUNE_CONFLICTS_PATH,
+    REST_ADMIN_SESSION_PATH,
+    REST_BUCKETS_PREFIX,
+    rest_bucket_base,
+)
+from httpx import ASGITransport, AsyncClient
+
+from hsync_server import config, server_info
+from hsync_server.api.connection_manager import ConnectionEntry, bucket_manager
+from hsync_server.auth import AuthContext
+from hsync_server.auth_store import get_auth_store
+from hsync_server.config import get_settings
+from hsync_server.main import app
+from hsync_server.ssl_utils import ensure_certificates
+from tests.conftest import TEST_ADMIN_SECRET
+
+BUCKET = "photos"
+
+
+@pytest.fixture
+async def admin(test_headers) -> AsyncGenerator[AsyncClient]:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://test", headers=test_headers
+    ) as client:
+        yield client
+
+
+@pytest.fixture
+async def anonymous() -> AsyncGenerator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
+        yield client
+
+
+@pytest.fixture
+def bucket_root() -> Path:
+    # Through the module, at call time: the isolation fixture rebinds it there.
+    root = Path(config.get_buckets_path()) / BUCKET
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+@pytest.fixture
+def live_connection():
+    """Register one WebSocket session in the global registry, then remove it."""
+    websocket = MagicMock()
+    websocket.close = AsyncMock()
+    ctx = AuthContext(id="acc1", name="alice", role="client", key_generation=1)
+    manager = bucket_manager.get_manager(BUCKET)
+    manager.active_connections["cid-1"] = ConnectionEntry(
+        websocket=websocket, ctx=ctx, bucket=BUCKET, address="192.0.2.7", connected_at=1000.0
+    )
+    try:
+        yield websocket
+    finally:
+        manager.active_connections.pop("cid-1", None)
+        bucket_manager._prune_empty_managers()
+
+
+def _old_file(path: Path, payload: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    old = time.time() - 30 * 86400
+    os.utime(path, (old, old))
+    return path
+
+
+class TestAdminOnly:
+    @pytest.mark.parametrize(
+        "path", [REST_ADMIN_OVERVIEW_PATH, REST_ADMIN_CONFIG_PATH, REST_ADMIN_AUDIT_PATH]
+    )
+    async def test_client_token_is_forbidden(self, anonymous, path):
+        _, token = get_auth_store().create_account("alice", "client", None)
+        response = await anonymous.get(path, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 403
+
+    async def test_no_credential_is_unauthenticated(self, anonymous):
+        assert (await anonymous.get(REST_ADMIN_OVERVIEW_PATH)).status_code == 401
+
+
+class TestOverview:
+    async def test_reports_counts_disk_and_uptime(self, admin, bucket_root, live_connection):
+        get_auth_store().create_account("alice", "client", None)
+        server_info.mark_started()
+        body = (await admin.get(REST_ADMIN_OVERVIEW_PATH)).json()
+        assert body["accounts"] == {"total": 2, "active": 2, "admins": 1}
+        assert body["buckets"] == 1
+        assert body["connections"] == 1
+        assert body["uptime_seconds"] >= 0
+        assert body["disk"]["total_bytes"] >= body["disk"]["free_bytes"] > 0
+        assert body["tls"] == {"enabled": False, "fingerprint": None, "not_valid_after": None}
+
+    async def test_reports_the_served_certificate(self, admin, tmp_path, monkeypatch):
+        cert_path, _ = ensure_certificates(str(tmp_path))
+        summary = server_info.read_certificate_summary(cert_path)
+        monkeypatch.setattr(server_info, "_served_certificate", summary)
+        body = (await admin.get(REST_ADMIN_OVERVIEW_PATH)).json()
+        assert summary is not None
+        assert body["tls"]["fingerprint"] == summary.fingerprint
+        assert body["tls"]["fingerprint"].startswith("sha256:")
+        assert body["tls"]["not_valid_after"] > time.time()
+
+
+class TestCertificateSummary:
+    def test_unreadable_certificate_has_no_summary(self, tmp_path):
+        assert server_info.read_certificate_summary(tmp_path / "missing.crt") is None
+        (tmp_path / "bad.crt").write_text("not a certificate")
+        assert server_info.read_certificate_summary(tmp_path / "bad.crt") is None
+
+
+class TestConfig:
+    async def test_effective_values_with_secrets_redacted(self, admin, monkeypatch):
+        monkeypatch.setenv("HSYNC_ADMIN_KEY", TEST_ADMIN_SECRET)
+        monkeypatch.setenv("HSYNC_TOMBSTONE_TTL_DAYS", "7")
+        get_settings.cache_clear()
+        entries = {e["name"]: e for e in (await admin.get(REST_ADMIN_CONFIG_PATH)).json()}
+        assert entries["HSYNC_ADMIN_KEY"]["value"] == "<redacted>"
+        assert TEST_ADMIN_SECRET not in str(entries)
+        assert entries["HSYNC_TOMBSTONE_TTL_DAYS"]["value"] == 7
+        assert entries["HSYNC_TOMBSTONE_TTL_DAYS"]["overridden"] is True
+        assert entries["HSYNC_WEBUI_ENABLED"] == {
+            "name": "HSYNC_WEBUI_ENABLED",
+            "value": True,
+            "default": True,
+            "overridden": False,
+            "description": entries["HSYNC_WEBUI_ENABLED"]["description"],
+        }
+
+
+class TestConnections:
+    async def test_lists_live_sessions(self, admin, live_connection):
+        rows = (await admin.get(REST_ADMIN_CONNECTIONS_PATH)).json()
+        assert rows == [
+            {
+                "cid": "cid-1",
+                "bucket": BUCKET,
+                "account_id": "acc1",
+                "account_name": "alice",
+                "address": "192.0.2.7",
+                "connected_at": 1000,
+            }
+        ]
+
+    async def test_close_ends_one_session_with_a_reconnect_code(self, admin, live_connection):
+        response = await admin.delete(f"{REST_ADMIN_CONNECTIONS_PATH}/{BUCKET}/cid-1")
+        assert response.status_code == 204
+        assert (await admin.get(REST_ADMIN_CONNECTIONS_PATH)).json() == []
+        await _drain()
+        live_connection.close.assert_awaited_once_with(
+            code=1012, reason="Disconnected by an administrator"
+        )
+
+    async def test_close_unknown_session_is_not_found(self, admin):
+        response = await admin.delete(f"{REST_ADMIN_CONNECTIONS_PATH}/{BUCKET}/nope")
+        assert response.status_code == 404
+
+
+async def _drain() -> None:
+    """Let the fire-and-forget close task run."""
+    import asyncio
+
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+class TestPruneConflicts:
+    async def test_dry_run_is_the_default_and_keeps_the_file(self, admin, bucket_root):
+        copy = _old_file(bucket_root / "docs" / "a_conflicted_copy_20200101T000000Z_cid1.txt")
+        response = await admin.post(REST_ADMIN_PRUNE_CONFLICTS_PATH, json={"older_than_days": 7})
+        assert response.status_code == 200
+        assert response.json() == {
+            "dry_run": True,
+            "count": 1,
+            "paths": [
+                {"bucket": BUCKET, "path": "docs/a_conflicted_copy_20200101T000000Z_cid1.txt"}
+            ],
+        }
+        assert copy.exists()
+
+    async def test_explicit_run_deletes_only_old_copies(self, admin, bucket_root):
+        old = _old_file(bucket_root / "b_conflicted_copy_20200101T000000Z_cid1.txt")
+        fresh = bucket_root / "c_conflicted_copy_20200101T000000Z_cid1.txt"
+        fresh.write_bytes(b"new")
+        plain = _old_file(bucket_root / "plain.txt")
+        response = await admin.post(
+            REST_ADMIN_PRUNE_CONFLICTS_PATH,
+            json={"older_than_days": 7, "bucket": BUCKET, "dry_run": False},
+        )
+        assert response.json()["count"] == 1
+        assert not old.exists()
+        assert fresh.exists()
+        assert plain.exists()
+
+    async def test_missing_bucket_is_not_found(self, admin):
+        response = await admin.post(
+            REST_ADMIN_PRUNE_CONFLICTS_PATH, json={"older_than_days": 7, "bucket": "nope"}
+        )
+        assert response.status_code == 404
+
+    async def test_malformed_bucket_is_refused(self, admin):
+        response = await admin.post(
+            REST_ADMIN_PRUNE_CONFLICTS_PATH, json={"older_than_days": 7, "bucket": "../etc"}
+        )
+        assert response.status_code == 400
+
+    async def test_negative_age_is_refused(self, admin):
+        response = await admin.post(REST_ADMIN_PRUNE_CONFLICTS_PATH, json={"older_than_days": -1})
+        assert response.status_code in (400, 422)
+
+
+class TestPruneBackups:
+    async def test_snapshot_whose_primary_survives_is_pruned(self, admin, bucket_root):
+        (bucket_root / "a.txt").write_bytes(b"live")
+        snapshot = _old_file(bucket_root / "a.txt.backup")
+        response = await admin.post(
+            REST_ADMIN_PRUNE_BACKUPS_PATH, json={"older_than_days": 1, "dry_run": False}
+        )
+        assert response.json()["paths"] == [{"bucket": BUCKET, "path": "a.txt.backup"}]
+        assert not snapshot.exists()
+
+
+class TestPruneHistory:
+    async def test_reports_an_empty_store(self, admin):
+        response = await admin.post(REST_ADMIN_HISTORY_PRUNE_PATH, json={})
+        assert response.status_code == 200
+        assert response.json() == {
+            "dry_run": True,
+            "removed": 0,
+            "freed_bytes": 0,
+            "storage_bytes": 0,
+        }
+
+    async def test_malformed_bucket_is_refused(self, admin):
+        response = await admin.post(REST_ADMIN_HISTORY_PRUNE_PATH, json={"bucket": "../x"})
+        assert response.status_code == 400
+
+
+class TestAuditTrail:
+    async def _entries(self, admin) -> list[dict]:
+        return (await admin.get(REST_ADMIN_AUDIT_PATH)).json()["entries"]
+
+    async def test_admin_change_is_recorded_with_its_outcome(self, admin):
+        await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": "bob"})
+        await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": "bob"})
+        newest, oldest = (await self._entries(admin))[:2]
+        assert oldest["status"] == 201
+        assert newest["status"] == 409
+        assert newest["method"] == "POST"
+        assert newest["path"] == REST_ADMIN_CLIENTS_PATH
+        assert newest["actor_name"] == "admin"
+        assert newest["via"] == "token"
+        assert newest["address"] == "127.0.0.1"
+
+    async def test_reads_are_not_recorded(self, admin):
+        await admin.get(REST_ADMIN_CLIENTS_PATH)
+        await admin.get(REST_ADMIN_OVERVIEW_PATH)
+        assert await self._entries(admin) == []
+
+    async def test_refused_login_is_recorded_without_its_token(self, admin, anonymous):
+        await anonymous.post(REST_ADMIN_SESSION_PATH, json={"token": "hs_x_secretvalue"})
+        [entry] = await self._entries(admin)
+        assert entry["status"] == 401
+        assert entry["actor_id"] is None
+        assert entry["via"] is None
+        assert "secretvalue" not in str(entry)
+
+    async def test_console_session_is_recorded_as_such(self, admin, anonymous, test_token):
+        login = (await anonymous.post(REST_ADMIN_SESSION_PATH, json={"token": test_token})).json()
+        await anonymous.post(
+            REST_ADMIN_CLIENTS_PATH,
+            json={"name": "carol"},
+            headers={HEADER_ADMIN_CSRF: login["csrf_token"]},
+        )
+        newest = (await self._entries(admin))[0]
+        assert newest["via"] == "session"
+        assert newest["status"] == 201
+
+    async def test_admin_bucket_change_is_recorded_but_a_client_one_is_not(self, admin, anonymous):
+        _, token = get_auth_store().create_account("alice", "client", None)
+        await anonymous.post(
+            REST_BUCKETS_PREFIX,
+            json={"bucket": "alices"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert await self._entries(admin) == []
+        response = await admin.delete(f"{rest_bucket_base('alices')}?confirm=true")
+        [entry] = await self._entries(admin)
+        assert entry["status"] == response.status_code
+        assert entry["path"].startswith(rest_bucket_base("alices"))
+
+    async def test_pages_newest_first(self, admin):
+        for name in ("u1", "u2", "u3"):
+            await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": name})
+        first = (await admin.get(REST_ADMIN_AUDIT_PATH, params={"limit": 2})).json()
+        assert len(first["entries"]) == 2
+        assert first["next_before"] == first["entries"][-1]["id"]
+        rest = (
+            await admin.get(
+                REST_ADMIN_AUDIT_PATH, params={"limit": 2, "before": first["next_before"]}
+            )
+        ).json()
+        assert len(rest["entries"]) == 1
+        assert rest["next_before"] is None
+        ids = [e["id"] for e in first["entries"] + rest["entries"]]
+        assert ids == sorted(ids, reverse=True)
+
+    async def test_trail_is_bounded(self, admin, monkeypatch):
+        from hsync_server.auth_store import audit
+
+        monkeypatch.setattr(audit, "AUDIT_MAX_ROWS", 2)
+        for name in ("u1", "u2", "u3"):
+            await admin.post(REST_ADMIN_CLIENTS_PATH, json={"name": name})
+        assert len(await self._entries(admin)) == 2

@@ -19,6 +19,8 @@ diagrams are in `../docs/internal/architecture.md`.
 | Members / presence | `hsync_server/api/members.py::grant_member`, `hsync_server/api/presence.py::get_presence` | membership, owner transfer, connected/total counts |
 | Admin | `hsync_server/api/admin.py::admin_router` | accounts, buckets, history; admin role only |
 | Console session | `hsync_server/api/admin_session.py::create_session`, `::get_session`, `::delete_session` | admin token → session cookie for the web console (ADR-0067) |
+| Operator views | `hsync_server/api/admin_server.py::get_overview`, `::get_config`, `::list_connections`, `::close_connection`, `::list_audit` | overview, redacted config, live WS sessions, audit trail; on `admin_router` |
+| Maintenance | `hsync_server/api/admin_server.py::prune_conflicts`, `::prune_backups`, `::prune_history` | remote form of `admin maintenance` / `admin history prune`; dry run unless the body says otherwise |
 | Health / time | `hsync_server/api/health.py::root`, `hsync_server/api/health.py::get_time` | unauthenticated readiness/throughput probe and time authority |
 | Shared helpers | `hsync_server/api/paths.py`, `hsync_server/api/limits.py`, `hsync_server/api/fs_metadata.py`, `hsync_server/api/http_utils.py`, `hsync_server/api/files/version_publish.py::record_published_version` | confinement, admission guards, permission wrappers, post-publish bookkeeping |
 
