@@ -21,7 +21,12 @@ from hsync_common.time_utils import to_iso
 from loguru import logger as log
 
 from hsync_server.api.admin_models import BucketDeleted
-from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.authz import (
+    charge_unavailable_bucket,
+    check_bucket_access,
+    has_bucket_access,
+    refuse_bucket_probe,
+)
 from hsync_server.auth import AuthContext, require_admin, verify_api_key
 from hsync_server.bucket_provisioning import create_bucket as _create_bucket
 from hsync_server.bucket_provisioning import delete_bucket as _delete_bucket
@@ -67,11 +72,17 @@ async def create_bucket(
 ) -> JSONResponse:
     """Create a new bucket. The creator becomes the owner.
 
-    Returns 409 if the bucket name is already taken (directory exists).
+    Returns 409 if the bucket name is already taken: ``bucket_exists`` when the
+    caller may use the bucket, ``bucket_unavailable`` when another account
+    holds it. The latter is charged to the account's
+    ``HSYNC_RATE_LIMIT_BUCKET_PROBE`` budget; once it is spent every creation
+    answers 429 until it refills, so the answers stop telling taken names from
+    free ones.
     Returns 403 if the caller already owns ``max_buckets_per_account`` buckets
     (per-account bucket quota; the upload that would create a bucket enforces
     the same cap).
     """
+    refuse_bucket_probe(ctx)
     # The quota decision lives in the shared provisioning path, so both
     # self-service entry points enforce it; the body below stays the documented
     # shape (the desktop probe reads the limit from it).
@@ -92,11 +103,22 @@ async def create_bucket(
             },
         )
     except ConflictError:
+        if has_bucket_access(bucket, ctx):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "info": "Bucket already exists",
+                    "bucket": bucket,
+                    "reason": "bucket_exists",
+                },
+            )
+        charge_unavailable_bucket(ctx)
         return JSONResponse(
             status_code=409,
             content={
-                "info": "Bucket already exists",
+                "info": "Bucket name is not available",
                 "bucket": bucket,
+                "reason": "bucket_unavailable",
             },
         )
 

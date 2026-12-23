@@ -269,6 +269,8 @@ export const de: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Diese Konsole unter /admin bereitstellen.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Budget für fehlgeschlagene Anmeldungen",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Erlaubte fehlgeschlagene Token-Prüfungen pro Client-Netzwerk, z. B. 30/minute. Gültige Tokens zählen nie.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Budget für abgelehnte Bucket-Namen",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Bucket-Namen, die einem Konto abgelehnt werden dürfen, weil ein anderes Konto sie besitzt, z. B. 10/hour. Danach müssen die Bucket-Erstellungen des Kontos warten.",
   "setting.HSYNC_SSL_ENABLED": "Integriertes TLS",
   "setting.HSYNC_SSL_ENABLED.help": "HTTPS und WSS mit dem eigenen Zertifikat des Servers bereitstellen.",
   "setting.HSYNC_SSL_CERTFILE": "Zertifikatsdatei",

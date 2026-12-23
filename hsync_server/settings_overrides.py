@@ -104,6 +104,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "admin_allowed_networks": _fixed("security"),
     "webui_enabled": _fixed("security"),
     "rate_limit_auth": _fixed("security"),
+    "rate_limit_bucket_probe": _fixed("security"),
     # TLS
     "ssl_enabled": _fixed("tls"),
     "ssl_certfile": _fixed("tls"),

@@ -269,6 +269,8 @@ export const nl: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Deze console aanbieden onder /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Budget voor mislukte aanmeldingen",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Toegestane mislukte tokencontroles per clientnetwerk, zoals 30/minute. Geldige tokens tellen nooit mee.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Budget voor geweigerde bucketnamen",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Bucketnamen die een account geweigerd mogen worden omdat een ander account ze bezit, bijv. 10/hour. Daarna wachten de bucketaanmaken van het account.",
   "setting.HSYNC_SSL_ENABLED": "Ingebouwde TLS",
   "setting.HSYNC_SSL_ENABLED.help": "HTTPS en WSS aanbieden met het eigen certificaat van de server.",
   "setting.HSYNC_SSL_CERTFILE": "Certificaatbestand",

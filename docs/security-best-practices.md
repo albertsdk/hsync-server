@@ -285,6 +285,7 @@ The defaults suit most deployments; adjust them to your workload:
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | 1000/min | High-traffic read-heavy workloads |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | 10/sec | High-frequency file change events |
 | `HSYNC_RATE_LIMIT_AUTH` | 30/min | Many clients behind one public address (NAT) reconnecting at the same moment |
+| `HSYNC_RATE_LIMIT_BUCKET_PROBE` | 10/hour | Users who often pick bucket names another account already holds |
 
 Limits are counted per client network: an IPv4 address, or a whole IPv6 `/64`.
 The `/64`s of one IPv6 `/48` share an aggregate token-verification budget of 16
@@ -295,6 +296,13 @@ an unknown account or a wrong secret. A valid token costs nothing, so connected
 clients are unaffected, even behind a shared NAT or IPv6 `/64`. Past the budget,
 further failures get `429` over REST and a `1013` close over WebSocket until it
 refills; a valid token is still accepted.
+
+`HSYNC_RATE_LIMIT_BUCKET_PROBE` is counted per account. Bucket names are
+global, so creating a bucket tells the caller whether a name is taken; a free
+name costs a bucket of the caller's quota, a taken one nothing. Each refusal
+for a name another account holds is charged, and past the budget every bucket
+creation from the account gets `429` until it refills, so an account cannot
+map the names of other tenants' buckets.
 
 The `/health?size=` throughput probe is limited to 10 per minute per client
 network; a client sends it only at start-up and after a reconnect.

@@ -269,6 +269,8 @@ export const pl: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Udostępniaj tę konsolę pod /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Limit nieudanych logowań",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Dozwolone nieudane weryfikacje tokenu na sieć klienta, np. 30/minute. Prawidłowe tokeny nigdy nie są liczone.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Limit odrzuconych nazw bucketów",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Nazwy bucketów, które konto może mieć odrzucone, bo należą do innego konta, np. 10/hour. Po przekroczeniu tworzenie bucketów przez konto czeka.",
   "setting.HSYNC_SSL_ENABLED": "Wbudowany TLS",
   "setting.HSYNC_SSL_ENABLED.help": "Udostępniaj HTTPS i WSS z własnym certyfikatem serwera.",
   "setting.HSYNC_SSL_CERTFILE": "Plik certyfikatu",

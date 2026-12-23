@@ -32,7 +32,7 @@ server-local choices too small for an ADR.
 - **External-surface hardening.**
   - Symlink confinement is decided per target *shape*: `..` after a name component is refused (an intermediate directory could be swapped for a link later); renames check the links they rebase.
   - Failed token verifications are budgeted per client network (valid tokens are never refused); pending WS handshakes hold their own slot pool; per-IP keys collapse IPv6 to `/64`.
-  - Tenant isolation: optional per-account storage quota (403, not 507, because clients retry 5xx), history eviction from the largest bucket first, per-account delta token shares (refusal body, not 5xx, so the client falls back).
+  - Tenant isolation: optional per-account storage quota (403, not 507, because clients retry 5xx), history eviction from the largest bucket first, per-account delta token shares (refusal body, not 5xx, so the client falls back). Bucket names are global, so creation answers whether a name is taken: `409 bucket_exists` for a bucket the caller may use, `409 bucket_unavailable` for a foreign one, charged per account to `HSYNC_RATE_LIMIT_BUCKET_PROBE` (`hsync_server/rate_limiter.py::BucketProbeLimiter`); a spent budget answers 429 to every creation, POST and upload auto-create alike (`hsync_server/api/authz.py::ensure_bucket_access`), so free and taken names look the same.
   - `/metrics` is admin-only; admin tokens can be restricted to CIDR networks.
   - The global bucket namespace lets `POST /buckets` (409) reveal that a name exists. Accepted: names are not secrets, and a per-account namespace would change the contract.
 

@@ -308,6 +308,9 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
     from hsync_server.rate_limiter import limiter as _request_limiter
 
     _request_limiter.reset()
+    from hsync_server.rate_limiter import bucket_probe_limiter as _bucket_probe_limiter
+
+    _bucket_probe_limiter.reset()
     from hsync_common.models.sqlstore import reset_state_db_cache as _reset_state_db
 
     _reset_state_db()

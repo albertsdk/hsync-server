@@ -72,7 +72,18 @@ header: see [Admin console session](#admin-console-session).
 
 `POST /buckets` returns `409` when the bucket name already exists, and `403`
 when the caller already owns `HSYNC_MAX_BUCKETS_PER_ACCOUNT` buckets (default
-`100`; `0` = unlimited).
+`100`; `0` = unlimited). The `409` body names the case in `reason`:
+`bucket_exists` when the caller may use the bucket, `bucket_unavailable` when
+another account holds it.
+
+Bucket names are global, so a creation necessarily says whether a name is
+taken, while every other route answers `404` for a missing and a foreign
+bucket alike. Each `bucket_unavailable` refusal, and each upload that reaches a
+foreign bucket, is charged to the account's `HSYNC_RATE_LIMIT_BUCKET_PROBE`
+budget (default `10/hour`). Once it is spent, every bucket creation from the
+account (`POST /buckets` or an upload to a bucket it cannot use, a free name
+included) answers `429` `HSYNC-1012` with `Retry-After` until it refills; its
+own buckets keep working.
 
 `DELETE /buckets/{bucket}` removes the files, the memberships and the bucket's
 sync history (causal versions and deletion markers). A bucket created later
@@ -758,7 +769,8 @@ the raw answer), with any count it mentions alongside:
 | `builtin_admin` | 409 | The built-in admin is deleted or made a client |
 | `owns_buckets` | 409 | The account owns buckets (`owned`) and `cascade` is not set |
 | `name_taken` | 409 | An account with that name exists |
-| `bucket_exists` | 409 | A bucket with that name exists |
+| `bucket_exists` | 409 | A bucket with that name exists (and, on `POST /buckets`, the caller may use it) |
+| `bucket_unavailable` | 409 | `POST /buckets`: another account holds that bucket name |
 | `target_disabled` | 409 | The target account is disabled |
 | `already_owner`, `already_member` | 409 | The target already has that membership |
 | `owner_not_revocable` | 409 | The owner's membership is revoked without a transfer |
@@ -809,6 +821,7 @@ Admission refusals, returned before the request is processed:
 | `HSYNC-1008` | 503 | Too many downloads in flight (`HSYNC_MAX_CONCURRENT_DOWNLOADS`); retry after `Retry-After` |
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
 | `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` failed token verifications; retry after `Retry-After` |
+| `HSYNC-1012` | 429 | The account spent its `HSYNC_RATE_LIMIT_BUCKET_PROBE` budget of bucket names held by other accounts; bucket creation waits for `Retry-After` |
 
 The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 `HSYNC-1007` respectively.

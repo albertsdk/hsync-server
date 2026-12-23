@@ -270,6 +270,8 @@ export const pt: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Servir este console em /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Limite de logins com falha",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Verificações de token com falha permitidas por rede de cliente, como 30/minute. Tokens válidos nunca contam.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Limite de nomes de bucket recusados",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Nomes de bucket que podem ser recusados a uma conta por pertencerem a outra conta, p. ex. 10/hour. Acima do limite, as criações de buckets da conta aguardam.",
   "setting.HSYNC_SSL_ENABLED": "TLS integrado",
   "setting.HSYNC_SSL_ENABLED.help": "Servir HTTPS e WSS com o certificado do próprio servidor.",
   "setting.HSYNC_SSL_CERTFILE": "Arquivo do certificado",

@@ -275,6 +275,8 @@ export const en = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Serve this console under /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Failed sign-in budget",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Failed token checks allowed per client network, such as 30/minute. Valid tokens are never counted.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Refused bucket names budget",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Bucket names an account may be refused because another account holds them, such as 10/hour. Past it, the account's bucket creations wait.",
   "setting.HSYNC_SSL_ENABLED": "Built-in TLS",
   "setting.HSYNC_SSL_ENABLED.help": "Serve HTTPS and WSS with the server's own certificate.",
   "setting.HSYNC_SSL_CERTFILE": "Certificate file",

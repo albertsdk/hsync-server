@@ -270,6 +270,8 @@ export const zh: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "在 /admin 下提供本控制台。",
   "setting.HSYNC_RATE_LIMIT_AUTH": "登录失败额度",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "每个客户端网络允许的令牌校验失败次数，例如 30/minute。有效令牌从不计入。",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "被拒绝的存储桶名称额度",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "因名称属于其他账户而可拒绝某账户的存储桶名称数量，例如 10/hour。超出后，该账户的存储桶创建需等待。",
   "setting.HSYNC_SSL_ENABLED": "内置 TLS",
   "setting.HSYNC_SSL_ENABLED.help": "使用服务器自己的证书提供 HTTPS 和 WSS。",
   "setting.HSYNC_SSL_CERTFILE": "证书文件",

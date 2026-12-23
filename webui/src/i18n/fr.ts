@@ -269,6 +269,8 @@ export const fr: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Servir cette console sous /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Budget de connexions échouées",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Vérifications de jeton échouées autorisées par réseau client, par ex. 30/minute. Les jetons valides ne sont jamais comptés.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Budget de noms de bucket refusés",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Noms de bucket qui peuvent être refusés à un compte parce qu'un autre compte les détient, par ex. 10/hour. Au-delà, les créations de buckets du compte attendent.",
   "setting.HSYNC_SSL_ENABLED": "TLS intégré",
   "setting.HSYNC_SSL_ENABLED.help": "Servir HTTPS et WSS avec le certificat du serveur.",
   "setting.HSYNC_SSL_CERTFILE": "Fichier de certificat",

@@ -302,3 +302,19 @@ class AuthRateLimitedError(_RetryableAdmissionError):
 
     error_code = "HSYNC-1011"
     default_message = "Too many authentication attempts"
+
+
+class BucketProbeLimitedError(_RetryableAdmissionError):
+    """The account spent its budget of refused bucket names.
+
+    A bucket name is global, so creating one tells the caller whether another
+    account holds it; every other route answers 404 for both cases. Each name
+    refused because it belongs to someone else is charged, and past the budget
+    every creation from the account is refused (a free name included), so the
+    answer no longer says which names exist. Raised by
+    ``hsync_server.api.authz.refuse_bucket_probe`` from
+    ``hsync_server.rate_limiter.bucket_probe_limiter``.
+    """
+
+    error_code = "HSYNC-1012"
+    default_message = "Too many unavailable bucket names"

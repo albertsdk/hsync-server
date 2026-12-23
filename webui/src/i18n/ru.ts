@@ -269,6 +269,8 @@ export const ru: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "Обслуживать эту консоль по адресу /admin.",
   "setting.HSYNC_RATE_LIMIT_AUTH": "Лимит неудачных входов",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "Допустимое число неудачных проверок токена на сеть клиента, например 30/minute. Действительные токены не учитываются.",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "Лимит отклонённых имён бакетов",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "Имена бакетов, в которых учётной записи можно отказать, потому что ими владеет другая учётная запись, например 10/hour. После исчерпания создание бакетов этой учётной записью ждёт.",
   "setting.HSYNC_SSL_ENABLED": "Встроенный TLS",
   "setting.HSYNC_SSL_ENABLED.help": "Обслуживать HTTPS и WSS с собственным сертификатом сервера.",
   "setting.HSYNC_SSL_CERTFILE": "Файл сертификата",

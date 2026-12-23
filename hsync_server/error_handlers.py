@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .exceptions import (
     AuthenticationError,
     AuthRateLimitedError,
+    BucketProbeLimitedError,
     BucketQuotaExceededError,
     ConflictError,
     ConflictLostError,
@@ -53,6 +54,7 @@ EXCEPTION_STATUS_CODES: dict[type, int] = {
     ConflictLostError: status.HTTP_409_CONFLICT,
     InsufficientStorageError: status.HTTP_507_INSUFFICIENT_STORAGE,
     AuthRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    BucketProbeLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     FileOperationError: status.HTTP_500_INTERNAL_SERVER_ERROR,
     HSyncError: status.HTTP_500_INTERNAL_SERVER_ERROR,
 }

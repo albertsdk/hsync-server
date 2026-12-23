@@ -370,6 +370,13 @@ class Settings(BaseSettings):
             "attempts are refused; valid tokens cost nothing"
         ),
     )
+    rate_limit_bucket_probe: str = Field(
+        default="10/hour",
+        description=(
+            "Bucket names an account may be refused because another account "
+            "holds them; past it every bucket creation from the account waits"
+        ),
+    )
     admin_allowed_networks: str = Field(
         default="",
         description=(
@@ -476,7 +483,9 @@ class Settings(BaseSettings):
         """Same size grammar as ``HSYNC_MIN_FREE_DISK_SPACE``; empty means unlimited."""
         return _size_setting("HSYNC_MAX_STORAGE_PER_ACCOUNT", v, 0)
 
-    @field_validator("rate_limit_auth", "rate_limit_ws_messages", mode="after")
+    @field_validator(
+        "rate_limit_auth", "rate_limit_bucket_probe", "rate_limit_ws_messages", mode="after"
+    )
     @classmethod
     def validate_simple_rate(cls, v: str, info: ValidationInfo) -> str:
         """Reject a malformed rate at load time instead of on first use."""
@@ -809,6 +818,11 @@ def get_max_storage_per_account() -> int:
 def get_rate_limit_auth() -> str:
     """Full token verifications allowed per client network (late binding)."""
     return get_settings().rate_limit_auth
+
+
+def get_rate_limit_bucket_probe() -> str:
+    """Refused bucket names allowed per account (late binding)."""
+    return get_settings().rate_limit_bucket_probe
 
 
 def get_admin_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:

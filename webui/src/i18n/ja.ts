@@ -269,6 +269,8 @@ export const ja: Dictionary = {
   "setting.HSYNC_WEBUI_ENABLED.help": "このコンソールを /admin で提供します。",
   "setting.HSYNC_RATE_LIMIT_AUTH": "サインイン失敗の上限",
   "setting.HSYNC_RATE_LIMIT_AUTH.help": "クライアントネットワークごとに許可するトークン検証の失敗回数。例: 30/minute。有効なトークンは数えません。",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE": "拒否されたバケット名の上限",
+  "setting.HSYNC_RATE_LIMIT_BUCKET_PROBE.help": "別のアカウントが所有しているためにアカウントが拒否されてよいバケット名の数（例: 10/hour）。超えると、そのアカウントのバケット作成は待機します。",
   "setting.HSYNC_SSL_ENABLED": "組み込み TLS",
   "setting.HSYNC_SSL_ENABLED.help": "サーバー独自の証明書で HTTPS と WSS を提供します。",
   "setting.HSYNC_SSL_CERTFILE": "証明書ファイル",
