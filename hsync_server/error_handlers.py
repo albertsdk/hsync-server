@@ -10,9 +10,12 @@ This module provides:
 - Mapping from custom exceptions to HTTP status codes
 """
 
+from typing import Any
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from hsync_common.disk import is_disk_full
 from hsync_common.text import safe_json_for_log
 from loguru import logger as log
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -91,6 +94,8 @@ async def hsync_exception_handler(_request: Request, exc: HSyncError) -> JSONRes
         JSONResponse with error details.
     """
     status_code = get_status_code_for_exception(exc)
+    if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR and is_disk_full(exc):
+        return _insufficient_storage_response(exc.details)
 
     if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
         log.error(f"{exc.error_code}: {exc.message}", exc_info=True)
@@ -101,6 +106,26 @@ async def hsync_exception_handler(_request: Request, exc: HSyncError) -> JSONRes
         status_code=status_code,
         content=exc.to_dict(),
         headers=retry_after_headers(exc),
+    )
+
+
+def _insufficient_storage_response(
+    details: dict[str, Any] | None = None, headers: dict[str, str] | None = None
+) -> JSONResponse:
+    """507 ``HSYNC-4004`` for a write the disk could not hold.
+
+    The free-space guard refuses a write it can foresee; this is the same
+    answer for one that fills the disk midway (ENOSPC, a quota, a full SQLite
+    database), so a client sees one storage condition instead of a generic
+    failure. Only a would-be 5xx is mapped: a refusal with its own 4xx meaning
+    keeps it.
+    """
+    refusal = InsufficientStorageError(details=details)
+    log.error(f"{refusal.error_code}: {refusal.message} (the disk filled during a write)")
+    return JSONResponse(
+        status_code=status.HTTP_507_INSUFFICIENT_STORAGE,
+        content=refusal.to_dict(),
+        headers=headers,
     )
 
 
@@ -201,11 +226,14 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
     # Retrieve the request ID that RequestIdMiddleware stashed on request.state
     request_id = getattr(request.state, "request_id", None)
 
-    log.error(f"Unhandled exception (request_id={request_id}): {exc}", exc_info=True)
-
     headers = {}
     if request_id:
         headers["X-Request-ID"] = request_id
+
+    if is_disk_full(exc):
+        return _insufficient_storage_response(headers=headers)
+
+    log.error(f"Unhandled exception (request_id={request_id}): {exc}", exc_info=True)
 
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -722,7 +722,7 @@ vector_clocks); both sides use the intersection.
 | 422 | Unprocessable Entity - Request body validation failed |
 | 429 | Too Many Requests - Rate limit exceeded, including the failed-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
 | 500 | Internal Server Error |
-| 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply |
+| 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply, or the storage filled during any write (full disk, exhausted quota, full state database) |
 
 ### Error Response Format
 
@@ -840,7 +840,7 @@ The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 | `HSYNC-4000` | Generic file operation failure |
 | `HSYNC-4001` | File upload failed |
 | `HSYNC-4003` | File deletion failed |
-| `HSYNC-4004` | Insufficient storage space on server |
+| `HSYNC-4004` | Insufficient storage space on server, foreseen before a write or met during one |
 | `HSYNC-4005` | Upload causally dominated by the stored version (stale) |
 | `HSYNC-4006` | Upload lost the deterministic tie-break; content preserved as conflicted copy |
 
