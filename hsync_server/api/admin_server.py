@@ -47,6 +47,7 @@ from hsync_server.api.admin import StoreDep, admin_router
 from hsync_server.api.authz import bucket_path
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.responses import not_found_response
+from hsync_server.audit import note
 from hsync_server.config import (
     Settings,
     env_name,
@@ -107,7 +108,7 @@ class Activity(BaseModel):
 class AccountCounts(BaseModel):
     total: int
     active: int
-    admins: int
+    admins: int = Field(..., description="Active admin accounts")
 
 
 class Overview(BaseModel):
@@ -181,6 +182,9 @@ class AuditEntry(BaseModel):
     via: str | None = Field(None, description="'token' or 'session'; null when unauthenticated")
     method: str
     path: str
+    detail: str | None = Field(
+        None, description="What the body asked, without secrets (dry run, settings named)"
+    )
     status: int
     address: str
 
@@ -244,7 +248,7 @@ def _disk_info() -> DiskInfo | None:
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def get_overview(request: Request, response: Response, store: StoreDep) -> Overview:
     """Server health at a glance: version, uptime, TLS, disk, counts."""
-    accounts = store.list_accounts()
+    accounts = await to_thread(store.list_accounts)
     buckets = await to_thread(store.list_all_buckets)
     started = server_info.started_at()
     certificate = server_info.served_certificate()
@@ -261,7 +265,7 @@ async def get_overview(request: Request, response: Response, store: StoreDep) ->
         accounts=AccountCounts(
             total=len(accounts),
             active=sum(1 for a in accounts if a.status == "active"),
-            admins=sum(1 for a in accounts if a.role == "admin"),
+            admins=sum(1 for a in accounts if a.role == "admin" and a.status == "active"),
         ),
         buckets=len(buckets),
         connections=len(bucket_manager.connections()),
@@ -384,6 +388,7 @@ async def update_config(request: Request, response: Response, update: ConfigUpda
     The values are stored in ``<state_dir>/settings.json``. Live settings apply
     at once, the others at the next start.
     """
+    note(request, settings=",".join(sorted(update.values)))
     return await to_thread(_apply_update, update.values)
 
 
@@ -497,7 +502,7 @@ async def list_connections(request: Request, response: Response) -> list[Connect
 async def close_connection(request: Request, bucket: str, cid: str) -> Response:
     """Close one session; the client reconnects (disable the account to keep it out)."""
     if not bucket_manager.close_connection(bucket, cid):
-        return not_found_response("Connection not found.")
+        return not_found_response("Connection not found.", "connection_not_found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -522,10 +527,18 @@ def _relative(root: Path, path: Path) -> PrunedPath:
     return PrunedPath(bucket=bucket, path=relpath)
 
 
-async def _run_prune(prune_fn: Any, req: PruneRequest, noun: str) -> Response | PruneResult:
+async def _run_prune(
+    request: Request, prune_fn: Any, req: PruneRequest, noun: str
+) -> Response | PruneResult:
+    note(
+        request,
+        "dry run" if req.dry_run else "delete",
+        bucket=req.bucket or "*",
+        older_than_days=req.older_than_days,
+    )
     root = _prune_root(req.bucket)
     if root is None:
-        return not_found_response("Bucket not found.")
+        return not_found_response("Bucket not found.", "bucket_not_found")
     removed: list[Path] = await to_thread(
         prune_fn,
         buckets_root=root,
@@ -548,7 +561,7 @@ async def prune_conflicts(
     request: Request, response: Response, req: PruneRequest
 ) -> Response | PruneResult:
     """Delete conflicted copies older than the given age (``admin maintenance prune-conflicts``)."""
-    return await _run_prune(prune_conflicted_copies, req, "conflicted copies")
+    return await _run_prune(request, prune_conflicted_copies, req, "conflicted copies")
 
 
 @admin_router.post(REST_ADMIN_PRUNE_BACKUPS_PATH, response_model=PruneResult)
@@ -557,7 +570,7 @@ async def prune_backups(
     request: Request, response: Response, req: PruneRequest
 ) -> Response | PruneResult:
     """Delete leftover overwrite snapshots (``admin maintenance prune-backups``)."""
-    return await _run_prune(prune_orphaned_backups, req, "overwrite snapshots")
+    return await _run_prune(request, prune_orphaned_backups, req, "overwrite snapshots")
 
 
 @admin_router.post(REST_ADMIN_HISTORY_PRUNE_PATH)
@@ -566,6 +579,13 @@ async def prune_history(
     request: Request, response: Response, req: HistoryPruneRequest
 ) -> HistoryPruneResult:
     """Delete preserved versions past the retention bounds (``admin history prune``)."""
+    note(
+        request,
+        "dry run" if req.dry_run else "delete",
+        bucket=req.bucket or "*",
+        older_than_days=req.older_than_days,
+        max_bytes=req.max_bytes,
+    )
     if req.bucket is not None:
         bucket_path(req.bucket)
     bounds = bounds_with(req.older_than_days, req.max_bytes)

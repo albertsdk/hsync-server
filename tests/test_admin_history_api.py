@@ -119,7 +119,13 @@ async def test_an_empty_store_lists_nothing(admin_client, state_dir, bucket_dir)
     response = await admin_client.get(_list_url())
 
     assert response.status_code == 200
-    assert response.json() == {"bucket": BUCKET, "entries": [], "storage_bytes": 0}
+    assert response.json() == {
+        "bucket": BUCKET,
+        "entries": [],
+        "total": 0,
+        "next_cursor": None,
+        "storage_bytes": 0,
+    }
 
 
 @pytest.mark.asyncio
@@ -149,7 +155,13 @@ async def test_a_bucket_that_never_existed_lists_nothing(admin_client, state_dir
     response = await admin_client.get(_list_url("nosuchbucket"))
 
     assert response.status_code == 200
-    assert response.json() == {"bucket": "nosuchbucket", "entries": [], "storage_bytes": 0}
+    assert response.json() == {
+        "bucket": "nosuchbucket",
+        "entries": [],
+        "total": 0,
+        "next_cursor": None,
+        "storage_bytes": 0,
+    }
 
 
 @pytest.mark.asyncio
@@ -332,3 +344,36 @@ async def test_bucket_inventory_is_scanned_off_the_event_loop(admin_client, monk
     assert response.status_code == 200
     assert "buckets" in response.json()
     assert seen and seen[0] != threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_the_listing_pages_and_filters_on_the_server(
+    admin_client, state_dir, bucket_dir
+) -> None:
+    for index in range(5):
+        _capture(bucket_dir, f"docs/{index}.txt", f"v{index}".encode())
+    _capture(bucket_dir, "photos/cat.jpg", b"meow")
+
+    first = (await admin_client.get(_list_url(), params={"limit": 4})).json()
+    assert first["total"] == 6
+    assert len(first["entries"]) == 4
+    assert first["next_cursor"] is not None
+    rest = (
+        await admin_client.get(_list_url(), params={"limit": 4, "cursor": first["next_cursor"]})
+    ).json()
+    assert len(rest["entries"]) == 2
+    assert rest["next_cursor"] is None
+    ids = [e["entry_id"] for e in first["entries"] + rest["entries"]]
+    assert len(set(ids)) == 6
+
+    filtered = (await admin_client.get(_list_url(), params={"q": "CAT"})).json()
+    assert [e["path"] for e in filtered["entries"]] == ["photos/cat.jpg"]
+    assert filtered["total"] == 1
+    # The size of the whole history, whatever the filter.
+    assert filtered["storage_bytes"] == first["storage_bytes"]
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_cursor_is_refused(admin_client, state_dir, bucket_dir) -> None:
+    response = await admin_client.get(_list_url(), params={"cursor": "later"})
+    assert response.status_code == 400

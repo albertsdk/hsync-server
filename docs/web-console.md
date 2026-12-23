@@ -41,8 +41,8 @@ answers with a session cookie that JavaScript cannot read.
   or when you choose **Log out**. Activity means using the console in any of
   its tabs: the refreshes a page makes on its own do not keep an unattended
   screen signed in. Restarting the server ends every session.
-- Disabling or deleting the account, rotating its key, or removing its admin
-  role ends its sessions at the next request.
+- Disabling or deleting the account, rotating its key, making it a client, or
+  letting its key expire ends its sessions at the next request.
 - Only the account's current key signs in: during a rotation grace window the
   previous key still works for clients, not for the console.
 - Sign-in attempts share the admin rate limit; past it the form answers
@@ -52,17 +52,34 @@ answers with a session cookie that JavaScript cannot read.
 
 | Page | Tasks |
 | --- | --- |
-| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections; charts of the last hour (connections, sync requests and server errors per minute, free disk), with a table view. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, and buckets without an owner. |
-| **Accounts** | Create an account (its token is shown once), rotate a key, set or remove its expiry, disable, enable or delete an account. |
-| **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, restore a preserved version of a file, or delete the bucket with its history. |
+| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections; charts of the last hour (connections, sync requests and server errors per minute, free disk), with a table view. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, active accounts whose key has expired, buckets missing on disk or without an owner, and settings waiting for a restart. "Nothing needs your attention" appears only once every check could run; a check that fails is reported instead. |
+| **Accounts** | Create an account (its token is shown once), rotate a key, set or remove its expiry, change its role, disable, enable or delete an account. |
+| **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, browse and restore its preserved versions (filtered by path, a page at a time), or delete the bucket with its history. |
 | **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |
 | **Maintenance** | Delete old conflict copies and leftover overwrite backups, and prune preserved versions past an age or a size budget. Each action previews what it would delete first. |
-| **Audit log** | Every change made through the admin API, by whom, from where and with what result. |
+| **Audit log** | Every change made through the admin API, by whom, from where and with what result, with what the request asked (a preview or a deletion, the settings changed, the target account), never a secret. |
 | **Settings** | Every server setting, one section per page (network, security, TLS, storage, transfers, rate limits, WebSocket, logging, development; also reachable from the search, Ctrl K). Each setting shows a label and help in your language, with its `HSYNC_*` variable underneath. The filter and "only changed" search every section. Change the editable settings and save them together; see [Change settings](#change-settings). The TLS section also shows the certificate clients pin (fingerprint and expiry). Secrets are never shown. |
 
-The account you are signed in with cannot rotate its own key, be disabled or be
-deleted from the console, since each would end the session: use another admin
-account or the CLI.
+The account you are signed in with cannot rotate its own key, change its role,
+be disabled or be deleted from the console, since each would end the session:
+use another admin account or the CLI. The built-in admin can be disabled, not
+deleted or made a client. A change that would leave no active admin with a
+valid key is refused.
+
+A key expiry is **never**, **after a number of days**, or **on a date**: the
+key stops working at the end of that day, in the browser's timezone, and the
+day must be after today. Rotating a key gives the new key the expiry you choose
+in the dialog, which starts from the current key's expiry date: the new key
+never inherits an expiry on its own.
+
+A bucket **missing on disk** (its directory is gone but the server still holds
+its memberships or versions) can only be deleted: its members and preserved
+versions are listed, but a version cannot be restored without the directory.
+Deleting any bucket removes its files, memberships, sync state and preserved
+versions.
+
+Refusals appear in your language; one the console has no text for shows the
+server's English message.
 
 A maintenance preview belongs to the criteria it ran with: changing the age, the
 size budget or the bucket discards it, so a deletion always runs with the
@@ -88,7 +105,7 @@ next to a section marks its unsaved edits.
 | --- | --- |
 | **Changed** | Saved from the console. |
 | **Set in the environment** (variable icon) | Where the value comes from: the environment or the env-file sets it, and wins over the console. Change it there and restart the server. |
-| **Environment only** (lock icon) | What the setting is: critical (admin key and networks, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file), so the console never changes it. Change it in the env-file and restart. A critical setting the environment sets shows both badges. |
+| **Environment only** (lock icon) | What the setting is: critical (admin key and networks, the admin and failed-sign-in rate limits, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file), so the console never changes it. Change it in the env-file and restart. A critical setting the environment sets shows both badges. |
 | **Applies at restart** | Saved at once, in effect from the next start. |
 | **Restart pending** | Saved, but the server still runs with the value shown next to it. A banner lists these settings until you restart the server. |
 
@@ -130,3 +147,4 @@ endpoints are no longer served. The CLI and the admin API keep working.
 | The sign-in form warns that the page is not served over HTTPS | The browser would drop the `Secure` session cookie: use HTTPS, or an SSH tunnel to `localhost`. |
 | "This token is not valid" with the key from the conffile | The key was copied incompletely or with other characters: it is exactly 64 lowercase hex characters. `sudo grep '^HSYNC_ADMIN_KEY=' /etc/hsync-server/hsync-server.conf` shows it. |
 | "This token cannot open the console" | The token belongs to a client account, or it is a rotated-out key. |
+| "Too many requests from this address" | The admin rate limit (`HSYNC_RATE_LIMIT_ADMIN`, 20 requests per minute to each admin endpoint per client address) is spent. Several console tabs, or several operators behind one address, share it. Wait a minute; the limit is set only in the environment. |

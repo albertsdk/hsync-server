@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, status
+from fastapi import Depends, Request, status
 from fastapi.responses import JSONResponse
 from hsync_common.protocol.rest import (
     REST_MEMBERS_CLIENT_PATH_TEMPLATE,
@@ -38,9 +38,10 @@ from hsync_server.api.admin_models import (
 from hsync_server.api.authz import bucket_or_404
 from hsync_server.api.responses import (
     account_not_found_response,
-    conflict_response,
+    conflict_error_response,
     not_found_response,
 )
+from hsync_server.audit import note
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.auth_store import (
     AccountRow,
@@ -135,6 +136,7 @@ async def list_members(
     response_model=MemberGranted,
 )
 async def grant_member(
+    request: Request,
     bucket: str,
     req: GrantMemberRequest,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -147,6 +149,7 @@ async def grant_member(
     The owner can confirm the result via the member listing. A non-admin target
     must be an immutable ``client_id`` (see ``_resolve_member_target``).
     """
+    note(request, client_id=req.client_id, name=req.name)
     _check_owner_or_admin(bucket, ctx)
 
     target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
@@ -157,7 +160,7 @@ async def grant_member(
                 bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin")
             )
         except ConflictError as e:
-            return conflict_response(str(e))
+            return conflict_error_response(e)
         if granted:
             log.info(f"Granted membership on '{bucket}' to {target.name} (by {ctx.name})")
 
@@ -180,9 +183,9 @@ async def revoke_member(
     try:
         store.revoke_member(bucket, client_id, ctx.id, caller_is_admin=(ctx.role == "admin"))
     except TargetNotFoundError:
-        return not_found_response("Account is not a member of this bucket.")
+        return not_found_response("Account is not a member of this bucket.", "not_a_member")
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
 
     # Close WS for that account on this bucket only.
     from hsync_server.api.connection_manager import bucket_manager
@@ -198,6 +201,7 @@ async def revoke_member(
 
 @auth_router.post(rest_bucket_template(REST_OWNER_SUFFIX), response_model=OwnerChanged)
 async def transfer_or_reclaim_owner(
+    request: Request,
     bucket: str,
     req: TransferOwnerRequest,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -207,6 +211,7 @@ async def transfer_or_reclaim_owner(
     If the bucket has an owner, this transfers ownership (ex-owner stays
     member).  If the bucket has no owner (orphan), only admin can reclaim.
     """
+    note(request, client_id=req.client_id, name=req.name)
     _check_owner_or_admin(bucket, ctx)
 
     target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
@@ -229,7 +234,7 @@ async def transfer_or_reclaim_owner(
             store.transfer_owner(bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin"))
             action = "transferred"
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
 
     log.info(f"Ownership of '{bucket}' {action} to {target.name} (by {ctx.name})")
     return JSONResponse(

@@ -9,7 +9,9 @@ ended.
 API, including refused console logins, and every bucket or membership change made
 with an admin identity. It reads the identity the auth dependencies leave on the
 request state, so it sits outside routing and never authenticates anything
-itself. Bodies are never recorded: a login body carries a token.
+itself. Bodies are never recorded: a login body carries a token. A handler
+names what its body asked with :func:`note` (a dry run or a deletion, the
+settings changed, the target account), never a secret.
 
 Consumers: ``hsync_server.main`` (middleware), ``hsync_server.api.admin_server``
 (listing).
@@ -37,7 +39,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from hsync_server.auth_store import AuditRecord, get_auth_store
 from hsync_server.rate_limiter import get_request_address
 
-__all__ = ["AdminAuditMiddleware", "is_audited"]
+__all__ = ["AdminAuditMiddleware", "is_audited", "note"]
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _ADMIN_PREFIX = f"{REST_API_PREFIX}/admin/"
@@ -58,6 +60,16 @@ _ADMIN_ACTED_ROUTES = tuple(
         rest_bucket_template(REST_OWNER_SUFFIX),
     )
 )
+
+
+def note(request: Request, *words: str, **fields: object) -> None:
+    """Describe the request's body in its audit record: ``words`` then ``key=value``.
+
+    ``None`` fields are left out. Never pass a secret: the detail is shown to
+    every admin.
+    """
+    parts = [*words, *(f"{key}={value}" for key, value in fields.items() if value is not None)]
+    request.state.audit_detail = " ".join(parts)
 
 
 def is_audited(method: str, path: str, actor_role: str | None) -> bool:
@@ -109,6 +121,7 @@ class AdminAuditMiddleware:
             via=via,
             method=scope["method"],
             path=f"{path}?{query}" if query else path,
+            detail=state.get("audit_detail"),
             status=status,
             address=get_request_address(Request(scope)),
         )

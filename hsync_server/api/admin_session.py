@@ -7,7 +7,8 @@ Web admin console session endpoints (ADR-0067).
 ``POST`` exchanges an admin token for a session cookie, ``GET`` describes the
 current session (so a reloaded page recovers its CSRF token) and ``DELETE`` logs
 out. The routes live on the public router: the login carries the token in its
-body, and the other two authenticate the cookie with ``verify_session``.
+body, and the other two authenticate the cookie with ``verify_session``; a
+logout of a session that already ended only clears the cookie.
 
 Consumers: ``hsync_server.main`` (router inclusion when the console is enabled).
 """
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from hsync_common.protocol.rest import ADMIN_SESSION_COOKIE, REST_ADMIN_SESSION_PATH
 from loguru import logger as log
 from pydantic import BaseModel, Field
@@ -118,14 +119,22 @@ async def get_session(
 
 @session_router.delete(REST_ADMIN_SESSION_PATH, status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit(RATE_LIMIT_ADMIN)
-async def delete_session(
-    request: Request,
-    response: Response,
-    ctx: Annotated[AuthContext, Depends(verify_session)],
-) -> None:
-    """Log out: end the session and clear its cookie."""
-    admin_sessions.revoke(request.cookies[ADMIN_SESSION_COOKIE])
+async def delete_session(request: Request, response: Response) -> None:
+    """Log out: end the session and clear its cookie.
+
+    Idempotent: a session that already ended still gets its cookie cleared. A
+    live one must pass ``verify_session`` (network and CSRF), so another page
+    cannot end it.
+    """
+    try:
+        ctx: AuthContext | None = verify_session(request)
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+            raise
+        ctx = None
+    if ctx is not None:
+        admin_sessions.revoke(request.cookies[ADMIN_SESSION_COOKIE])
+        log.info(f"Console session closed for {ctx.name}")
     response.delete_cookie(
         ADMIN_SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict"
     )
-    log.info(f"Console session closed for {ctx.name}")

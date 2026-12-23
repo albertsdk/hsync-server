@@ -115,7 +115,7 @@ def create_bucket(
         bucket_directory.mkdir(parents=True, exist_ok=False)
     except FileExistsError:
         log.warning(f"Bucket already exists: {bucket_directory}")
-        raise ConflictError(f"Bucket '{bucket}' already exists.") from None
+        raise ConflictError(f"Bucket '{bucket}' already exists.", reason="bucket_exists") from None
 
     _adopt_root_ownership(bucket_directory)
 
@@ -141,49 +141,41 @@ def create_bucket(
     return bucket
 
 
-def delete_bucket(bucket: str, *, delete_files: bool = True) -> str:
-    """Delete a bucket: DB rows and, by default, its filesystem directory.
+def delete_bucket(bucket: str) -> str:
+    """Delete a bucket: its directory, membership, sync state and history.
 
-    Args:
-        bucket: Bucket name.
-        delete_files: When False, only the DB rows are removed (cleanup of
-            "ghost" buckets whose directory no longer exists on disk). The
-            REST endpoint always uses the default ``True``.
+    A bucket whose directory is missing on disk (a "ghost") is deleted the same
+    way: whatever the server still holds for it goes.
 
     Returns:
         The deleted bucket's name.
 
     Raises:
         InvalidBucketNameError: The bucket name is invalid.
-        BucketNotFoundError: ``delete_files`` is True and no directory exists
-            for the bucket (checked before and, on removal failure, after, so a
-            concurrent delete that wins the race is a 404 rather than a 500).
-        DeleteError: The directory could not be removed.
+        BucketNotFoundError: The server holds nothing for the bucket, or a
+            concurrent delete removed its directory first.
+        DeleteError: The bucket could not be removed.
     """
     if not is_valid_bucket_name(bucket):
         raise InvalidBucketNameError(details={"bucket": bucket})
 
     bucket_dir = Path(get_buckets_path()) / bucket
-    if delete_files and not bucket_dir.exists():
+    was_on_disk = bucket_dir.exists()
+    store = get_auth_store()
+    try:
+        found = store.delete_bucket(bucket)
+    except OSError as e:
+        # Another delete can win the race (the REST endpoint yields while this
+        # runs on a worker thread): a directory gone meanwhile is a 404.
+        if was_on_disk and not bucket_dir.exists():
+            raise BucketNotFoundError(details={"bucket": bucket}) from None
+        log.error(f"Failed to delete bucket {bucket}: {e}", exc_info=True)
+        raise DeleteError(
+            message=f"Failed to delete bucket: {bucket}",
+            details={"bucket": bucket, "reason": type(e).__name__},
+        ) from None
+    if not found:
         raise BucketNotFoundError(details={"bucket": bucket})
 
-    store = get_auth_store()
-    if delete_files:
-        try:
-            store.delete_bucket(bucket)
-        except OSError as e:
-            # Another delete can win the race after the exists() check above
-            # (the REST endpoint yields while this runs on a worker thread):
-            # a now-missing directory is a 404, not a server error.
-            if not bucket_dir.exists():
-                raise BucketNotFoundError(details={"bucket": bucket}) from None
-            log.error(f"Failed to delete bucket {bucket}: {e}", exc_info=True)
-            raise DeleteError(
-                message=f"Failed to delete bucket: {bucket}",
-                details={"bucket": bucket, "reason": type(e).__name__},
-            ) from None
-    else:
-        store.delete_bucket_db(bucket)
-
-    log.info(f'Bucket: "{bucket}" deleted (files={"yes" if delete_files else "db-only"})')
+    log.info(f'Bucket: "{bucket}" deleted')
     return bucket

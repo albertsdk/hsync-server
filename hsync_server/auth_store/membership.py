@@ -123,13 +123,13 @@ class MembershipMixin(AuthStoreBase):
     def _assert_target_grantable(self, target: AccountRow, caller_id: str, action: str) -> None:
         """Raise ConflictError if *target* is disabled or is the caller itself."""
         if target.status != "active":
-            raise ConflictError("Target account is disabled.")
+            raise ConflictError("Target account is disabled.", reason="target_disabled")
         self._assert_not_self(target, caller_id, action)
 
     def _assert_not_self(self, target: AccountRow, caller_id: str, action: str) -> None:
         """Raise ConflictError when the caller names itself as the target."""
         if target.id == caller_id:
-            raise ConflictError(f"Cannot {action} to self.")
+            raise ConflictError(f"Cannot {action} to self.", reason="self_action")
 
     def _upsert_owner(self, bucket: str, account_id: str) -> None:
         """Insert/update the owner row for *bucket* (inside an open transaction)."""
@@ -170,9 +170,11 @@ class MembershipMixin(AuthStoreBase):
 
             target_role = self.get_member_role(bucket, target.id)
             if target_role == "owner":
-                raise ConflictError("Target is already the owner. Use transfer instead.")
+                raise ConflictError(
+                    "Target is already the owner. Use transfer instead.", reason="already_owner"
+                )
             if target_role == "member":
-                raise ConflictError("Target is already a member.")
+                raise ConflictError("Target is already a member.", reason="already_member")
 
             self.conn.execute(
                 "INSERT INTO bucket_members (bucket, client_id, role) VALUES (?, ?, 'member')",
@@ -197,7 +199,10 @@ class MembershipMixin(AuthStoreBase):
             if target_role is None:
                 raise TargetNotFoundError("Account is not a member of this bucket.")
             if target_role == "owner":
-                raise ConflictError("Cannot revoke the owner. Transfer ownership first.")
+                raise ConflictError(
+                    "Cannot revoke the owner. Transfer ownership first.",
+                    reason="owner_not_revocable",
+                )
 
             self.conn.execute(
                 "DELETE FROM bucket_members WHERE bucket = ? AND client_id = ?",
@@ -227,7 +232,7 @@ class MembershipMixin(AuthStoreBase):
 
                 current_owner = self.get_owner(bucket)
                 if current_owner is not None and current_owner.id == target.id:
-                    raise ConflictError("Target is already the owner.")
+                    raise ConflictError("Target is already the owner.", reason="already_owner")
 
                 if current_owner is not None:
                     self.conn.execute(
@@ -244,7 +249,7 @@ class MembershipMixin(AuthStoreBase):
         if not caller_is_admin:
             raise ForbiddenError("Only admin can reclaim orphan buckets.")
         if target.status != "active":
-            raise ConflictError("Target account is disabled.")
+            raise ConflictError("Target account is disabled.", reason="target_disabled")
 
         with self._lock:
             existing = self.conn.execute(
@@ -252,10 +257,14 @@ class MembershipMixin(AuthStoreBase):
                 (bucket,),
             ).fetchone()
             if existing is not None:
-                raise ConflictError("Bucket already has an owner. Use transfer instead.")
+                raise ConflictError(
+                    "Bucket already has an owner. Use transfer instead.", reason="has_owner"
+                )
 
             try:
                 with sqlite_transaction(self.conn):
                     self._upsert_owner(bucket, target.id)
             except sqlite3.IntegrityError:
-                raise ConflictError("Concurrent ownership change.") from None
+                raise ConflictError(
+                    "Concurrent ownership change.", reason="concurrent_change"
+                ) from None

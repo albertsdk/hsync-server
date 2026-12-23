@@ -56,6 +56,7 @@ __all__ = [
     "entries",
     "entry",
     "prune",
+    "purge_bucket",
     "storage_bytes",
 ]
 
@@ -217,6 +218,20 @@ def entries(bucket: str) -> list[HistoryItem]:
     ]
     items.sort(key=lambda item: (item.entry["recorded_at"], item.entry_id), reverse=True)
     return items
+
+
+def purge_bucket(bucket: str) -> None:
+    """Remove every preserved version of *bucket*, as its deletion requires.
+
+    Raises:
+        OSError: the bucket's history directory could not be removed.
+    """
+    try:
+        directory = history_bucket_dir(_root(), bucket)
+    except ValueError:
+        return
+    if directory.is_dir():
+        shutil.rmtree(directory)
 
 
 def storage_bytes(bucket: str | None = None) -> int:

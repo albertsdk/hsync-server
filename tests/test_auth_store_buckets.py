@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -65,15 +66,38 @@ def test_inventory_merges_disk_membership_and_ghosts(store, buckets_root):
     assert ".hidden" not in inventory
 
 
-def test_ghost_cleanup_removes_membership_rows_only(store, buckets_root):
+def test_a_ghost_bucket_is_deleted_like_any_other(store, buckets_root):
     owner = _account(store, "owner")
     store.set_owner_on_create("ghost", owner.id)
     (buckets_root / BUCKET).mkdir()
 
-    store.delete_bucket_db("ghost")
+    assert store.delete_bucket("ghost") is True
 
     assert store.get_members("ghost") == []
     assert [item["name"] for item in store.list_all_buckets()] == [BUCKET]
+
+
+def test_deleting_an_unknown_bucket_reports_it(store, buckets_root):
+    assert store.delete_bucket("nowhere") is False
+
+
+def test_delete_drops_the_preserved_history(store, buckets_root):
+    from hsync_server import history
+
+    owner = _account(store, "owner")
+    store.set_owner_on_create(BUCKET, owner.id)
+    bucket_dir = buckets_root / BUCKET
+    bucket_dir.mkdir()
+    victim = bucket_dir / "kept.txt"
+    victim.write_text("old bytes", encoding="utf-8")
+    assert history.capture_file(BUCKET, str(victim), bucket_dir=str(bucket_dir), reason="delete")
+    assert history.entries(BUCKET)
+
+    store.delete_bucket(BUCKET)
+
+    # A bucket re-created under the same name must not inherit the old versions.
+    assert history.entries(BUCKET) == []
+    assert BUCKET not in history.buckets()
 
 
 def test_full_delete_removes_the_directory(store, buckets_root):
@@ -126,12 +150,13 @@ def test_delete_drops_the_bucket_state_db(store, buckets_root):
     _assert_bucket_state_is_fresh(BUCKET, old)
 
 
-def test_ghost_cleanup_also_drops_the_bucket_state(store, buckets_root):
+def test_ghost_delete_also_drops_the_bucket_state(store, buckets_root):
     owner = _account(store, "owner")
     store.set_owner_on_create(BUCKET, owner.id)
     old = _seed_bucket_state(buckets_root, BUCKET)
+    shutil.rmtree(buckets_root / BUCKET)
 
-    store.delete_bucket_db(BUCKET)
+    store.delete_bucket(BUCKET)
 
     _assert_bucket_state_is_fresh(BUCKET, old)
 
@@ -186,10 +211,19 @@ def test_cascading_account_delete_drops_owned_bucket_state(store, buckets_root):
     store.set_owner_on_create(BUCKET, owner.id)
     old = _seed_bucket_state(buckets_root, BUCKET)
 
+    victim = buckets_root / BUCKET / "kept.txt"
+    victim.write_text("old bytes", encoding="utf-8")
+    from hsync_server import history
+
+    assert history.capture_file(
+        BUCKET, str(victim), bucket_dir=str(buckets_root / BUCKET), reason="delete"
+    )
+
     store.delete_account(owner.id, cascade=True)
 
     assert not (buckets_root / BUCKET).exists()
     _assert_bucket_state_is_fresh(BUCKET, old)
+    assert history.entries(BUCKET) == []
 
 
 def test_cascade_purges_every_owned_bucket_even_after_a_failure(store, buckets_root, monkeypatch):

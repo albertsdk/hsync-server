@@ -148,10 +148,28 @@ class ForbiddenError(HSyncError):
 
 
 class ConflictError(HSyncError):
-    """The operation conflicts with existing state."""
+    """The operation conflicts with existing state.
+
+    *reason* is a stable slug put in ``details["reason"]``: the web console
+    translates the refusal from it, the English message stays for the CLI.
+    """
 
     error_code = "HSYNC-3004"
     default_message = "Conflict"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        details: dict[str, Any] | None = None,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message, {**(details or {}), **({"reason": reason} if reason else {})})
+
+    @property
+    def reason(self) -> str | None:
+        """The refusal's slug, when the raiser gave one."""
+        return self.details.get("reason")
 
 
 class BucketQuotaExceededError(HSyncError):

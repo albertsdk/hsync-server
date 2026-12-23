@@ -77,22 +77,15 @@ def bucket_create(
 @bucket_cli_app.command("delete")
 def bucket_delete(
     bucket: Annotated[str, typer.Option("--bucket", help="Bucket name.")],
-    db_only: Annotated[
-        bool,
-        typer.Option(
-            "--db-only",
-            help="Remove only the DB rows (cleanup of ghost buckets whose directory no longer exists).",
-        ),
-    ] = False,
 ) -> None:
-    """Delete a bucket and all its contents."""
+    """Delete a bucket: its files, membership, sync state and history (ghosts too)."""
     from hsync_server.bucket_provisioning import delete_bucket
     from hsync_server.exceptions import BucketNotFoundError, DeleteError
     from hsync_server.instance_lock import ServerAlreadyRunningError, exclusive_state_access
 
     try:
         with exclusive_state_access():
-            delete_bucket(bucket, delete_files=not db_only)
+            delete_bucket(bucket)
     except ServerAlreadyRunningError as exc:
         _fail(f"{exc} {SERVER_RUNNING_HINT}")
     except OSError as exc:

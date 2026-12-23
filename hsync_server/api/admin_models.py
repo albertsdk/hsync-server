@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 __all__ = [
     "AccountInfo",
     "AccountList",
+    "AccountRole",
     "AccountStatus",
     "BucketDeleted",
     "BucketHistory",
@@ -82,6 +83,11 @@ class AccountStatus(BaseModel):
     status: str
 
 
+class AccountRole(BaseModel):
+    id: str
+    role: str
+
+
 class DeletedAccount(BaseModel):
     id: str
     deleted: bool
@@ -126,8 +132,10 @@ class HistoryEntryInfo(BaseModel):
 
 class BucketHistory(BaseModel):
     bucket: str
-    entries: list[HistoryEntryInfo]
-    storage_bytes: int
+    entries: list[HistoryEntryInfo] = Field(..., description="One page, newest first")
+    total: int = Field(..., description="Entries matching the filter, every page included")
+    next_cursor: str | None = Field(None, description="Pass as 'cursor' for the next page")
+    storage_bytes: int = Field(..., description="Bytes the bucket's history holds, unfiltered")
 
 
 class RestoreResult(BaseModel):

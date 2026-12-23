@@ -5,7 +5,7 @@
 Admin REST API for HSYNC Server.
 
 All endpoints require ``role=admin``.  Operations:
-- Account CRUD (create, list, rotate-key, set-expiry, disable, enable, delete).
+- Account CRUD (create, list, rotate-key, set-expiry, set-role, disable, enable, delete).
 - Bucket inventory (FS ∪ membership) and create-on-behalf.
 
 Consumers: ``hsync_server.main`` (router inclusion).
@@ -14,9 +14,9 @@ Consumers: ``hsync_server.main`` (router inclusion).
 from __future__ import annotations
 
 from asyncio import to_thread
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse
 from hsync_common.protocol.rest import (
     REST_ADMIN_BUCKET_HISTORY_PATH,
@@ -26,6 +26,7 @@ from hsync_common.protocol.rest import (
     REST_ADMIN_CLIENT_ENABLE_PATH,
     REST_ADMIN_CLIENT_EXPIRY_PATH,
     REST_ADMIN_CLIENT_PATH,
+    REST_ADMIN_CLIENT_ROLE_PATH,
     REST_ADMIN_CLIENT_ROTATE_KEY_PATH,
     REST_ADMIN_CLIENTS_PATH,
 )
@@ -36,6 +37,7 @@ from hsync_server import history
 from hsync_server.api.admin_models import (
     AccountInfo,
     AccountList,
+    AccountRole,
     AccountStatus,
     BucketHistory,
     BucketInventory,
@@ -51,9 +53,11 @@ from hsync_server.api.authz import bucket_path
 from hsync_server.api.paths import is_valid_bucket
 from hsync_server.api.responses import (
     account_not_found_response,
+    conflict_error_response,
     conflict_response,
     not_found_response,
 )
+from hsync_server.audit import note
 from hsync_server.auth import AuthContext, require_admin
 from hsync_server.auth_store import (
     AuthStore,
@@ -111,6 +115,10 @@ class SetExpiryRequest(BaseModel):
     none: bool = Field(default=False, description="Remove expiry")
 
 
+class SetRoleRequest(BaseModel):
+    role: Literal["admin", "client"] = Field(..., description="The account's new role")
+
+
 class CreateBucketRequest(BaseModel):
     bucket: str = Field(..., description="Bucket name")
     owner: str = Field(..., description="Owner account id or name")
@@ -133,7 +141,7 @@ def _parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
     try:
         return parse_expiry(expires_at, valid_days)
     except ValueError as e:
-        raise ValidationError(str(e)) from None
+        raise ValidationError(str(e), details={"reason": "invalid_expiry"}) from None
 
 
 # =============================================================================
@@ -160,6 +168,7 @@ async def create_client(
     request: Request, req: CreateClientRequest, store: StoreDep
 ) -> JSONResponse:
     """Create a new account. Returns the token once."""
+    note(request, name=req.name, role=req.role)
     try:
         validate_name(req.name)
     except ValueError as e:
@@ -173,7 +182,7 @@ async def create_client(
     try:
         account_id, token = await to_thread(store.create_account, req.name, req.role, expires_at)
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
     except ValueError as e:
         raise ValidationError(str(e)) from None
 
@@ -196,6 +205,12 @@ async def rotate_key(
     request: Request, client_id: str, req: RotateKeyRequest, store: StoreDep
 ) -> JSONResponse:
     """Rotate the account's key. Returns the new token once."""
+    note(
+        request,
+        grace_seconds=req.grace_seconds,
+        expires_at=req.expires_at,
+        valid_days=req.valid_days,
+    )
     expires_at = _parse_expiry(req.expires_at, req.valid_days)
 
     try:
@@ -220,6 +235,12 @@ async def set_expiry(
     request: Request, client_id: str, req: SetExpiryRequest, store: StoreDep
 ) -> JSONResponse:
     """Set, extend, or remove the key expiry."""
+    note(
+        request,
+        *(["none"] if req.none else []),
+        expires_at=req.expires_at,
+        valid_days=req.valid_days,
+    )
     if req.none:
         expires_at = None
     else:
@@ -248,13 +269,13 @@ async def disable_client(
 ) -> JSONResponse:
     """Disable an account (blocks auth, closes WS). Self-disable → 409."""
     if client_id == ctx.id:
-        return conflict_response("Cannot disable your own account.")
+        return conflict_response("Cannot disable your own account.", "self_action")
     try:
         store.disable(client_id)
     except TargetNotFoundError:
         return account_not_found_response()
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
 
     _close_ws_by_account(client_id)
 
@@ -281,22 +302,52 @@ async def enable_client(request: Request, client_id: str, store: StoreDep) -> JS
     )
 
 
+@admin_router.patch(REST_ADMIN_CLIENT_ROLE_PATH, response_model=AccountRole)
+@limiter.limit(RATE_LIMIT_ADMIN)
+async def set_role(
+    request: Request,
+    client_id: str,
+    req: SetRoleRequest,
+    ctx: Annotated[AuthContext, Depends(require_admin)],
+    store: StoreDep,
+) -> JSONResponse:
+    """Make an account an admin or a client. Changing your own role → 409."""
+    note(request, role=req.role)
+    if client_id == ctx.id:
+        return conflict_response("Cannot change the role of your own account.", "self_action")
+    try:
+        store.set_role(client_id, req.role)
+    except TargetNotFoundError:
+        return account_not_found_response()
+    except ConflictError as e:
+        return conflict_error_response(e)
+
+    log.info(f"Set role of account {client_id} to {req.role}")
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=AccountRole(id=client_id, role=req.role).model_dump(),
+    )
+
+
 @admin_router.delete(REST_ADMIN_CLIENT_PATH, response_model=DeletedAccount)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def delete_client(
     request: Request,
     client_id: str,
+    ctx: Annotated[AuthContext, Depends(require_admin)],
     store: StoreDep,
     cascade: bool = False,
 ) -> JSONResponse:
-    """Delete an account. Use ?cascade=true to delete owned buckets."""
+    """Delete an account. Use ?cascade=true to delete owned buckets. Self-delete → 409."""
+    if client_id == ctx.id:
+        return conflict_response("Cannot delete your own account.", "self_action")
     try:
         # A cascade waits on bucket locks and removes files: off the event loop.
         await to_thread(store.delete_account, client_id, cascade=cascade)
     except TargetNotFoundError:
         return account_not_found_response()
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
     except OSError as e:
         # The account row is gone: its sockets must close regardless.
         _close_ws_by_account(client_id)
@@ -340,20 +391,23 @@ async def create_bucket_on_behalf(
     request: Request, req: CreateBucketRequest, store: StoreDep
 ) -> JSONResponse:
     """Create a bucket on behalf of a specified owner (admin only)."""
+    note(request, bucket=req.bucket, owner=req.owner)
     if not is_valid_bucket(req.bucket):
         raise InvalidBucketNameError(details={"bucket": req.bucket})
 
     # Resolve owner by id or name.
     target = store.resolve_account(req.owner)
     if target is None:
-        return not_found_response("Owner account not found.")
+        return account_not_found_response()
     if target.status != "active":
-        return conflict_response("Owner account is disabled.")
+        return conflict_response("Owner account is disabled.", "target_disabled")
 
     try:
-        create_bucket(req.bucket, owner_account_id=target.id, owner_name=target.name)
+        await to_thread(
+            create_bucket, req.bucket, owner_account_id=target.id, owner_name=target.name
+        )
     except ConflictError:
-        return conflict_response("Bucket already exists.")
+        return conflict_response("Bucket already exists.", "bucket_exists")
 
     log.info(f"Admin created bucket '{req.bucket}' on behalf of {target.name}")
     return JSONResponse(
@@ -369,17 +423,51 @@ async def create_bucket_on_behalf(
 # =============================================================================
 
 
+def _history_cursor(item: history.HistoryItem) -> str:
+    """An opaque position in the newest-first order: ``<recorded_at>:<entry_id>``."""
+    return f"{item.entry['recorded_at']}:{item.entry_id}"
+
+
+def _history_key(item: history.HistoryItem) -> tuple[int, str]:
+    return item.entry["recorded_at"], item.entry_id
+
+
+def _parse_history_cursor(cursor: str) -> tuple[int, str]:
+    recorded_at, _, entry_id = cursor.partition(":")
+    try:
+        return int(recorded_at), entry_id
+    except ValueError:
+        raise ValidationError("Invalid history cursor.", details={"cursor": cursor}) from None
+
+
 @admin_router.get(REST_ADMIN_BUCKET_HISTORY_PATH, response_model=BucketHistory)
 @limiter.limit(RATE_LIMIT_ADMIN)
-async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
-    """List the versions the server preserved for one bucket, newest first.
+async def list_bucket_history(
+    request: Request,
+    bucket: str,
+    limit: int = Query(100, ge=1, le=500),
+    cursor: str | None = Query(None, description="'next_cursor' of the previous page"),
+    q: str | None = Query(None, description="Only paths containing this text, case ignored"),
+) -> JSONResponse:
+    """List the versions the server preserved for one bucket, newest first, by page.
 
-    The store, not the bucket directory, is the source of truth: a bucket that no
-    longer exists still answers with whatever it preserved (possibly nothing), as
-    ``admin history list`` does. No absolute server path is ever exposed.
+    The store, not the bucket directory, is the source of truth: a bucket whose
+    directory went missing still answers with whatever it preserved (possibly
+    nothing), as ``admin history list`` does. A cursor names a position, not an
+    entry, so a page stays valid while entries are pruned. No absolute server
+    path is ever exposed.
     """
     bucket_path(bucket)
     items = await to_thread(history.entries, bucket)
+    storage = sum(item.entry["size"] for item in items)
+    if q:
+        needle = q.casefold()
+        items = [item for item in items if needle in item.entry["relpath"].casefold()]
+    total = len(items)
+    if cursor is not None:
+        position = _parse_history_cursor(cursor)
+        items = [item for item in items if _history_key(item) < position]
+    page = items[:limit]
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content=BucketHistory(
@@ -393,9 +481,11 @@ async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
                     reason=item.entry["reason"],
                     cid=item.entry["cid"],
                 )
-                for item in items
+                for item in page
             ],
-            storage_bytes=await to_thread(history.storage_bytes, bucket),
+            total=total,
+            next_cursor=_history_cursor(page[-1]) if len(items) > limit else None,
+            storage_bytes=storage,
         ).model_dump(),
     )
 
@@ -415,9 +505,10 @@ async def restore_bucket_history_entry(
     single implementation, whatever the front-end.
     """
     directory = bucket_path(bucket)
-    if not directory.is_dir():
-        return not_found_response("Bucket not found.")
     overwrite = req.overwrite if req is not None else False
+    note(request, overwrite=overwrite)
+    if not directory.is_dir():
+        return not_found_response("Bucket not found.", "bucket_not_found")
     outcome = await to_thread(
         restore_entry,
         bucket,
@@ -437,14 +528,18 @@ async def restore_bucket_history_entry(
         )
     if outcome.status is RestoreStatus.CONFLICT:
         return conflict_response(
-            f"{outcome.relpath} is occupied; retry with overwrite=true to replace it."
+            f"{outcome.relpath} is occupied; retry with overwrite=true to replace it.",
+            "path_occupied",
         )
     if outcome.status is RestoreStatus.DAMAGED:
         return conflict_response(
-            f"The preserved copy of {outcome.relpath} no longer matches its record."
+            f"The preserved copy of {outcome.relpath} no longer matches its record.",
+            "history_damaged",
         )
     if outcome.status is RestoreStatus.MISSING:
-        return not_found_response(f"No usable history entry '{entry_id}'.")
+        return not_found_response(
+            f"No usable history entry '{entry_id}'.", "history_entry_not_found"
+        )
     raise FileOperationError(
         message=f"Could not restore {outcome.relpath}",
         details={"bucket": bucket, "entry_id": entry_id},

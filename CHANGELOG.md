@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HSYNC_RATE_LIMIT_AUTH` (default `30/minute`) budgets full token verifications per client network over REST and WebSocket (`429` `HSYNC-1011` / close `1013`).
 - `HSYNC_MAX_STORAGE_PER_ACCOUNT` caps the total size of an account's owned buckets (`403` `HSYNC-3006`; off by default).
 - `HSYNC_ADMIN_ALLOWED_NETWORKS` restricts admin tokens to the listed CIDR networks.
+- `PATCH /api/v1/admin/clients/{client_id}/role` and `hsync-server admin client set-role` make an account an admin or a client; demoting the last usable admin needs `--force` (CLI only).
+- Admin refusals carry a stable `details.reason` slug (`last_admin`, `self_action`, `builtin_admin`, `owns_buckets`, …) next to the English message.
+- Web console: role changes, a key expiry by number of days or by date, the built-in admin marked as such, refusals in the console's language, a paged history with a server-side path filter, and dashboard alerts for expired keys, ghost buckets and settings waiting for a restart.
+- Admin audit records say what the request asked (a dry run or a deletion, the settings changed, the target), never a secret.
 
 ### Changed
 
@@ -22,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Delta download tokens are capped per account; past the share the server answers the `delta_budget_exhausted` refusal.
 - `GET /health?size=` probes are limited per client network (`429`).
 - WebSocket frames are capped at the shared 2 MiB limit.
+- `GET /api/v1/admin/buckets/{bucket}/history` answers by page (`limit`, `cursor`, `q` path filter) with `total` and `next_cursor`.
+- `admin bucket delete` and `DELETE /api/v1/buckets/{bucket}` delete a ghost bucket (directory missing on disk) like any other.
+- An admin cannot delete or change the role of their own account over the API; the built-in admin can be disabled but not deleted or demoted.
+- The last-admin guard counts only active admins whose key has not expired.
+- `expires_at` must be in the future when creating an account, rotating a key or setting an expiry.
+- `HSYNC_RATE_LIMIT_ADMIN` and `HSYNC_RATE_LIMIT_AUTH` are set only in the environment, never from the console.
+
+### Removed
+
+- `admin bucket delete --db-only`: deletion always removes everything the server holds for the bucket.
 
 ### Security
 
@@ -30,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `dev.env.example` / `prod.env.example` set `HSYNC_MIN_FREE_DISK_SPACE` with a unit, so the server starts with them.
+- Deleting a bucket also deletes the versions the history store preserved for it.
 
 ## [1.2.0] - 2026-12-05
 

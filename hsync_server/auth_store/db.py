@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS admin_audit (
   via         TEXT CHECK (via IN ('token','session')),
   method      TEXT NOT NULL,
   path        TEXT NOT NULL,
+  detail      TEXT,
   status      INTEGER NOT NULL,
   address     TEXT NOT NULL
 );

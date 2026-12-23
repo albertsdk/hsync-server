@@ -228,6 +228,8 @@ class TestConfig:
         ("name", "reason"),
         [
             ("HSYNC_ADMIN_ALLOWED_NETWORKS", "environment or env-file"),
+            ("HSYNC_RATE_LIMIT_ADMIN", "environment or env-file"),
+            ("HSYNC_RATE_LIMIT_AUTH", "environment or env-file"),
             ("HSYNC_BUCKETS", "environment or env-file"),
             ("HSYNC_NOPE", "Unknown setting"),
         ],

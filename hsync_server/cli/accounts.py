@@ -176,7 +176,7 @@ def client_disable(
     except TargetNotFoundError:
         _exit_account_not_found()
     except ConflictError as e:
-        _fail(f"{e} (use --force to override)")
+        _fail(f"{e} (use --force to override)" if e.reason == "last_admin" else str(e))
     typer.echo(f"Disabled: {aid}")
 
 
@@ -195,6 +195,28 @@ def client_enable(
     except TargetNotFoundError:
         _exit_account_not_found()
     typer.echo(f"Enabled: {aid}")
+
+
+@client_app.command("set-role")
+def client_set_role(
+    role: Annotated[str, typer.Option("--role", help="Role: admin or client.")],
+    name: Annotated[str | None, typer.Option("--name")] = None,
+    account_id: Annotated[str | None, typer.Option("--id")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Allow demoting the last admin.")] = False,
+) -> None:
+    """Make an account an admin or a client."""
+    from hsync_server.auth_store import ConflictError, TargetNotFoundError, get_auth_store
+
+    if role not in ("admin", "client"):
+        _fail("role must be 'admin' or 'client'")
+    aid = _resolve_account_id(name, account_id)
+    try:
+        get_auth_store().set_role(aid, role, force=force)
+    except TargetNotFoundError:
+        _exit_account_not_found()
+    except ConflictError as e:
+        _fail(f"{e} (use --force to override)" if e.reason == "last_admin" else str(e))
+    typer.echo(f"Role set: {aid} → {role}")
 
 
 @client_app.command("remove")
@@ -221,5 +243,5 @@ def client_remove(
     except TargetNotFoundError:
         _exit_account_not_found()
     except ConflictError as e:
-        _fail(str(e))
+        _fail(f"{e} (use --force to override)" if e.reason == "last_admin" else str(e))
     typer.echo(f"Deleted: {aid}")

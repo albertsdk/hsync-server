@@ -56,6 +56,7 @@ name → folder UUID. Sentinel helpers: `hsync_server/api/file_utils.py::ensure_
 - The server keeps one blob per path, so replaced/deleted content would be lost; history preserves it per bucket outside every served bucket (no peer sees it, wire protocol unchanged).
 - `capture_file` returns `None` on any failure: a recovery copy must never abort the operation it protects. `prune` applies retention by age, then the oldest entries over the byte budget (counting recorded payload, not the record).
 - Capture is hooked into `hsync_server/maintenance.py::delete_path_state` (before tombstone and unlink) and both publish paths (`hsync_server/api/files/upload.py`, `hsync_server/api/files/delta/apply.py`, before the atomic `replace`).
+- A bucket's deletion removes its history directory too (`hsync_server/history.py::purge_bucket`), so a bucket re-created under the same name starts empty.
 - Restore is not a store operation: `hsync_server/maintenance.py::restore_entry` republishes as a live, causally newer version (`hsync_server/maintenance.py::RestoreOutcome`).
 - Contract lives in `hsync-common/hsync_common/models/history.py::HistoryEntry`; bounds are the `HISTORY_*_DEFAULT` constants in `hsync-common/hsync_common/defaults.py`.
 - Tests isolate the state dir (`tests/conftest.py::_isolate_config_accessors`); `tests/test_state_isolation.py` fails if a loaded module resolves the repository root again.

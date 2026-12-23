@@ -35,6 +35,7 @@ class AuditRecord:
     path: str
     status: int
     address: str
+    detail: str | None = None
     id: int | None = None
 
 
@@ -47,8 +48,8 @@ class AuditMixin(AuthStoreBase):
             cursor = self.conn.execute(
                 """
                 INSERT INTO admin_audit
-                  (at, actor_id, actor_name, via, method, path, status, address)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                  (at, actor_id, actor_name, via, method, path, detail, status, address)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.at,
@@ -57,6 +58,7 @@ class AuditMixin(AuthStoreBase):
                     record.via,
                     record.method,
                     record.path,
+                    record.detail,
                     record.status,
                     record.address,
                 ),
@@ -71,7 +73,7 @@ class AuditMixin(AuthStoreBase):
         with self._lock:
             rows = self.conn.execute(
                 """
-                SELECT id, at, actor_id, actor_name, via, method, path, status, address
+                SELECT id, at, actor_id, actor_name, via, method, path, detail, status, address
                 FROM admin_audit
                 WHERE ? IS NULL OR id < ?
                 ORDER BY id DESC
@@ -88,6 +90,7 @@ class AuditMixin(AuthStoreBase):
                 via=row["via"],
                 method=row["method"],
                 path=row["path"],
+                detail=row["detail"],
                 status=row["status"],
                 address=row["address"],
             )

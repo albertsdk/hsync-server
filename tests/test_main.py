@@ -528,8 +528,8 @@ class TestAdminBucketCli:
         assert result.exit_code == 1
         assert "Error:" in result.output
 
-    def test_bucket_delete_db_only_removes_db_rows_without_dir(self):
-        """`--db-only` removes the DB rows of a ghost bucket (no dir on disk)."""
+    def test_bucket_delete_removes_a_ghost_bucket(self):
+        """A ghost bucket (DB rows, no dir on disk) is deleted like any other."""
         import sqlite3
 
         from hsync_server.auth_store import get_auth_store
@@ -539,9 +539,7 @@ class TestAdminBucketCli:
         store = get_auth_store()
         store.set_owner_on_create("ghostbucket", "HsyncAdminBuiltinId01")
 
-        result = runner.invoke(
-            cli.app, ["admin", "bucket", "delete", "--bucket", "ghostbucket", "--db-only"]
-        )
+        result = runner.invoke(cli.app, ["admin", "bucket", "delete", "--bucket", "ghostbucket"])
         assert result.exit_code == 0, result.output
         assert "Bucket deleted: ghostbucket" in result.stdout
 
@@ -556,9 +554,9 @@ class TestAdminBucketCli:
             conn.close()
         assert row is None
 
-    def test_bucket_delete_without_db_only_fails_on_ghost(self):
-        """Plain delete keeps rejecting ghosts with exit code 1 (REST parity)."""
-        result = runner.invoke(cli.app, ["admin", "bucket", "delete", "--bucket", "ghostbucket"])
+    def test_bucket_delete_fails_on_an_unknown_bucket(self):
+        """A bucket the server holds nothing of is an error (REST parity: 404)."""
+        result = runner.invoke(cli.app, ["admin", "bucket", "delete", "--bucket", "nosuchbucket"])
         assert result.exit_code == 1
         assert "Error:" in result.output
 

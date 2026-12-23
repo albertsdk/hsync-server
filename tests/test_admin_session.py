@@ -329,3 +329,10 @@ class TestLogout:
         response = await browser.delete(REST_ADMIN_SESSION_PATH)
         assert response.status_code == 403
         assert (await browser.get(REST_ADMIN_SESSION_PATH)).status_code == 200
+
+    async def test_logout_of_an_ended_session_still_clears_the_cookie(self, browser, test_token):
+        await _login(browser, test_token)
+        admin_sessions.clear()  # the session ended on the server (restart, idle)
+        response = await browser.delete(REST_ADMIN_SESSION_PATH)
+        assert response.status_code == 204
+        assert "max-age=0" in response.headers["set-cookie"].lower()

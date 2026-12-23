@@ -161,6 +161,30 @@ def test_remove_deletes_the_account_and_rejects_unknown() -> None:
     assert "account not found" in (unknown.output + unknown.stderr)
 
 
+def test_removing_the_last_admin_suggests_force() -> None:
+    ops = _add("ops", "--role", "admin")
+    assert (
+        runner.invoke(cli.app, ["admin", "client", "disable", "--id", BUILTIN_ADMIN_ID]).exit_code
+        == 0
+    )
+
+    refused = runner.invoke(cli.app, ["admin", "client", "remove", "--name", "ops"])
+    assert refused.exit_code == 1
+    assert "use --force to override" in (refused.output + refused.stderr)
+
+    forced = runner.invoke(cli.app, ["admin", "client", "remove", "--name", "ops", "--force"])
+    assert forced.exit_code == 0, forced.output
+    assert get_auth_store().get_account(ops) is None
+
+
+def test_removing_the_builtin_admin_is_refused_without_a_force_hint() -> None:
+    refused = runner.invoke(cli.app, ["admin", "client", "remove", "--id", BUILTIN_ADMIN_ID])
+    assert refused.exit_code == 1
+    output = refused.output + refused.stderr
+    assert "built-in admin" in output
+    assert "--force" not in output
+
+
 def test_remove_of_an_owner_requires_cascade() -> None:
     import hsync_server.config as config
 
@@ -204,3 +228,42 @@ def test_cascading_remove_refuses_while_a_server_is_serving() -> None:
         assert plain.exit_code == 0, plain.output
     finally:
         release_instance_lock(fd)
+
+
+def test_set_role_promotes_and_demotes() -> None:
+    alice = _add("alice")
+
+    promoted = runner.invoke(
+        cli.app, ["admin", "client", "set-role", "--name", "alice", "--role", "admin"]
+    )
+    assert promoted.exit_code == 0, promoted.output
+    assert f"Role set: {alice} → admin" in promoted.stdout
+    assert get_auth_store().get_account(alice).role == "admin"
+
+    demoted = runner.invoke(
+        cli.app, ["admin", "client", "set-role", "--name", "alice", "--role", "client"]
+    )
+    assert demoted.exit_code == 0, demoted.output
+    assert get_auth_store().get_account(alice).role == "client"
+
+
+def test_set_role_refuses_an_unknown_role_and_the_builtin_admin() -> None:
+    bad = runner.invoke(
+        cli.app, ["admin", "client", "set-role", "--id", BUILTIN_ADMIN_ID, "--role", "root"]
+    )
+    assert bad.exit_code == 1
+    _add("bob", "--role", "admin")
+    builtin = runner.invoke(
+        cli.app, ["admin", "client", "set-role", "--id", BUILTIN_ADMIN_ID, "--role", "client"]
+    )
+    assert builtin.exit_code == 1
+    assert "built-in admin" in (builtin.output + builtin.stderr)
+
+
+def test_a_past_expiry_is_refused() -> None:
+    result = runner.invoke(
+        cli.app,
+        ["admin", "client", "add", "--name", "late", "--expires-at", "2001-01-01T00:00:00Z"],
+    )
+    assert result.exit_code == 1
+    assert "future" in (result.output + result.stderr)

@@ -68,7 +68,7 @@ header: see [Admin console session](#admin-console-session).
 |--------|----------|-------------|------------|
 | `GET` | `/api/v1/buckets/{bucket}` | Get bucket information | 500/min |
 | `POST` | `/api/v1/buckets?bucket={name}` | Create a new bucket | 500/min |
-| `DELETE` | `/api/v1/buckets/{bucket}` | Delete a bucket (admin only) | 500/min |
+| `DELETE` | `/api/v1/buckets/{bucket}` | Delete a bucket with its files, memberships, sync state and preserved versions, a ghost included (admin only) | 500/min |
 
 `POST /buckets` returns `409` when the bucket name already exists, and `403`
 when the caller already owns `HSYNC_MAX_BUCKETS_PER_ACCOUNT` buckets (default
@@ -117,6 +117,7 @@ lifecycle.
 | `POST` | `/api/v1/admin/clients` | Create an account (returns the token once) | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/rotate-key` | Rotate an account's key | 20/min |
 | `PATCH` | `/api/v1/admin/clients/{client_id}/expiry` | Set/extend/remove key expiry | 20/min |
+| `PATCH` | `/api/v1/admin/clients/{client_id}/role` | Make an account an `admin` or a `client` | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/disable` | Disable an account | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/enable` | Re-enable an account | 20/min |
 | `DELETE` | `/api/v1/admin/clients/{client_id}` | Delete an account (`?cascade=true`) | 20/min |
@@ -142,7 +143,7 @@ The history endpoints are the remote form of `hsync-server admin history
 list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
 
 ```http
-GET /api/v1/admin/buckets/BUCKET_NAME/history
+GET /api/v1/admin/buckets/BUCKET_NAME/history?limit=100&q=report
 Authorization: Bearer ADMIN_TOKEN
 
 {"bucket": "photos",
@@ -152,11 +153,17 @@ Authorization: Bearer ADMIN_TOKEN
               "recorded_at": 1700000000,
               "reason": "overwrite",
               "cid": null}],
+ "total": 1,
+ "next_cursor": null,
  "storage_bytes": 11}
 ```
 
-Entries are listed newest first. A deleted bucket still reports what it
-preserved. `POST .../{entry_id}/restore` publishes the preserved bytes at the
+Entries are listed newest first, `limit` (1–500, default 100) at a time; pass
+`next_cursor` back as `cursor` for the next page (a malformed cursor answers
+`400`). `q` keeps the paths containing that text, case ignored; `total` counts
+the matching entries over every page, `storage_bytes` the whole history of the
+bucket. A bucket whose directory went missing still reports what it preserved;
+deleting a bucket removes its preserved versions. `POST .../{entry_id}/restore` publishes the preserved bytes at the
 path the entry records and answers `200` with `status` (`restored` or
 `unchanged`), `path` and `size`. An occupied path answers `409`: retry with the
 body `{"overwrite": true}`, which preserves the content being replaced first. A
@@ -175,6 +182,8 @@ never published. An unknown entry or bucket answers `404`, a failed write
  "accounts": {"total": 4, "active": 3, "admins": 1},
  "buckets": 2, "connections": 3, "history_bytes": 1048576}
 ```
+
+`accounts.admins` counts the active admin accounts.
 
 `tls` describes the certificate the running process serves, which is what
 clients pin; after `admin tls rotate` it changes only once the server restarts.
@@ -254,9 +263,16 @@ outcome:
 ```json
 {"entries": [{"id": 42, "at": 1700000000, "actor_id": "...", "actor_name": "admin",
               "via": "session", "method": "POST", "path": "/api/v1/admin/clients",
+              "detail": "name=laptop role=client",
               "status": 201, "address": "10.0.0.5"}],
  "next_before": 42}
 ```
+
+Request bodies are never recorded. `detail` names what the body asked, without
+secrets: `dry run` or `delete` with the bucket and bounds of a maintenance
+request, the `settings=` a configuration change named, the account and role of
+a new account, the target of a membership or ownership change; it is `null`
+when there is nothing to add to the path.
 
 `via` is `token` or `session`, or `null` when no token was recognised. A console login is recorded with `via` `token` and the account that sent the token, whether it was granted or refused.
 `next_before` is set when more entries may follow. Request bodies are never
@@ -291,7 +307,9 @@ must also send `X-HSYNC-CSRF: <csrf_token>`, or it gets `403`.
 its CSRF token.
 
 - A session ends after 30 minutes without requests, 12 hours after login, on
-  logout (`DELETE`, `204`), and when the server restarts. A request that sends
+  logout (`DELETE`, `204`), and when the server restarts. Logout always answers
+  `204` and clears the cookie, also for a session that already ended; a live
+  session must send its CSRF token to end. A request that sends
   `X-HSYNC-Background: 1` does not count: the console marks so the refreshes
   it makes on its own while nobody uses it.
 - It also ends at the first request after its account is disabled, deleted or
@@ -718,6 +736,32 @@ Errors follow this JSON format:
   }
 }
 ```
+
+An admin or membership refusal names its cause in `details.reason`, a stable
+slug the web console translates (the English `message` is for people reading
+the raw answer), with any count it mentions alongside:
+
+```json
+{"error": "HSYNC-3004", "message": "Account owns 2 bucket(s). Transfer ownership or use cascade=true.",
+ "details": {"reason": "owns_buckets", "owned": 2}}
+```
+
+| `reason` | Status | Cause |
+|----------|--------|-------|
+| `self_action` | 409 | The caller's own account: disable, delete, change role; or a member grant/transfer to oneself |
+| `last_admin` | 409 | No other active admin with an unexpired key would be left |
+| `builtin_admin` | 409 | The built-in admin is deleted or made a client |
+| `owns_buckets` | 409 | The account owns buckets (`owned`) and `cascade` is not set |
+| `name_taken` | 409 | An account with that name exists |
+| `bucket_exists` | 409 | A bucket with that name exists |
+| `target_disabled` | 409 | The target account is disabled |
+| `already_owner`, `already_member` | 409 | The target already has that membership |
+| `owner_not_revocable` | 409 | The owner's membership is revoked without a transfer |
+| `has_owner` | 409 | An orphan reclaim on a bucket that has an owner |
+| `concurrent_change` | 409 | The ownership changed during the request |
+| `path_occupied`, `history_damaged` | 409 | A history restore onto an occupied path, or from a copy that no longer matches |
+| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future |
+| `account_not_found`, `bucket_not_found`, `connection_not_found`, `history_entry_not_found`, `not_a_member` | 404 | The target does not exist |
 
 > **Exception: the delta-transfer endpoints** (`/files/delta/*`) return
 > `{"detail": ...}` bodies for their own failures (`404 {"detail": "Not Found"}`

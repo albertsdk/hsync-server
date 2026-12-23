@@ -9,9 +9,9 @@ keyed by environment variable (``{"HSYNC_MAX_UPLOAD_SIZE": 21474836480}``). The
 file sits below the environment: a variable set in the environment or the
 env-file always wins, and the console shows that setting as locked. Only the
 settings :data:`CATALOGUE` marks editable are read from the file; the critical
-ones (credentials, networks the admin API trusts, bind address, paths, TLS)
-change only in the environment, so a console session can never lock the
-operator out or move the data.
+ones (credentials, networks the admin API trusts, the admin and sign-in rate
+limits, bind address, paths, TLS) change only in the environment, so a console
+session can never lock the operator out or move the data.
 
 Each setting also says when a change takes effect: ``live`` settings are read
 on every use, ``restart`` settings are read once at startup.
@@ -102,7 +102,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "admin_key": _fixed("security"),
     "admin_allowed_networks": _fixed("security"),
     "webui_enabled": _fixed("security"),
-    "rate_limit_auth": SettingSpec("security", "restart"),
+    "rate_limit_auth": _fixed("security"),
     # TLS
     "ssl_enabled": _fixed("tls"),
     "ssl_certfile": _fixed("tls"),
@@ -131,7 +131,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "rate_limit_upload": SettingSpec("rate_limits", "restart"),
     "rate_limit_download": SettingSpec("rate_limits", "restart"),
     "rate_limit_delta": SettingSpec("rate_limits", "restart"),
-    "rate_limit_admin": SettingSpec("rate_limits", "restart"),
+    "rate_limit_admin": _fixed("rate_limits"),
     "rate_limit_ws_messages": SettingSpec("rate_limits", "restart"),
     # WebSocket
     "ws_heartbeat_interval": SettingSpec("websocket", "live"),

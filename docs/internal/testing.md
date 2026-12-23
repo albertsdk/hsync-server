@@ -206,8 +206,8 @@ module import time (`rate_limiter.py:55`), which a per-test scrub cannot undo.
 
 > If a run ever leaves test rows behind anyway (for example from an older run),
 > clean them up with
-> `hsync-server admin bucket delete --bucket <name> --db-only`, which removes
-> only the DB rows of a ghost bucket whose directory no longer exists.
+> `hsync-server admin bucket delete --bucket <name>`, which also deletes a
+> ghost bucket whose directory no longer exists.
 
 ## Writing new tests
 
