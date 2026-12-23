@@ -254,6 +254,17 @@ export const en = {
   "history.overwrite": "Replace the file now at that path (its content is preserved first)",
   "history.toast.restored": "Version restored.",
   "history.toast.unchanged": "The file already has this content.",
+
+  "activity.title": "Last hour",
+  "activity.subtitle": "Sampled every {seconds} seconds since the server started. Console and admin requests are not counted.",
+  "activity.collecting": "Collecting data: the first samples arrive within a minute of the server start.",
+  "activity.connections": "Live connections",
+  "activity.requests": "Sync requests / min",
+  "activity.errors": "Server errors / min",
+  "activity.free": "Free disk",
+  "activity.time": "Time",
+  "activity.showTable": "Table",
+  "activity.showCharts": "Charts",
 } as const;
 
 export type MessageKey = keyof typeof en;

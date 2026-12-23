@@ -95,3 +95,38 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
   await expect(page.getByText("POST /api/v1/admin/clients")).toBeVisible();
   expect(faults).toEqual([]);
 });
+
+test("the activity charts draw an hour of samples and follow the pointer", async ({ page }, testInfo) => {
+  const faults = watchForFaults(page);
+  // An hour of plausible traffic: the server itself needs an hour to collect it.
+  const end = Math.floor(Date.now() / 1000);
+  const samples = Array.from({ length: 120 }, (_, i) => ({
+    at: end - (119 - i) * 30,
+    connections: 3 + Math.round(2 * Math.sin(i / 9)),
+    requests: 40 + Math.round(30 * Math.abs(Math.sin(i / 7))) + (i > 80 && i < 86 ? 160 : 0),
+    errors: i === 83 ? 2 : 0,
+    free_bytes: (40 - i * 0.02) * 1024 ** 3,
+  }));
+  await page.route("**/api/v1/admin/activity", (route) =>
+    route.fulfill({ json: { interval_seconds: 30, samples } }),
+  );
+  await signIn(page);
+  const chart = page.getByRole("img", { name: "Sync requests / min" });
+  await expect(chart).toBeVisible();
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2);
+  await expect(chart).toHaveAttribute("aria-label", /^Sync requests \/ min: \d+ · /);
+  await page
+    .getByRole("region", { name: "Last hour" })
+    .screenshot({ path: testInfo.outputPath("activity.png") });
+
+  // The dark theme follows the system preference by default.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect(chart).toBeVisible();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+  await page
+    .getByRole("region", { name: "Last hour" })
+    .screenshot({ path: testInfo.outputPath("activity-dark.png") });
+  expect(faults).toEqual([]);
+});

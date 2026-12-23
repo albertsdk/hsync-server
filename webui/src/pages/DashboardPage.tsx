@@ -10,6 +10,7 @@ import { RelativeTime } from "../components/common";
 import { Badge, Card, PageHeader } from "../components/ui/surface";
 import { ErrorState, LoadingState } from "../components/ui/states";
 import { useI18n } from "../i18n";
+import { ActivitySection } from "./ActivitySection";
 import { formatBytes, formatDuration, formatRelative } from "../lib/format";
 
 const DAY = 86_400;
@@ -137,6 +138,7 @@ export function DashboardPage() {
           detail={`${t("dashboard.version")} ${data.version}`}
         />
       </dl>
+      <ActivitySection />
       <Card className="mt-6 p-5">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           {t("dashboard.tls")}

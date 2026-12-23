@@ -296,6 +296,9 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
     from hsync_server.admin_sessions import admin_sessions as _admin_sessions
 
     _admin_sessions.clear()
+    from hsync_server.activity import activity as _activity
+
+    _activity.clear()
     # Request-rate counters are process-wide too: a test must not inherit the
     # budget earlier tests spent from the same test-client address.
     from hsync_server.rate_limiter import limiter as _request_limiter

@@ -25,6 +25,7 @@ from fastapi import Query, Request, status
 from fastapi.responses import Response
 from hsync_common.disk import disk_usage
 from hsync_common.protocol.rest import (
+    REST_ADMIN_ACTIVITY_PATH,
     REST_ADMIN_AUDIT_PATH,
     REST_ADMIN_CONFIG_PATH,
     REST_ADMIN_CONNECTION_PATH,
@@ -38,6 +39,7 @@ from loguru import logger as log
 from pydantic import BaseModel, Field, SecretStr
 
 from hsync_server import history, server_info
+from hsync_server.activity import SAMPLE_INTERVAL_S, activity
 from hsync_server.api.admin import StoreDep, admin_router
 from hsync_server.api.authz import bucket_path
 from hsync_server.api.connection_manager import bucket_manager
@@ -66,6 +68,19 @@ class DiskInfo(BaseModel):
     total_bytes: int
     free_bytes: int
     reserve_bytes: int = Field(..., description="HSYNC_MIN_FREE_DISK_SPACE (0 = no reserve)")
+
+
+class ActivitySampleInfo(BaseModel):
+    at: int = Field(..., description="End of the interval (Unix UTC)")
+    connections: int = Field(..., description="Live WebSocket sessions at that moment")
+    requests: int = Field(..., description="Sync API requests answered in the interval")
+    errors: int = Field(..., description="Of those, answered with a 5xx")
+    free_bytes: int | None = Field(None, description="Free space on the buckets volume")
+
+
+class Activity(BaseModel):
+    interval_seconds: int
+    samples: list[ActivitySampleInfo] = Field(..., description="Oldest first; the last hour")
 
 
 class AccountCounts(BaseModel):
@@ -246,6 +261,19 @@ async def list_audit(
     return AuditPage(
         entries=entries,
         next_before=entries[-1].id if len(entries) == limit else None,
+    )
+
+
+@admin_router.get(REST_ADMIN_ACTIVITY_PATH)
+@limiter.limit(RATE_LIMIT_ADMIN)
+async def get_activity(request: Request, response: Response) -> Activity:
+    """The last hour of activity samples, for the console's charts."""
+    return Activity(
+        interval_seconds=SAMPLE_INTERVAL_S,
+        samples=[
+            ActivitySampleInfo.model_validate(sample, from_attributes=True)
+            for sample in activity.samples()
+        ],
     )
 
 

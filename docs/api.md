@@ -135,6 +135,7 @@ lifecycle.
 | `POST` | `/api/v1/admin/maintenance/prune-backups` | Delete leftover overwrite snapshots | 20/min |
 | `POST` | `/api/v1/admin/maintenance/prune-history` | Delete preserved versions past the retention bounds | 20/min |
 | `GET` | `/api/v1/admin/audit` | Administrative audit trail | 20/min |
+| `GET` | `/api/v1/admin/activity` | The last hour of activity samples | 20/min |
 
 The history endpoints are the remote form of `hsync-server admin history
 list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
@@ -183,6 +184,21 @@ clients pin; after `admin tls rotate` it changes only once the server restarts.
 and a `description`. Secrets are reported as `"<redacted>"` (or `null` when
 unset), never in clear. The configuration is read-only: change it in the
 env-file and restart.
+
+`GET /api/v1/admin/activity` returns the last hour of activity, one sample
+every `interval_seconds` (30), oldest first:
+
+```json
+{"interval_seconds": 30,
+ "samples": [{"at": 1700000030, "connections": 3, "requests": 42, "errors": 0,
+              "free_bytes": 120000000000}]}
+```
+
+`connections` is the number of live WebSocket sessions at `at`; `requests` and
+`errors` count the sync API requests answered in the interval that ends at
+`at`, and those answered with a 5xx. Admin API, console and health requests are
+not counted. The samples live in memory, so a restart starts a new hour; for
+long-term monitoring scrape `/metrics`.
 
 `GET /api/v1/admin/connections` lists the live WebSocket sessions (`cid`,
 `bucket`, `account_id`, `account_name`, `address`, `connected_at`).

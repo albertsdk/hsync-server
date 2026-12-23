@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/admin/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Activity
+         * @description The last hour of activity samples, for the console's charts.
+         */
+        get: operations["get_activity_api_v1_admin_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/audit": {
         parameters: {
             query?: never;
@@ -1166,6 +1186,44 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** Activity */
+        Activity: {
+            /** Interval Seconds */
+            interval_seconds: number;
+            /**
+             * Samples
+             * @description Oldest first; the last hour
+             */
+            samples: components["schemas"]["ActivitySampleInfo"][];
+        };
+        /** ActivitySampleInfo */
+        ActivitySampleInfo: {
+            /**
+             * At
+             * @description End of the interval (Unix UTC)
+             */
+            at: number;
+            /**
+             * Connections
+             * @description Live WebSocket sessions at that moment
+             */
+            connections: number;
+            /**
+             * Errors
+             * @description Of those, answered with a 5xx
+             */
+            errors: number;
+            /**
+             * Free Bytes
+             * @description Free space on the buckets volume
+             */
+            free_bytes?: number | null;
+            /**
+             * Requests
+             * @description Sync API requests answered in the interval
+             */
+            requests: number;
+        };
         /** AuditEntry */
         AuditEntry: {
             /** Actor Id */
@@ -1754,6 +1812,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_activity_api_v1_admin_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+        };
+    };
     list_audit_api_v1_admin_audit_get: {
         parameters: {
             query?: {

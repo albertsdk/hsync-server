@@ -14,6 +14,7 @@ export const queryKeys = {
   connections: ["connections"] as const,
   config: ["config"] as const,
   audit: ["audit"] as const,
+  activity: ["activity"] as const,
 };
 
 // Live views refresh on their own; the rest refresh on focus and after changes.
@@ -289,5 +290,14 @@ export function usePruneHistory() {
       await client.invalidateQueries({ queryKey: ["history"] });
       await invalidate();
     },
+  });
+}
+
+/** The server takes a sample every interval_seconds; poll at that pace. */
+export function useActivity() {
+  return useQuery({
+    queryKey: queryKeys.activity,
+    queryFn: () => unwrap(api.GET("/api/v1/admin/activity")),
+    refetchInterval: (query) => (query.state.data?.interval_seconds ?? 30) * 1000,
   });
 }

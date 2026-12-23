@@ -29,6 +29,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from . import server_info
+from .activity import ActivityMiddleware, run_periodic_sampling
 from .api import admin as admin_api
 from .api import (  # noqa: F401
     admin_server,
@@ -156,6 +157,8 @@ async def _serve() -> AsyncIterator[None]:
     maintenance_task = asyncio.create_task(run_periodic_incremental_vacuum(maintenance_stop))
     history_stop = asyncio.Event()
     history_task = asyncio.create_task(run_periodic_prune(history_stop))
+    activity_stop = asyncio.Event()
+    activity_task = asyncio.create_task(run_periodic_sampling(activity_stop))
 
     if get_webui_enabled():
         if webui_available():
@@ -171,8 +174,10 @@ async def _serve() -> AsyncIterator[None]:
     finally:
         maintenance_stop.set()
         history_stop.set()
+        activity_stop.set()
         await maintenance_task
         await history_task
+        await activity_task
         try:
             vacuum_on_shutdown()
         finally:
@@ -283,6 +288,9 @@ configure_cors(app, enabled=get_cors_enabled(), origins=get_cors_origins())
 
 # Record administrative changes once their answer is known (ADR-0067).
 app.add_middleware(AdminAuditMiddleware)
+
+# Count answered sync API requests for the console's activity chart.
+app.add_middleware(ActivityMiddleware)
 
 # Add Request ID middleware for distributed tracing
 # This must be added after other middleware to ensure request_id is set first

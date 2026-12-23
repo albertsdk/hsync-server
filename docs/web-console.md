@@ -48,7 +48,7 @@ answers with a session cookie that JavaScript cannot read.
 
 | Page | Tasks |
 | --- | --- |
-| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, and buckets without an owner. |
+| **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections; charts of the last hour (connections, sync requests and server errors per minute, free disk), with a table view. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, and buckets without an owner. |
 | **Accounts** | Create an account (its token is shown once), rotate a key, set or remove its expiry, disable, enable or delete an account. |
 | **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, restore a preserved version of a file, or delete the bucket with its history. |
 | **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |

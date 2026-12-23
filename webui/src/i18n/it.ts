@@ -254,4 +254,15 @@ export const it: Record<MessageKey, string> = {
   "history.overwrite": "Sostituisci il file presente in quel percorso (il suo contenuto viene conservato prima)",
   "history.toast.restored": "Versione ripristinata.",
   "history.toast.unchanged": "Il file ha già questo contenuto.",
+
+  "activity.title": "Ultima ora",
+  "activity.subtitle": "Campioni ogni {seconds} secondi dall'avvio del server. Le richieste della console e di amministrazione non sono conteggiate.",
+  "activity.collecting": "Raccolta dati in corso: i primi campioni arrivano entro un minuto dall'avvio del server.",
+  "activity.connections": "Connessioni attive",
+  "activity.requests": "Richieste di sync / min",
+  "activity.errors": "Errori del server / min",
+  "activity.free": "Disco libero",
+  "activity.time": "Ora",
+  "activity.showTable": "Tabella",
+  "activity.showCharts": "Grafici",
 };
