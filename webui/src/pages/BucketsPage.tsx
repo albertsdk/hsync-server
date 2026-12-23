@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Badge, Card, PageHeader, Table, Td, Th } from "../components/ui/surface";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
+import { errorText } from "../lib/errors";
 
 type Bucket = Schemas["BucketInventoryItem"];
 
@@ -44,7 +45,7 @@ function CreateBucketDialog({ onClose }: { onClose: () => void }) {
           onClose();
           void navigate(`/buckets/${encodeURIComponent(created.bucket)}`);
         },
-        onError: (error) => toast.error(error instanceof Error ? error.message : t("common.unexpectedError")),
+        onError: (error) => toast.error(errorText(error, t)),
       },
     );
   };

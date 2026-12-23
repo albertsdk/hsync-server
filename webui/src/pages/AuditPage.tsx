@@ -65,6 +65,7 @@ export function AuditPage() {
                     </Td>
                     <Td className="font-mono text-xs">
                       <span className="font-semibold">{entry.method}</span> {entry.path}
+                      {entry.detail ? <span className="block text-zinc-500">{entry.detail}</span> : null}
                     </Td>
                     <Td>
                       <StatusBadge status={entry.status} />

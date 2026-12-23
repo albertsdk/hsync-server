@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Alberto Basso
 
 import { History, RotateCcw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { Schemas } from "../api/client";
 import { useBucketHistory, useRestoreEntry } from "../api/queries";
@@ -15,11 +15,9 @@ import { Badge, Card, Table, Td, Th } from "../components/ui/surface";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
 import { formatBytes } from "../lib/format";
+import { errorText } from "../lib/errors";
 
 type Entry = Schemas["HistoryEntryInfo"];
-
-// Rendering thousands of rows helps nobody: the filter narrows them.
-const SHOWN = 100;
 
 function RestoreDialog({ bucket, entry, onClose }: { bucket: string; entry: Entry; onClose: () => void }) {
   const { t } = useI18n();
@@ -41,7 +39,7 @@ function RestoreDialog({ bucket, entry, onClose }: { bucket: string; entry: Entr
               onClose();
             },
             onError: (error) =>
-              toast.error(error instanceof Error ? error.message : t("common.unexpectedError")),
+              toast.error(errorText(error, t)),
           },
         )
       }
@@ -61,16 +59,33 @@ function RestoreDialog({ bucket, entry, onClose }: { bucket: string; entry: Entr
   );
 }
 
-export function BucketHistory({ bucket }: { bucket: string }) {
+// Typing a filter waits this long before asking the server again.
+const FILTER_DELAY_MS = 300;
+
+function useDebounced(value: string, delayMs: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return settled;
+}
+
+/**
+ * The bucket's preserved versions, filtered and paged by the server. A bucket
+ * missing on disk still shows what it preserved, but nothing can be restored
+ * into a directory that is not there.
+ */
+export function BucketHistory({ bucket, onDisk }: { bucket: string; onDisk: boolean }) {
   const { t, language } = useI18n();
-  const history = useBucketHistory(bucket);
   const [filter, setFilter] = useState("");
+  const query = useDebounced(filter.trim(), FILTER_DELAY_MS);
+  const history = useBucketHistory(bucket, query);
   const [target, setTarget] = useState<Entry | null>(null);
 
-  const matches = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    return (history.data?.entries ?? []).filter((entry) => entry.path.toLowerCase().includes(needle));
-  }, [history.data, filter]);
+  const pages = history.data?.pages ?? [];
+  const entries = pages.flatMap((page) => page.entries);
+  const first = pages[0];
 
   return (
     <Card className="mt-6">
@@ -81,13 +96,13 @@ export function BucketHistory({ bucket }: { bucket: string }) {
             {t("history.title")}
           </h2>
           <p className="text-xs text-zinc-500">
-            {history.data
-              ? t("history.summary", {
-                  count: history.data.entries.length,
-                  size: formatBytes(history.data.storage_bytes, language),
-                })
+            {first
+              ? query
+                ? t("history.matches", { count: first.total })
+                : t("history.summary", { count: first.total, size: formatBytes(first.storage_bytes, language) })
               : t("history.hint")}
           </p>
+          {!onDisk ? <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{t("history.restoreUnavailable")}</p> : null}
         </div>
         <Input
           type="search"
@@ -102,8 +117,8 @@ export function BucketHistory({ bucket }: { bucket: string }) {
         <LoadingState />
       ) : history.isError ? (
         <ErrorState error={history.error} onRetry={() => void history.refetch()} />
-      ) : matches.length === 0 ? (
-        <EmptyState message={t(filter.trim() ? "history.noMatch" : "history.empty")} />
+      ) : entries.length === 0 ? (
+        <EmptyState message={t(query ? "history.noMatch" : "history.empty")} />
       ) : (
         <>
           <Table label={t("history.title")}>
@@ -119,7 +134,7 @@ export function BucketHistory({ bucket }: { bucket: string }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {matches.slice(0, SHOWN).map((entry) => (
+              {entries.map((entry) => (
                 <tr key={entry.entry_id}>
                   <Td className="break-all font-mono text-xs">{entry.path}</Td>
                   <Td>
@@ -132,7 +147,14 @@ export function BucketHistory({ bucket }: { bucket: string }) {
                     <RelativeTime unix={entry.recorded_at} />
                   </Td>
                   <Td className="text-right">
-                    <Button size="sm" variant="ghost" aria-label={`${t("history.restore")}: ${entry.path}`} onClick={() => setTarget(entry)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!onDisk}
+                      title={onDisk ? undefined : t("history.restoreUnavailable")}
+                      aria-label={`${t("history.restore")}: ${entry.path}`}
+                      onClick={() => setTarget(entry)}
+                    >
                       <RotateCcw aria-hidden className="size-4" />
                       {t("history.restore")}
                     </Button>
@@ -141,10 +163,12 @@ export function BucketHistory({ bucket }: { bucket: string }) {
               ))}
             </tbody>
           </Table>
-          {matches.length > SHOWN ? (
-            <p className="border-t border-zinc-200 p-3 text-center text-xs text-zinc-500 dark:border-zinc-800">
-              {t("history.more", { count: matches.length - SHOWN })}
-            </p>
+          {history.hasNextPage ? (
+            <div className="flex justify-center border-t border-zinc-200 p-3 dark:border-zinc-800">
+              <Button loading={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+                {t("history.loadMore")}
+              </Button>
+            </div>
           ) : null}
         </>
       )}

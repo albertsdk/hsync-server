@@ -18,6 +18,7 @@ import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
 import { en, type MessageKey } from "../i18n/en";
 import { formatBytes } from "../lib/format";
+import { errorText } from "../lib/errors";
 
 type Entry = Schemas["ConfigEntry"];
 type Group = Entry["group"];
@@ -509,7 +510,7 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
             void navigate(`/settings/${groups[0]}`);
           }
         } else {
-          toast.error(error instanceof Error ? error.message : String(error));
+          toast.error(errorText(error, t));
         }
       },
     });

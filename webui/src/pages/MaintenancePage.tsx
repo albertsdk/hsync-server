@@ -15,6 +15,7 @@ import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
 import { formatBytes } from "../lib/format";
+import { errorText } from "../lib/errors";
 
 const BYTES_PER_MB = 1024 * 1024; // hsync_common.disk.BYTES_PER_MB, as the CLI's --max-size
 const PREVIEW_PATHS = 20;
@@ -27,7 +28,19 @@ export function wholeNumber(value: string): number | undefined {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : Number.NaN;
 }
 
-function BucketSelect({ value, onChange }: { value: string; onChange: (bucket: string) => void }) {
+/**
+ * A bucket to act on. Conflict copies and backups live in the directory, so
+ * those lists skip ghosts; the history store keeps a ghost's versions too.
+ */
+function BucketSelect({
+  value,
+  onChange,
+  includeGhosts = false,
+}: {
+  value: string;
+  onChange: (bucket: string) => void;
+  includeGhosts?: boolean;
+}) {
   const { t } = useI18n();
   const buckets = useBuckets();
   return (
@@ -36,7 +49,7 @@ function BucketSelect({ value, onChange }: { value: string; onChange: (bucket: s
         <Select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
           <option value="">{t("maintenance.allBuckets")}</option>
           {(buckets.data ?? [])
-            .filter((bucket) => bucket.on_disk)
+            .filter((bucket) => includeGhosts || bucket.on_disk)
             .map((bucket) => (
               <option key={bucket.name} value={bucket.name}>
                 {bucket.name}
@@ -89,7 +102,7 @@ function PruneSection({ target }: { target: PruneTarget }) {
   const olderThan = wholeNumber(days);
   const invalid = olderThan === undefined || Number.isNaN(olderThan);
   const fail = (error: unknown) =>
-    toast.error(error instanceof Error ? error.message : t("common.unexpectedError"));
+    toast.error(errorText(error, t));
 
   const request = (dryRun: boolean): Schemas["PruneRequest"] => ({
     older_than_days: olderThan ?? 0,
@@ -197,7 +210,7 @@ function HistorySection() {
   const maxMb = wholeNumber(megabytes);
   const invalid = Number.isNaN(olderThan) || Number.isNaN(maxMb);
   const fail = (error: unknown) =>
-    toast.error(error instanceof Error ? error.message : t("common.unexpectedError"));
+    toast.error(errorText(error, t));
 
   const request = (dryRun: boolean): Schemas["HistoryPruneRequest"] => ({
     older_than_days: olderThan ?? null,
@@ -245,7 +258,7 @@ function HistorySection() {
             />
           )}
         </Field>
-        <BucketSelect value={bucket} onChange={(next) => edit(() => setBucket(next))} />
+        <BucketSelect value={bucket} onChange={(next) => edit(() => setBucket(next))} includeGhosts />
         <div>
           <Button type="submit" disabled={invalid} loading={prune.isPending && !confirming}>
             <Eye aria-hidden className="size-4" />

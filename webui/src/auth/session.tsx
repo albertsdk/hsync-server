@@ -129,9 +129,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      // The server answers 204 also when the session had already ended.
       const { response } = await api.DELETE("/api/v1/admin/session");
-      // 401: the session had already ended, which is what was asked.
-      if (!response.ok && response.status !== 401) throw toApiError(response.status, null);
+      if (!response.ok) throw toApiError(response.status, null);
     } catch {
       // The session may still be live on the server: say so rather than
       // pretend the operator is signed out.

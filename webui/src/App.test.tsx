@@ -69,26 +69,77 @@ describe("sign-in", () => {
 });
 
 describe("accounts", () => {
-  it("does not offer to rotate, disable or delete the signed-in account", async () => {
-    const account = (id: string, name: string) => ({
-      id,
-      name,
-      role: "admin",
-      status: "active",
-      created_at: 1_700_000_000,
-      last_used_at: null,
-      key_prefix: "hs_" + id,
-      key_generation: 1,
-      key_expires_at: null,
-    });
+  const account = (id: string, name: string, patch: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    role: "admin",
+    status: "active",
+    created_at: 1_700_000_000,
+    last_used_at: null,
+    key_prefix: "hs_" + id,
+    key_generation: 1,
+    key_expires_at: null,
+    ...patch,
+  });
+
+  it("does not offer to rotate, demote, disable or delete the signed-in account", async () => {
     serve({
       "GET /api/v1/admin/clients": () =>
         json({ clients: [account("admin-1", "ops"), account("other-1", "backup")] }),
     });
     renderAt("/accounts");
-    for (const action of ["Rotate key", "Disable", "Delete"]) {
+    for (const action of ["Rotate key", "Change role", "Disable", "Delete"]) {
       expect(await screen.findByRole("button", { name: `${action}: ops` })).toBeDisabled();
       expect(screen.getByRole("button", { name: `${action}: backup` })).toBeEnabled();
     }
+  });
+
+  it("keeps the built-in admin from being deleted or demoted", async () => {
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("HsyncAdminBuiltinId01", "admin")] }),
+    });
+    renderAt("/accounts");
+    expect(await screen.findByRole("button", { name: "Delete: admin" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Change role: admin" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Disable: admin" })).toBeEnabled();
+  });
+
+  it("rotates a key keeping its expiry date unless the operator changes it", async () => {
+    const expires = Math.floor(new Date(2099, 5, 30, 12).getTime() / 1000);
+    const rotate = "POST /api/v1/admin/clients/other-1/rotate-key";
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("other-1", "backup", { key_expires_at: expires })] }),
+      [rotate]: () => json({ token: "hs_other-1_new", info: "" }),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Rotate key: backup" }));
+    expect(screen.getByLabelText("Last valid day")).toHaveValue("2099-06-30");
+    await user.click(screen.getByRole("button", { name: "Rotate key" }));
+    expect(await screen.findByText("hs_other-1_new")).toBeInTheDocument();
+    const body = (await sent(rotate)[0]!.clone().json()) as { expires_at: string; valid_days: null };
+    expect(new Date(body.expires_at).getTime()).toBe(new Date(2099, 5, 30, 23, 59, 59).getTime());
+    expect(body.valid_days).toBeNull();
+  });
+
+  it("changes a role and translates the server's refusal", async () => {
+    const role = "PATCH /api/v1/admin/clients/other-1/role";
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), account("other-1", "backup")] }),
+      [role]: () =>
+        json({ error: "HSYNC-3004", message: "Cannot demote the last active admin account.", details: { reason: "last_admin" } }, 409),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Change role: backup" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Role" }), "client");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("Not possible: no other active admin with a valid key would be left."),
+    ).toBeInTheDocument();
+    expect(await sent(role)[0]!.clone().json()).toEqual({ role: "client" });
   });
 });

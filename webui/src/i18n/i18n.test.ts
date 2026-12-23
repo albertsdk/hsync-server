@@ -90,7 +90,7 @@ describe("translate", () => {
     expect(translate("en", "maintenance.deleted", { count: 1 })).toBe("1 file deleted.");
     expect(translate("en", "maintenance.deleted", { count: 0 })).toBe("0 files deleted.");
     expect(translate("it", "maintenance.deleted", { count: 1 })).toBe("1 file eliminato.");
-    expect(translate("it", "history.more", { count: 1 })).toBe("Un'altra: restringi il filtro per vederla.");
+    expect(translate("it", "history.matches", { count: 1 })).toBe("1 versione corrisponde.");
     expect(translate("ru", "maintenance.deleted", { count: 3 })).toBe("Удалено 3 файла.");
     expect(translate("ru", "maintenance.deleted", { count: 5 })).toBe("Удалено 5 файлов.");
     expect(translate("ru", "maintenance.deleted", { count: 21 })).toBe("Удалён 21 файл.");

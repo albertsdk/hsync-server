@@ -22,13 +22,25 @@ export class ApiError extends Error {
   readonly code: string | null;
   /** Per-field messages of a refused change, keyed by field name. */
   readonly fields: Record<string, string>;
+  /** The refusal's stable slug (details.reason), which the console translates. */
+  readonly reason: string | null;
+  /** The rest of the server's details, such as a count the message names. */
+  readonly details: Record<string, unknown>;
 
-  constructor(status: number, code: string | null, message: string, fields: Record<string, string> = {}) {
+  constructor(
+    status: number,
+    code: string | null,
+    message: string,
+    fields: Record<string, string> = {},
+    details: Record<string, unknown> = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.fields = fields;
+    this.details = details;
+    this.reason = typeof details.reason === "string" ? details.reason : null;
   }
 }
 
@@ -53,7 +65,9 @@ export function toApiError(status: number, body: unknown): ApiError {
     const code = typeof record.error === "string" && record.error.startsWith("HSYNC-")
       ? record.error
       : null;
-    return new ApiError(status, code, message ?? `HTTP ${status}`, fieldMessages(record.details));
+    const details =
+      record.details && typeof record.details === "object" ? (record.details as Record<string, unknown>) : {};
+    return new ApiError(status, code, message ?? `HTTP ${status}`, fieldMessages(details), details);
   }
   return new ApiError(status, null, `HTTP ${status}`);
 }

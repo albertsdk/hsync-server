@@ -9,8 +9,7 @@ export const queryKeys = {
   overview: ["overview"] as const,
   accounts: ["accounts"] as const,
   buckets: ["buckets"] as const,
-  members: (bucket: string) => ["members", bucket] as const,
-  history: (bucket: string) => ["history", bucket] as const,
+  history: (bucket: string, filter = "") => ["history", bucket, filter] as const,
   connections: ["connections"] as const,
   config: ["config"] as const,
   audit: ["audit"] as const,
@@ -22,6 +21,7 @@ const LIVE_REFRESH_MS = 15_000;
 // Two console windows on this view stay within the admin rate limit (20/minute).
 const CONNECTIONS_REFRESH_MS = 10_000;
 const AUDIT_PAGE_SIZE = 100;
+const HISTORY_PAGE_SIZE = 100;
 
 export function useOverview() {
   return useQuery({
@@ -42,18 +42,6 @@ export function useBuckets() {
   return useQuery({
     queryKey: queryKeys.buckets,
     queryFn: async () => (await unwrap(api.GET("/api/v1/admin/buckets"))).buckets,
-  });
-}
-
-export function useMembers(bucket: string) {
-  return useQuery({
-    queryKey: queryKeys.members(bucket),
-    queryFn: async () =>
-      (
-        await unwrap(
-          api.GET("/api/v1/buckets/{bucket}/members", { params: { path: { bucket } } }),
-        )
-      ).members,
   });
 }
 
@@ -103,6 +91,20 @@ export function useSetExpiry() {
   });
 }
 
+export function useSetRole() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, role }: { id: string; role: Schemas["SetRoleRequest"]["role"] }) =>
+      unwrap(
+        api.PATCH("/api/v1/admin/clients/{client_id}/role", {
+          params: { path: { client_id: id } },
+          body: { role },
+        }),
+      ),
+    onSuccess: () => invalidate(queryKeys.accounts),
+  });
+}
+
 export function useSetAccountEnabled() {
   const invalidate = useInvalidate();
   return useMutation({
@@ -141,11 +143,16 @@ export function useCreateBucket() {
 }
 
 export function useDeleteBucket() {
+  const client = useQueryClient();
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (bucket: string) =>
       unwrap(api.DELETE("/api/v1/buckets/{bucket}", { params: { path: { bucket } } })),
-    onSuccess: () => invalidate(queryKeys.buckets),
+    // The bucket's members and history go with it; its connections are closed.
+    onSuccess: async (_result, bucket) => {
+      client.removeQueries({ queryKey: ["history", bucket] });
+      await invalidate(queryKeys.buckets, queryKeys.connections);
+    },
   });
 }
 
@@ -159,7 +166,7 @@ export function useGrantMember(bucket: string) {
           body: { client_id: clientId },
         }),
       ),
-    onSuccess: () => invalidate(queryKeys.members(bucket), queryKeys.buckets),
+    onSuccess: () => invalidate(queryKeys.buckets),
   });
 }
 
@@ -172,7 +179,7 @@ export function useRevokeMember(bucket: string) {
           params: { path: { bucket, client_id: clientId } },
         }),
       ),
-    onSuccess: () => invalidate(queryKeys.members(bucket), queryKeys.buckets),
+    onSuccess: () => invalidate(queryKeys.buckets),
   });
 }
 
@@ -186,7 +193,7 @@ export function useSetOwner(bucket: string) {
           body: { client_id: clientId },
         }),
       ),
-    onSuccess: () => invalidate(queryKeys.members(bucket), queryKeys.buckets),
+    onSuccess: () => invalidate(queryKeys.buckets),
   });
 }
 
@@ -243,11 +250,21 @@ export function useAudit() {
   });
 }
 
-export function useBucketHistory(bucket: string) {
-  return useQuery({
-    queryKey: queryKeys.history(bucket),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/admin/buckets/{bucket}/history", { params: { path: { bucket } } })),
+/** One bucket's preserved versions, newest first, filtered on the server, by page. */
+export function useBucketHistory(bucket: string, filter: string) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.history(bucket, filter),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/admin/buckets/{bucket}/history", {
+          params: {
+            path: { bucket },
+            query: { limit: HISTORY_PAGE_SIZE, cursor: pageParam, q: filter || null },
+          },
+        }),
+      ),
+    getNextPageParam: (page) => page.next_cursor ?? null,
   });
 }
 
@@ -262,7 +279,7 @@ export function useRestoreEntry(bucket: string) {
         }),
       ),
     // A restore over an occupied path preserves the replaced bytes first.
-    onSuccess: () => invalidate(queryKeys.history(bucket)),
+    onSuccess: () => invalidate(["history", bucket]),
   });
 }
 

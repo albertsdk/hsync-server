@@ -17,7 +17,9 @@ files instead of naming their symbols.
 | Queries, mutations | [`api/queries.ts`](../../webui/src/api/queries.ts) | TanStack Query; every mutation invalidates its list and the overview |
 | Session | [`auth/session.tsx`](../../webui/src/auth/session.tsx), [`auth/presence.ts`](../../webui/src/auth/presence.ts) | CSRF token in memory only; recovered by `GET` on the session path at load. Presence is the last operator input in any console tab (shared through `localStorage`): after a minute without it the client marks requests `X-HSYNC-Background: 1`, and after the session's `idle_timeout_seconds` the page logs out by itself; input on a page that sends nothing pings the session every 5 minutes |
 | i18n | [`i18n/`](../../webui/src/i18n/) | The platform's eleven languages (as `hsync-desktop`). `en.ts` is the key source and defines `Dictionary`; a counted message gives one form per CLDR category in `PLURAL_CATEGORIES` (ru/pl: one/few/many, zh/ja: other), picked by `Intl.PluralRules`; `i18n.test.ts` checks keys, placeholders and categories for every language. Backticked parts render as code through `RichText`; byte units come from `Intl` (`Go`, `ГБ`). "Bucket" stays the CLI's term (transliterated in ru/zh/ja), unlike the desktop's "share" |
-| Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
+| Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts, buckets and config, and claim "nothing needs attention" only once all four loaded; a bucket page reads its owner and members from the inventory (ghosts included) and offers only deletion for a ghost |
+| Errors | [`lib/errors.ts`](../../webui/src/lib/errors.ts) | `errorText` translates a refusal by `details.reason`, then by error code, then by status; the server's English message is the last resort |
+| Key expiry | [`components/ExpiryField.tsx`](../../webui/src/components/ExpiryField.tsx) | never / after N days / on a day (end of that local day, after today); create, rotate and set-expiry share it, and rotate starts from the current expiry |
 | Navigation | [`components/nav.ts`](../../webui/src/components/nav.ts), [`components/CommandPalette.tsx`](../../webui/src/components/CommandPalette.tsx) | one page list feeds the sidebar and the Ctrl/Cmd+K palette; the palette is a WAI-ARIA combobox over a listbox, mounted only while open (account and bucket lists load then), and links an account as `/accounts?q=<name>` |
 | UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals. A modal makes the page inert, so toasts portal into the topmost open dialog (`useToastHost`); `dismissible={false}` keeps a one-time secret from closing on Escape |
 | Tests | [`test/harness.tsx`](../../webui/src/test/harness.tsx), [`test/setup.ts`](../../webui/src/test/setup.ts) | the whole app against a routed fetch double; setup installs the double before any module and polyfills `<dialog>` for jsdom |
@@ -39,7 +41,9 @@ files instead of naming their symbols.
   ([`pages/LoginPage.tsx::toToken`](../../webui/src/pages/LoginPage.tsx)): 64 hex
   characters (or a pasted `HSYNC_ADMIN_KEY=` line) become
   `hs_HsyncAdminBuiltinId01_<key>`, mirroring
-  `hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`. Outside a secure
+  `hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID` (in
+  [`lib/accounts.ts`](../../webui/src/lib/accounts.ts), which also keeps the
+  built-in admin's delete and role actions disabled). Outside a secure
   context it warns that the `Secure` cookie will be dropped.
 - **Settings are one route per section** (`/settings/:section`, `/settings`
   redirects to the first); `components/nav.ts::SETTINGS_SECTIONS` mirrors

@@ -48,6 +48,7 @@ export function serve(routes: Record<string, Handler> = {}): void {
     "GET /api/v1/admin/overview": () => json(OVERVIEW),
     "GET /api/v1/admin/clients": () => json({ clients: [] }),
     "GET /api/v1/admin/buckets": () => json({ buckets: [] }),
+    "GET /api/v1/admin/config": () => json({ entries: [], restart_required: false }),
     "GET /api/v1/admin/activity": () => json({ interval_seconds: 30, samples: [] }),
     ...routes,
   };

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { useI18n } from "../../i18n";
 import { Button } from "./button";
+import { errorText } from "../../lib/errors";
 
 export function Spinner({ className = "size-5" }: { className?: string }) {
   return <LoaderCircle aria-hidden className={`animate-spin ${className}`} />;
@@ -33,7 +34,7 @@ export function EmptyState({ message, action }: { message: string; action?: Reac
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { t } = useI18n();
-  const message = error instanceof Error ? error.message : t("common.unexpectedError");
+  const message = errorText(error, t);
   return (
     <div
       role="alert"

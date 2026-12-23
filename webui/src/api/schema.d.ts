@@ -77,11 +77,13 @@ export interface paths {
         };
         /**
          * List Bucket History
-         * @description List the versions the server preserved for one bucket, newest first.
+         * @description List the versions the server preserved for one bucket, newest first, by page.
          *
-         *     The store, not the bucket directory, is the source of truth: a bucket that no
-         *     longer exists still answers with whatever it preserved (possibly nothing), as
-         *     ``admin history list`` does. No absolute server path is ever exposed.
+         *     The store, not the bucket directory, is the source of truth: a bucket whose
+         *     directory went missing still answers with whatever it preserved (possibly
+         *     nothing), as ``admin history list`` does. A cursor names a position, not an
+         *     entry, so a page stays valid while entries are pruned. No absolute server
+         *     path is ever exposed.
          */
         get: operations["list_bucket_history_api_v1_admin_buckets__bucket__history_get"];
         put?: never;
@@ -152,7 +154,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Client
-         * @description Delete an account. Use ?cascade=true to delete owned buckets.
+         * @description Delete an account. Use ?cascade=true to delete owned buckets. Self-delete → 409.
          */
         delete: operations["delete_client_api_v1_admin_clients__client_id__delete"];
         options?: never;
@@ -218,6 +220,26 @@ export interface paths {
          * @description Set, extend, or remove the key expiry.
          */
         patch: operations["set_expiry_api_v1_admin_clients__client_id__expiry_patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/clients/{client_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Role
+         * @description Make an account an admin or a client. Changing your own role → 409.
+         */
+        patch: operations["set_role_api_v1_admin_clients__client_id__role_patch"];
         trace?: never;
     };
     "/api/v1/admin/clients/{client_id}/rotate-key": {
@@ -408,6 +430,10 @@ export interface paths {
         /**
          * Delete Session
          * @description Log out: end the session and clear its cookie.
+         *
+         *     Idempotent: a session that already ended still gets its cookie cleared. A
+         *     live one must pass ``verify_session`` (network and CSRF), so another page
+         *     cannot end it.
          */
         delete: operations["delete_session_api_v1_admin_session_delete"];
         options?: never;
@@ -1143,7 +1169,10 @@ export interface components {
         AccountCounts: {
             /** Active */
             active: number;
-            /** Admins */
+            /**
+             * Admins
+             * @description Active admin accounts
+             */
             admins: number;
             /** Total */
             total: number;
@@ -1185,6 +1214,13 @@ export interface components {
         AccountList: {
             /** Clients */
             clients: components["schemas"]["AccountInfo"][];
+        };
+        /** AccountRole */
+        AccountRole: {
+            /** Id */
+            id: string;
+            /** Role */
+            role: string;
         };
         /** AccountStatus */
         AccountStatus: {
@@ -1241,6 +1277,11 @@ export interface components {
             address: string;
             /** At */
             at: number;
+            /**
+             * Detail
+             * @description What the body asked, without secrets (dry run, settings named)
+             */
+            detail?: string | null;
             /** Id */
             id: number;
             /** Method */
@@ -1351,10 +1392,26 @@ export interface components {
         BucketHistory: {
             /** Bucket */
             bucket: string;
-            /** Entries */
+            /**
+             * Entries
+             * @description One page, newest first
+             */
             entries: components["schemas"]["HistoryEntryInfo"][];
-            /** Storage Bytes */
+            /**
+             * Next Cursor
+             * @description Pass as 'cursor' for the next page
+             */
+            next_cursor?: string | null;
+            /**
+             * Storage Bytes
+             * @description Bytes the bucket's history holds, unfiltered
+             */
             storage_bytes: number;
+            /**
+             * Total
+             * @description Entries matching the filter, every page included
+             */
+            total: number;
         };
         /** BucketInventory */
         BucketInventory: {
@@ -1842,6 +1899,15 @@ export interface components {
              */
             valid_days?: number | null;
         };
+        /** SetRoleRequest */
+        SetRoleRequest: {
+            /**
+             * Role
+             * @description The account's new role
+             * @enum {string}
+             */
+            role: "admin" | "client";
+        };
         /** TlsInfo */
         TlsInfo: {
             /** Enabled */
@@ -2000,7 +2066,13 @@ export interface operations {
     };
     list_bucket_history_api_v1_admin_buckets__bucket__history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                /** @description 'next_cursor' of the previous page */
+                cursor?: string | null;
+                /** @description Only paths containing this text, case ignored */
+                q?: string | null;
+            };
             header?: never;
             path: {
                 bucket: string;
@@ -2235,6 +2307,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyExpiry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_role_api_v1_admin_clients__client_id__role_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountRole"];
                 };
             };
             /** @description Validation Error */

@@ -5,13 +5,16 @@ import { CheckCircle2, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Schemas } from "../api/client";
-import { useAccounts, useBuckets, useOverview } from "../api/queries";
+import { useAccounts, useBuckets, useConfig, useOverview } from "../api/queries";
 import { RelativeTime, RichText } from "../components/common";
 import { Badge, Card, PageHeader } from "../components/ui/surface";
-import { ErrorState, LoadingState } from "../components/ui/states";
+import { ErrorState, LoadingState, Spinner } from "../components/ui/states";
 import { useI18n } from "../i18n";
 import { ActivitySection } from "./ActivitySection";
+import { keyExpired } from "../lib/accounts";
+import { errorText } from "../lib/errors";
 import { formatBytes, formatDuration, formatRelative } from "../lib/format";
+import { settingText } from "./SettingsPage";
 
 const DAY = 86_400;
 // Matches the server's own startup warning (hsync_server.__main__._CERT_EXPIRY_WARN_DAYS).
@@ -21,6 +24,7 @@ const KEY_WARN_DAYS = 14;
 type Overview = Schemas["Overview"];
 type Account = Schemas["AccountInfo"];
 type Bucket = Schemas["BucketInventoryItem"];
+type ConfigView = Schemas["ConfigView"];
 
 interface Alert {
   key: string;
@@ -32,6 +36,7 @@ export function collectAlerts(
   overview: Overview,
   accounts: Account[],
   buckets: Bucket[],
+  config: ConfigView,
   t: ReturnType<typeof useI18n>["t"],
   language: string,
   nowS = Date.now() / 1000,
@@ -62,8 +67,17 @@ export function collectAlerts(
       a.key_expires_at - nowS < KEY_WARN_DAYS * DAY,
   ).length;
   if (expiring > 0) alerts.push({ key: "keys", message: t("dashboard.alert.keysExpiring", { count: expiring }) });
+  const expired = accounts.filter((a) => a.status === "active" && keyExpired(a, nowS * 1000)).length;
+  if (expired > 0) alerts.push({ key: "expired", message: t("dashboard.alert.keysExpired", { count: expired }) });
+  const ghosts = buckets.filter((b) => !b.on_disk).length;
+  if (ghosts > 0) alerts.push({ key: "ghosts", message: t("dashboard.alert.ghosts", { count: ghosts }) });
   const orphans = buckets.filter((b) => !b.owner).length;
   if (orphans > 0) alerts.push({ key: "orphans", message: t("dashboard.alert.orphans", { count: orphans }) });
+  const pending = config.entries.filter((entry) => entry.pending_restart);
+  if (pending.length > 0) {
+    const names = pending.map((entry) => settingText(t, entry).label).join(", ");
+    alerts.push({ key: "restart", message: t("dashboard.alert.restart", { names }) });
+  }
   return alerts;
 }
 
@@ -82,12 +96,20 @@ export function DashboardPage() {
   const overview = useOverview();
   const accounts = useAccounts();
   const buckets = useBuckets();
+  const config = useConfig();
 
   if (overview.isPending) return <LoadingState />;
   if (overview.isError) return <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />;
 
   const data = overview.data;
-  const alerts = collectAlerts(data, accounts.data ?? [], buckets.data ?? [], t, language);
+  // "Nothing needs your attention" only once every check could run.
+  const failed = [accounts, buckets, config].find((query) => query.isError)?.error;
+  const checking = !failed && (accounts.isPending || buckets.isPending || config.isPending);
+  const alerts =
+    accounts.data && buckets.data && config.data
+      ? collectAlerts(data, accounts.data, buckets.data, config.data, t, language)
+      : [];
+  if (failed) alerts.push({ key: "failed", message: t("dashboard.alertsFailed", { error: errorText(failed, t) }) });
 
   return (
     <>
@@ -96,7 +118,12 @@ export function DashboardPage() {
         <h2 id="alerts" className="sr-only">
           {t("dashboard.alerts")}
         </h2>
-        {alerts.length === 0 ? (
+        {checking ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-zinc-500">
+            <Spinner className="size-4" />
+            {t("common.loading")}
+          </p>
+        ) : alerts.length === 0 ? (
           <p className="flex items-center gap-2 text-sm text-brand-700 dark:text-brand-500">
             <CheckCircle2 aria-hidden className="size-4" />
             {t("dashboard.allGood")}

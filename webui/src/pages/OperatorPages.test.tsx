@@ -65,19 +65,68 @@ describe("audit log", () => {
   });
 });
 
+const OWNER = { id: "o1", name: "alice", role: "owner" };
+
+function inventory(name: string, onDisk: boolean) {
+  return { name, on_disk: onDisk, owner: OWNER, members: [{ id: "m1", name: "bob", role: "member" }] };
+}
+
+function historyPage() {
+  return {
+    bucket: "photos",
+    storage_bytes: 10,
+    total: 1,
+    next_cursor: null,
+    entries: [
+      { entry_id: "e1", path: "docs/a.txt", size: 10, recorded_at: 1_700_000_000, reason: "overwrite", cid: null },
+    ],
+  };
+}
+
+describe("bucket detail", () => {
+  it("lists a ghost bucket's members and history but offers only its deletion", async () => {
+    serve({
+      "GET /api/v1/admin/buckets": () => json({ buckets: [inventory("photos", false)] }),
+      "GET /api/v1/admin/buckets/photos/history": () => json(historyPage()),
+    });
+    renderAt("/buckets/photos");
+    expect(await screen.findByText("bob")).toBeInTheDocument();
+    expect(screen.getByText("alice")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Restore: docs/a.txt" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete bucket" })).toBeEnabled();
+  });
+
+  it("says so when the server has no such bucket", async () => {
+    serve();
+    renderAt("/buckets/nowhere");
+    expect(await screen.findByText("The server has no bucket named nowhere.")).toBeInTheDocument();
+  });
+
+  it("filters the history on the server", async () => {
+    const seen: string[] = [];
+    serve({
+      "GET /api/v1/admin/buckets": () => json({ buckets: [inventory("photos", true)] }),
+      "GET /api/v1/admin/buckets/photos/history": (request: Request) => {
+        seen.push(new URL(request.url).searchParams.get("q") ?? "");
+        return json(historyPage());
+      },
+    });
+    const user = userEvent.setup();
+    renderAt("/buckets/photos");
+    await user.type(await screen.findByRole("searchbox", { name: "Filter by path" }), "docs");
+    expect(await screen.findByText("1 version matches.")).toBeInTheDocument();
+    expect(seen).toContain("docs");
+  });
+});
+
 describe("bucket history", () => {
   it("restores an entry, overwriting only when asked", async () => {
     const restore = "POST /api/v1/admin/buckets/photos/history/e1/restore";
     serve({
-      "GET /api/v1/buckets/photos/members": () => json({ bucket: "photos", members: [] }),
-      "GET /api/v1/admin/buckets/photos/history": () =>
-        json({
-          bucket: "photos",
-          storage_bytes: 10,
-          entries: [
-            { entry_id: "e1", path: "docs/a.txt", size: 10, recorded_at: 1_700_000_000, reason: "overwrite", cid: null },
-          ],
-        }),
+      "GET /api/v1/admin/buckets": () => json({ buckets: [inventory("photos", true)] }),
+      "GET /api/v1/admin/buckets/photos/history": () => json(historyPage()),
       [restore]: () => json({ status: "restored", path: "docs/a.txt", size: 10 }),
     });
     const user = userEvent.setup();
@@ -88,5 +137,18 @@ describe("bucket history", () => {
     await user.click(within(dialog).getByRole("button", { name: "Restore" }));
     expect(await screen.findByText("Version restored.")).toBeInTheDocument();
     expect(await sent(restore)[0]!.clone().json()).toEqual({ overwrite: true });
+  });
+});
+
+describe("dashboard", () => {
+  it("does not say all is well when a check could not run", async () => {
+    serve({
+      "GET /api/v1/admin/clients": () => json({ error: "HSYNC-5000", message: "boom" }, 500),
+    });
+    renderAt("/");
+    expect(
+      await screen.findByText("Some checks could not run: The server could not complete the request: see its log."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs your attention.")).not.toBeInTheDocument();
   });
 });

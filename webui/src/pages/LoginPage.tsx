@@ -13,9 +13,8 @@ import { Field, Input } from "../components/ui/field";
 import { Card } from "../components/ui/surface";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
+import { BUILTIN_ADMIN_ID } from "../lib/accounts";
 
-// Mirrors hsync_server.auth_store.credentials.BUILTIN_ADMIN_ID.
-const BUILTIN_ADMIN_ID = "HsyncAdminBuiltinId01";
 const ADMIN_KEY = /^[0-9a-f]{64}$/;
 
 /**

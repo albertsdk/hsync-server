@@ -14,6 +14,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Card, PageHeader, Table, Td, Th } from "../components/ui/surface";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
+import { errorText } from "../lib/errors";
 
 type Connection = Schemas["ConnectionInfo"];
 
@@ -118,7 +119,7 @@ export function ConnectionsPage() {
               },
               onError: (error) => {
                 // Already gone: the list refresh shows it.
-                toast.error(error instanceof Error ? error.message : t("common.unexpectedError"));
+                toast.error(errorText(error, t));
                 setTarget(null);
               },
             },
