@@ -1,7 +1,8 @@
 # Web Admin Console
 
-Administer the server from a browser: accounts and their keys, buckets, owners
-and members, with a dashboard of what needs attention. The console is part of
+Administer the server from a browser: accounts and their keys, buckets and
+their members, version history, live connections, maintenance and the audit
+log, with a dashboard of what needs attention. The console is part of
 the server and is on by default; it uses the same admin API as the CLI.
 
 ## Open the console
@@ -49,11 +50,24 @@ answers with a session cookie that JavaScript cannot read.
 | --- | --- |
 | **Dashboard** | Version, uptime, TLS certificate, free disk space against the reserve, account and bucket counts, live connections. Alerts for TLS off, a certificate expiring within 30 days, low disk space, keys expiring within 14 days, and buckets without an owner. |
 | **Accounts** | Create an account (its token is shown once), rotate a key, set or remove its expiry, disable, enable or delete an account. |
-| **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, or delete it with its history. |
+| **Buckets** | Create a bucket for an owner; open a bucket to change its owner, grant or revoke members, restore a preserved version of a file, or delete the bucket with its history. |
+| **Connections** | The clients connected right now, by account, bucket and address; disconnect one (it reconnects on its own: disable the account to keep it out). |
+| **Maintenance** | Delete old conflict copies and leftover overwrite backups, and prune preserved versions past an age or a size budget. Each action previews what it would delete first. |
+| **Audit log** | Every change made through the admin API, by whom, from where and with what result. |
+| **Settings** | The TLS certificate clients pin (fingerprint and expiry) and the effective configuration, read-only, with secrets redacted. |
 
 The account you are signed in with cannot rotate its own key, be disabled or be
 deleted from the console, since each would end the session: use another admin
 account or the CLI.
+
+A maintenance preview belongs to the criteria it ran with: changing the age, the
+size budget or the bucket discards it, so a deletion always matches what you saw.
+Restoring a version puts it back at its path as a new change that clients sync;
+if a file is there now, the restore is refused unless you choose to replace it,
+and the replaced content is preserved first.
+
+The console does not change the configuration or rotate the TLS certificate:
+edit the env-file and restart, and use `hsync-server admin tls rotate`.
 
 Destructive actions ask for confirmation, and deleting a bucket or an account
 asks you to type its name. Every change made through the console is recorded in

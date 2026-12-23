@@ -19,6 +19,7 @@ files instead of naming their symbols.
 | i18n | [`i18n/`](../../webui/src/i18n/) | `en.ts` is the key source; other dictionaries are `Record<MessageKey, string>` |
 | Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
 | UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals |
+| Tests | [`test/harness.tsx`](../../webui/src/test/harness.tsx), [`test/setup.ts`](../../webui/src/test/setup.ts) | the whole app against a routed fetch double; setup installs the double before any module and polyfills `<dialog>` for jsdom |
 
 ## Invariants
 
@@ -32,6 +33,9 @@ files instead of naming their symbols.
   dialog/toast libraries. The theme is applied from the module script
   ([`lib/theme.ts`](../../webui/src/lib/theme.ts)), not an inline script.
 - **The token is never stored**: the login form clears it whatever the outcome.
+- **Maintenance previews are bound to their criteria**: editing a field drops
+  the preview, so the delete (`dry_run: false`) always repeats exactly what the
+  operator saw. The server endpoints default to a dry run as well.
 - Path constants the client cannot import from Python (`CSRF_HEADER`,
   `SESSION_PATH`) mirror `hsync-common/hsync_common/protocol/rest.py::HEADER_ADMIN_CSRF`
   and `::REST_ADMIN_SESSION_PATH`; the generated path types catch a renamed route.

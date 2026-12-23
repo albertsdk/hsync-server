@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { Database, LayoutDashboard, LogOut, Users } from "lucide-react";
+import { Database, LayoutDashboard, LogOut, Plug, ScrollText, Settings, Users, Wrench } from "lucide-react";
 import type { ComponentType } from "react";
 import { NavLink, Outlet } from "react-router";
 
@@ -16,6 +16,10 @@ const NAV: { to: string; label: MessageKey; icon: ComponentType<{ className?: st
   { to: "/", label: "nav.dashboard", icon: LayoutDashboard },
   { to: "/accounts", label: "nav.accounts", icon: Users },
   { to: "/buckets", label: "nav.buckets", icon: Database },
+  { to: "/connections", label: "nav.connections", icon: Plug },
+  { to: "/maintenance", label: "nav.maintenance", icon: Wrench },
+  { to: "/audit", label: "nav.audit", icon: ScrollText },
+  { to: "/settings", label: "nav.settings", icon: Settings },
 ];
 
 const SELECT =
@@ -82,7 +86,7 @@ export function Layout() {
             Admin
           </span>
         </div>
-        <nav aria-label="Main" className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:pb-0">
+        <nav aria-label={t("nav.main")} className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:pb-0">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === "/"} className={navItem}>
               <Icon aria-hidden className="size-4" />

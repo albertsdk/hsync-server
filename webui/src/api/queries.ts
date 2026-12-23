@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, unwrap, type Schemas } from "./client";
 
@@ -10,10 +10,16 @@ export const queryKeys = {
   accounts: ["accounts"] as const,
   buckets: ["buckets"] as const,
   members: (bucket: string) => ["members", bucket] as const,
+  history: (bucket: string) => ["history", bucket] as const,
+  connections: ["connections"] as const,
+  config: ["config"] as const,
+  audit: ["audit"] as const,
 };
 
 // Live views refresh on their own; the rest refresh on focus and after changes.
 const LIVE_REFRESH_MS = 15_000;
+const CONNECTIONS_REFRESH_MS = 5_000;
+const AUDIT_PAGE_SIZE = 100;
 
 export function useOverview() {
   return useQuery({
@@ -179,5 +185,109 @@ export function useSetOwner(bucket: string) {
         }),
       ),
     onSuccess: () => invalidate(queryKeys.members(bucket), queryKeys.buckets),
+  });
+}
+
+export function useConnections() {
+  return useQuery({
+    queryKey: queryKeys.connections,
+    queryFn: () => unwrap(api.GET("/api/v1/admin/connections")),
+    refetchInterval: CONNECTIONS_REFRESH_MS,
+  });
+}
+
+export function useCloseConnection() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ bucket, cid }: { bucket: string; cid: string }) =>
+      unwrap(
+        api.DELETE("/api/v1/admin/connections/{bucket}/{cid}", {
+          params: { path: { bucket, cid } },
+        }),
+      ),
+    onSuccess: () => invalidate(queryKeys.connections),
+  });
+}
+
+export function useConfig() {
+  return useQuery({
+    queryKey: queryKeys.config,
+    queryFn: () => unwrap(api.GET("/api/v1/admin/config")),
+    // The configuration changes only with a restart.
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** The audit trail, newest first, one page per "load more". */
+export function useAudit() {
+  return useInfiniteQuery({
+    queryKey: queryKeys.audit,
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/admin/audit", {
+          params: { query: { limit: AUDIT_PAGE_SIZE, before: pageParam } },
+        }),
+      ),
+    getNextPageParam: (page) => page.next_before ?? null,
+  });
+}
+
+export function useBucketHistory(bucket: string) {
+  return useQuery({
+    queryKey: queryKeys.history(bucket),
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/admin/buckets/{bucket}/history", { params: { path: { bucket } } })),
+  });
+}
+
+export function useRestoreEntry(bucket: string) {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ entryId, overwrite }: { entryId: string; overwrite: boolean }) =>
+      unwrap(
+        api.POST("/api/v1/admin/buckets/{bucket}/history/{entry_id}/restore", {
+          params: { path: { bucket, entry_id: entryId } },
+          body: { overwrite },
+        }),
+      ),
+    // A restore over an occupied path preserves the replaced bytes first.
+    onSuccess: () => invalidate(queryKeys.history(bucket)),
+  });
+}
+
+export type PruneTarget = "conflicts" | "backups";
+
+const PRUNE_PATHS = {
+  conflicts: "/api/v1/admin/maintenance/prune-conflicts",
+  backups: "/api/v1/admin/maintenance/prune-backups",
+} as const;
+
+/** Conflict-copy or backup cleanup; a dry run unless *dry_run* is false. */
+export function usePrune(target: PruneTarget) {
+  const client = useQueryClient();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: Schemas["PruneRequest"]) => unwrap(api.POST(PRUNE_PATHS[target], { body })),
+    onSuccess: async (result) => {
+      if (result.dry_run || target !== "conflicts") return;
+      // A conflict copy is deleted like any synced file: its bytes join the history.
+      await client.invalidateQueries({ queryKey: ["history"] });
+      await invalidate();
+    },
+  });
+}
+
+export function usePruneHistory() {
+  const client = useQueryClient();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (body: Schemas["HistoryPruneRequest"]) =>
+      unwrap(api.POST("/api/v1/admin/maintenance/prune-history", { body })),
+    onSuccess: async (result) => {
+      if (result.dry_run) return;
+      await client.invalidateQueries({ queryKey: ["history"] });
+      await invalidate();
+    },
   });
 }

@@ -23,6 +23,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Badge, Card, PageHeader, Table, Td, Th } from "../components/ui/surface";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
+import { BucketHistory } from "./BucketHistory";
 import { BucketState } from "./BucketsPage";
 
 type Member = Schemas["BucketMember"];
@@ -195,6 +196,8 @@ export function BucketDetailPage() {
           </Table>
         )}
       </Card>
+
+      {inventory?.on_disk === false ? null : <BucketHistory bucket={bucket} />}
 
       <Card className="mt-6 p-4 ring-red-200 dark:ring-red-900">
         <h2 className="text-sm font-semibold text-red-700 dark:text-red-400">{t("bucket.dangerZone")}</h2>

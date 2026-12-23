@@ -4,12 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json } from "../test/fetch";
-
-const fetchMock = vi.hoisted(() => {
-  const mock = vi.fn<(request: Request) => Promise<Response>>();
-  globalThis.fetch = mock as unknown as typeof fetch;
-  return mock;
-});
+import { fetchMock } from "../test/harness";
 
 import { api, ApiError, CSRF_HEADER, setCsrfToken, setSessionLostHandler, toApiError, unwrap } from "./client";
 
