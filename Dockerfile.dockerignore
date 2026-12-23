@@ -21,6 +21,10 @@
 **/build
 **/dist
 
+# Node dependencies and the console build: the image builds its own
+**/node_modules
+hsync-server/hsync_server/webui_dist/
+
 # Editor / tooling
 **/.vscode
 **/.idea

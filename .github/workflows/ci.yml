@@ -88,6 +88,33 @@ jobs:
           files: hsync-server/coverage.xml
           fail_ci_if_error: false
 
+  # The web admin console: its API types must match the OpenAPI snapshot in
+  # the sibling hsync-common checkout, then tests and the production build.
+  webui:
+    name: web admin console
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-server
+      - *checkout-common
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hsync-server/webui/package-lock.json
+      - name: Install dependencies
+        working-directory: hsync-server/webui
+        run: npm ci --no-audit --no-fund
+      - name: API types match the OpenAPI snapshot
+        working-directory: hsync-server/webui
+        run: npm run check:api
+      - name: Tests
+        working-directory: hsync-server/webui
+        run: npm test
+      - name: Build
+        working-directory: hsync-server/webui
+        run: npm run build
+
   live-transfer:
     name: Live upload, resume and download
     runs-on: ubuntu-latest

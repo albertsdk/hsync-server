@@ -135,3 +135,50 @@ def test_run_script_console_path_is_windows_aware() -> None:
     assert 'VENV_BIN_DIR="Scripts"' in script
     assert 'BIN_EXT=".exe"' in script
     assert 'readonly BIN="${SCRIPT_DIR}/.venv/${VENV_BIN_DIR}/hsync-server${BIN_EXT}"' in script
+
+
+def _function_body(name: str) -> str:
+    match = re.search(rf"^{name}\(\) \{{\n(.*?)^\}}", _script(), re.MULTILINE | re.DOTALL)
+    assert match, f"{name} not found in compile.sh"
+    return match.group(1)
+
+
+def test_every_pyinstaller_build_embeds_the_web_console() -> None:
+    """The console bundle is package data: PyInstaller drops it unless collected."""
+    for flags in ("_onefile_pyi_flags", "_onedir_pyi_flags"):
+        assert "--collect-data hsync_server" in _function_body(flags), flags
+
+
+def test_every_target_builds_the_web_console_first() -> None:
+    supported = re.search(r"Supported targets: ([a-z, -]+)", _script())
+    assert supported, "supported-targets message not found"
+    targets = {t.strip() for t in supported.group(1).split(",")}
+    gate = re.search(r"^\s+([a-z|-]+)\) build_webui ;;$", _script(), re.MULTILINE)
+    assert gate, "no target dispatch runs build_webui"
+    assert set(gate.group(1).split("|")) == targets
+
+
+def test_the_console_is_the_only_package_data() -> None:
+    """``--collect-data hsync_server`` ships every non-Python file of the package."""
+    package = COMPILE_SH.parent / "hsync_server"
+    stray = [
+        path.relative_to(package)
+        for path in package.rglob("*")
+        if path.is_file()
+        and path.suffix not in {".py", ".pyc"}
+        and "webui_dist" not in path.relative_to(package).parts
+        and "__pycache__" not in path.parts
+    ]
+    assert stray == []
+
+
+def test_the_image_builds_and_ships_the_web_console() -> None:
+    dockerfile = (COMPILE_SH.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM .*node:\S+ AS webui$", dockerfile, re.MULTILINE)
+    assert (
+        "COPY --from=webui /hsync_server/webui_dist /project/hsync_server/webui_dist" in dockerfile
+    )
+    ignore = (COMPILE_SH.parent / "Dockerfile.dockerignore").read_text(encoding="utf-8")
+    # A host build or node_modules in the context would leak into the image.
+    assert "hsync-server/hsync_server/webui_dist/" in ignore
+    assert "**/node_modules" in ignore

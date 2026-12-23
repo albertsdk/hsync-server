@@ -3,6 +3,17 @@
 # package. Build via `./docker.sh build`, which sets the correct context and
 # passes `-f hsync-server/Dockerfile`.
 
+### Web admin console (static bundle, architecture-independent)
+# --platform=$BUILDPLATFORM: built once, natively, whatever the target images.
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine3.25 AS webui
+
+WORKDIR /webui
+COPY hsync-server/webui/package.json hsync-server/webui/package-lock.json ./
+RUN npm ci --no-audit --no-fund --loglevel=error
+COPY hsync-server/webui ./
+# vite.config.ts writes to ../hsync_server/webui_dist, i.e. /hsync_server/webui_dist.
+RUN npm run build
+
 ### Builder
 FROM python:3.14.9-alpine3.23 AS builder
 
@@ -51,6 +62,7 @@ COPY hsync-common /hsync-common
 
 # Copy application source code
 COPY hsync-server/hsync_server /project/hsync_server
+COPY --from=webui /hsync_server/webui_dist /project/hsync_server/webui_dist
 
 # Setup directories and permissions in single layer
 RUN addgroup -S hsync \

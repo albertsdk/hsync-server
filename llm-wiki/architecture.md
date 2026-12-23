@@ -63,6 +63,7 @@ freezes the server with PyInstaller. Targets are listed by `compile.sh --help`:
 `native`, `rpi` (onefile), `deb`/`deb-all`, `rpm`/`rpm-all` (onedir payload,
 staged from `packaging/deb/` and `packaging/rpm/`).
 
+- The web admin console is built on the host before every target (`build_webui` in `compile.sh`, Node.js required) and embedded as package data (`--collect-data hsync_server`: `hsync_server/webui_dist/` is the package's only non-Python data, so keep it that way or narrow the flag). The container builds read the same output from the mounted tree; the `Dockerfile` builds it in its own `node` stage; the wheel ships it through the pyproject `include`, built by `.github/workflows/publish-pypi.yml` before `poetry build`.
 - Onefile and onedir flag sets are `_onefile_pyi_flags` / `_onedir_pyi_flags` in `compile.sh`; hidden imports for `hsync_server`/`hsync_common` submodules and uvicorn/websockets dynamic imports are pinned there.
 - Packages install under `/usr/lib/hsync-server`, run as a dedicated `_hsync-server` user, grant the unit `CAP_NET_BIND_SERVICE`, register but do not enable the unit; an RPM erase keeps data and user.
 - Cross-build targets (`deb-all`, `rpm-all`, `rpi`) need Docker with `qemu-user-static`; builder images pin their inputs (digest-pinned binfmt image, verified `rustup-init`).
