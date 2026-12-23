@@ -40,6 +40,7 @@ from hsync_server.config import (
     load_env_file,
 )
 from hsync_server.constants import HSYNC_VERSION, SYSTEM_CONFIG_FILE
+from hsync_server.http_protocol import HeaderDeadlineH11Protocol
 from hsync_server.logger import VALID_LOG_LEVELS, setup_logging
 from hsync_server.server_info import read_certificate_summary, set_served_certificate
 from hsync_server.ssl_utils import get_ssl_config
@@ -464,6 +465,10 @@ def main(
         # 16 MiB default would let an unauthenticated socket make the server
         # buffer and parse a giant auth frame.
         ws_max_size=WS_MAX_MESSAGE_BYTES,
+        # uvicorn's h11 protocol with an absolute deadline on each request head:
+        # its own keep-alive timer restarts on every byte, so a trickling client
+        # could hold a socket forever (see ``hsync_server.http_protocol``).
+        http=HeaderDeadlineH11Protocol,
         **ssl_config,
     )
 

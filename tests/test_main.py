@@ -139,6 +139,18 @@ class TestStartupOptions:
         _, kwargs = mock_run.call_args
         assert kwargs["proxy_headers"] is False
 
+    def test_uvicorn_serves_with_the_header_deadline_protocol(self):
+        """A trickled request head must not hold a socket forever (slowloris)."""
+        from hsync_server.http_protocol import HeaderDeadlineH11Protocol
+
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        with run_p as mock_run, log_p, ssl_p, reload_p:
+            result = runner.invoke(cli.app, [])
+
+        assert result.exit_code == 0
+        _, kwargs = mock_run.call_args
+        assert kwargs["http"] is HeaderDeadlineH11Protocol
+
     def test_uvicorn_keeps_the_server_log_format(self):
         """uvicorn's access and startup lines go through loguru, not its own config."""
         run_p, log_p, ssl_p, reload_p = _patches(reload=False)

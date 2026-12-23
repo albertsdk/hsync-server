@@ -353,6 +353,12 @@ is the exception: it keeps the large cap and its own 50 MB bound.
 export HSYNC_MAX_METADATA_REQUEST_BODY_SIZE=65536   # 64 KiB
 ```
 
+Each request line and its headers must arrive within 30 seconds of the
+connection opening (after the TLS handshake) or of the previous response;
+trickling bytes does not extend it, so a client cannot hold sockets open by
+sending a header a byte at a time. A late connection is closed without an
+answer.
+
 Concurrent transfer bodies (uploads, delta applies and delta signature
 batches) are budgeted process-wide and per client IP;
 requests over the budget get `503` with `Retry-After`. The tunables are
