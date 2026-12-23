@@ -115,6 +115,50 @@ jobs:
         working-directory: hsync-server/webui
         run: npm run build
 
+  # The built console in a real browser against a real server: session
+  # cookie, CSP, client-side routing and a full operator flow.
+  webui-e2e:
+    name: web admin console (browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout-server
+      - *checkout-common
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+      - *install-poetry
+      # e2e/serve.mjs starts the server from hsync-server/.venv.
+      - name: Install dependencies
+        working-directory: hsync-server
+        run: |
+          poetry config virtualenvs.in-project true
+          poetry install --no-interaction
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hsync-server/webui/package-lock.json
+      - name: Install console dependencies and Chromium
+        working-directory: hsync-server/webui
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build
+        working-directory: hsync-server/webui
+        run: npm run build
+      - name: End-to-end tests
+        working-directory: hsync-server/webui
+        run: npm run test:e2e
+      - name: Keep the traces of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: webui-e2e-traces
+          path: hsync-server/webui/test-results/
+
   live-transfer:
     name: Live upload, resume and download
     runs-on: ubuntu-latest

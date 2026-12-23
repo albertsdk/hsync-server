@@ -81,3 +81,6 @@ Thumbs.db
 
 # Web admin console build output (built from webui/)
 hsync_server/webui_dist/
+webui/node_modules/
+webui/test-results/
+webui/playwright-report/

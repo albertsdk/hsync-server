@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2025 Alberto Basso
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { E2E_ADMIN_TOKEN } from "./constants.mjs";
+
+/** Fail the test on a CSP violation or an uncaught error in the page. */
+function watchForFaults(page: Page): string[] {
+  const faults: string[] = [];
+  page.on("pageerror", (error) => faults.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error" && /Content Security Policy|Refused to/i.test(message.text())) {
+      faults.push(`console: ${message.text()}`);
+    }
+  });
+  return faults;
+}
+
+async function signIn(page: Page) {
+  await page.goto("/admin/");
+  await page.getByLabel("Admin token").fill(E2E_ADMIN_TOKEN);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+}
+
+test("a bad token is refused", async ({ page }) => {
+  const faults = watchForFaults(page);
+  await page.goto("/admin/");
+  await page.getByLabel("Admin token").fill("hs_HsyncAdminBuiltinId01_" + "0".repeat(64));
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText("This token is not valid.")).toBeVisible();
+  expect(faults).toEqual([]);
+});
+
+test("the session survives a reload over http://127.0.0.1 and ends at logout", async ({ page, context }) => {
+  const faults = watchForFaults(page);
+  await signIn(page);
+
+  // The cookie is Secure and HttpOnly; the browser keeps it on loopback.
+  const [cookie] = (await context.cookies()).filter((c) => c.name === "hsync_admin_session");
+  expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict" });
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+  // A deep link is served by the SPA fallback and routed client-side.
+  await page.goto("/admin/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByText("HSYNC_ADMIN_KEY")).toBeVisible();
+
+  await page.getByRole("button", { name: "Log out" }).first().click();
+  await expect(page.getByLabel("Admin token")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Admin token")).toBeVisible();
+  expect(faults).toEqual([]);
+});
+
+test("an operator creates an account and a bucket, then removes them", async ({ page }) => {
+  const faults = watchForFaults(page);
+  await signIn(page);
+
+  // Account: the token is shown once.
+  await page.getByRole("link", { name: "Accounts" }).click();
+  await page.getByRole("button", { name: "New account" }).click();
+  const create = page.getByRole("dialog", { name: "New account" });
+  await create.getByLabel("Name").fill("laptop");
+  await create.getByRole("button", { name: "Create" }).click();
+  const reveal = page.getByRole("dialog");
+  await expect(reveal.getByText(/^hs_[A-Za-z0-9]+_[0-9a-f]{64}$/)).toBeVisible();
+  await reveal.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByRole("cell", { name: "laptop", exact: true })).toBeVisible();
+
+  // Bucket owned by the new account.
+  await page.getByRole("link", { name: "Buckets" }).click();
+  await page.getByRole("button", { name: "New bucket" }).click();
+  const bucket = page.getByRole("dialog", { name: "New bucket" });
+  await bucket.getByLabel("Name").fill("photos");
+  await bucket.getByLabel("Owner").selectOption({ label: "laptop" });
+  await bucket.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { name: "photos" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "laptop", exact: true })).toBeVisible();
+
+  // Delete it, typing its name.
+  await page.getByRole("button", { name: "Delete bucket" }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete bucket photos?" });
+  await confirm.getByRole("textbox").fill("photos");
+  await confirm.getByRole("button", { name: "Delete bucket" }).click();
+  await expect(page.getByRole("heading", { name: "Buckets" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "photos" })).toHaveCount(0);
+
+  // The audit log names the console session.
+  await page.getByRole("link", { name: "Audit log" }).click();
+  await expect(page.getByText("DELETE /api/v1/buckets/photos")).toBeVisible();
+  await expect(page.getByText("POST /api/v1/admin/clients")).toBeVisible();
+  expect(faults).toEqual([]);
+});

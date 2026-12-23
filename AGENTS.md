@@ -101,7 +101,8 @@ Commands (inside the project, through its local virtualenv; `ruff` is not on
   (`.venv/bin/python scripts/export_openapi.py`), then the console types
   (`cd webui && npm run gen:api`), in the same task.
 * Console checks, from `webui/`: `npm run check:api`, `npm test`,
-  `npm run build`. Never commit `webui/node_modules/` or
+  `npm run build`, then `npm run test:e2e` (a real browser against a real
+  server). Never commit `webui/node_modules/` or
   `hsync_server/webui_dist/`.
 
 ## Changelog

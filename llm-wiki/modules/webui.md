@@ -20,6 +20,7 @@ files instead of naming their symbols.
 | Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
 | UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals |
 | Tests | [`test/harness.tsx`](../../webui/src/test/harness.tsx), [`test/setup.ts`](../../webui/src/test/setup.ts) | the whole app against a routed fetch double; setup installs the double before any module and polyfills `<dialog>` for jsdom |
+| End-to-end | [`e2e/`](../../webui/e2e/), [`playwright.config.ts`](../../webui/playwright.config.ts) | Playwright drives the built bundle against a real server started by [`e2e/serve.mjs`](../../webui/e2e/serve.mjs); the only place the `Secure` cookie on loopback and the CSP are exercised in a browser |
 
 ## Invariants
 
