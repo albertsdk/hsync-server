@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The last-admin guard counts only active admins whose key has not expired.
 - `expires_at` must be in the future when creating an account, rotating a key or setting an expiry.
 - `HSYNC_RATE_LIMIT_ADMIN` and `HSYNC_RATE_LIMIT_AUTH` are set only in the environment, never from the console.
+- `HSYNC_TRUSTED_PROXIES` defaults to `127.0.0.1,::1` and alone decides whose `X-Forwarded-For` is honoured; uvicorn no longer applies forwarded headers itself.
+- The overwrite snapshot is named `<path>.backup.part.part` (it was `<path>.backup`), a name no peer can upload: a user file called `*.backup` is ordinary content.
+- API responses are gzipped at zlib level 6 instead of 9: about 40% less event-loop CPU on a large file listing for a body about 0.4% larger.
+- The request-id, version and rate-limit middlewares are pure ASGI: light requests are 7–25% faster.
 
 ### Removed
 
@@ -40,11 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Symlink targets with `..` after a name are refused, and renames that would rebase a link outside the bucket are rejected (cross-bucket escape).
+- `X-Forwarded-For` is honoured only from a peer listed in `HSYNC_TRUSTED_PROXIES`: a client can no longer choose its own address to dodge per-client limits and bans.
+- A file uploaded as `<name>.backup` can no longer overwrite or stand in for the server's snapshot of `<name>`.
 
 ### Fixed
 
 - `dev.env.example` / `prod.env.example` set `HSYNC_MIN_FREE_DISK_SPACE` with a unit, so the server starts with them.
 - Deleting a bucket also deletes the versions the history store preserved for it.
+- `HSYNC_RATE_LIMIT_DEFAULT` applies to every route without a limit of its own (`/health`, bucket info, creation and deletion, file deletion, members, owner, `/metrics`, the console assets); before, slowapi's middleware exempted them all.
+- A write that fills the disk, a quota or the state database answers `507` `HSYNC-4004`, like the free-space guard, instead of `500`.
+- A failed overwrite no longer leaves its `.backup.part.part` snapshot behind when the file was never replaced.
+- `bench/bench_api.py` seeds its bucket again (it sent the directory inside the multipart filename, which the server refuses).
 
 ## [1.2.0] - 2026-12-05
 
