@@ -2,7 +2,8 @@
 // Copyright (c) 2025 Alberto Basso
 
 import { CalendarClock, KeyRound, Plus, Power, PowerOff, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 
 import type { Schemas } from "../api/client";
 import {
@@ -237,7 +238,11 @@ export function AccountsPage() {
   const accounts = useAccounts();
   const setEnabled = useSetAccountEnabled();
   const remove = useDeleteAccount();
-  const [filter, setFilter] = useState("");
+  // ?q= pre-fills the filter: the command palette links accounts that way.
+  const [searchParams] = useSearchParams();
+  const linked = searchParams.get("q") ?? "";
+  const [filter, setFilter] = useState(linked);
+  useEffect(() => setFilter(linked), [linked]);
   const [modal, setModal] = useState<Modal>(null);
   const [cascade, setCascade] = useState(false);
 

@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { Database, LayoutDashboard, LogOut, Plug, ScrollText, Settings, Users, Wrench } from "lucide-react";
-import type { ComponentType } from "react";
+import { LogOut, Search } from "lucide-react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 
 import { useSession, useSignedIn } from "../auth/session";
 import { LANGUAGE_NAMES, LANGUAGES, useI18n, type Language } from "../i18n";
-import type { MessageKey } from "../i18n/en";
 import { THEME_CHOICES, useTheme, type ThemeChoice } from "../lib/theme";
+import { CommandPalette, isPaletteShortcut } from "./CommandPalette";
 import { Logo } from "./common";
+import { NAV } from "./nav";
 import { Button } from "./ui/button";
 
-const NAV: { to: string; label: MessageKey; icon: ComponentType<{ className?: string }> }[] = [
-  { to: "/", label: "nav.dashboard", icon: LayoutDashboard },
-  { to: "/accounts", label: "nav.accounts", icon: Users },
-  { to: "/buckets", label: "nav.buckets", icon: Database },
-  { to: "/connections", label: "nav.connections", icon: Plug },
-  { to: "/maintenance", label: "nav.maintenance", icon: Wrench },
-  { to: "/audit", label: "nav.audit", icon: ScrollText },
-  { to: "/settings", label: "nav.settings", icon: Settings },
-];
+const SHORTCUT_LABEL = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? "") ? "⌘K" : "Ctrl K";
 
 const SELECT =
   "rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs ring-1 ring-inset ring-zinc-300 dark:ring-zinc-700";
@@ -64,6 +57,17 @@ export function Layout() {
   const [theme, setTheme] = useTheme();
   const { logout } = useSession();
   const session = useSignedIn();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isPaletteShortcut(event)) return;
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const navItem = ({ isActive }: { isActive: boolean }) =>
     "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors " +
@@ -85,6 +89,18 @@ export function Layout() {
           <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
             Admin
           </span>
+        </div>
+        <div className="px-2 pb-2">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-keyshortcuts="Control+K Meta+K"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-zinc-500 ring-1 ring-inset ring-zinc-200 hover:bg-zinc-50 dark:ring-zinc-800 dark:hover:bg-zinc-800"
+          >
+            <Search aria-hidden className="size-4" />
+            <span className="flex-1 text-left">{t("palette.open")}</span>
+            <kbd className="font-sans text-xs text-zinc-400">{SHORTCUT_LABEL}</kbd>
+          </button>
         </div>
         <nav aria-label={t("nav.main")} className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-1 md:flex-col md:pb-0">
           {NAV.map(({ to, label, icon: Icon }) => (
@@ -117,6 +133,7 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

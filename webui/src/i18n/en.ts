@@ -265,6 +265,15 @@ export const en = {
   "activity.time": "Time",
   "activity.showTable": "Table",
   "activity.showCharts": "Charts",
+
+  "palette.title": "Go to",
+  "palette.open": "Search",
+  "palette.placeholder": "Pages, accounts, buckets…",
+  "palette.empty": "Nothing matches.",
+  "palette.pages": "Pages",
+  "palette.accounts": "Accounts",
+  "palette.buckets": "Buckets",
+  "palette.actions": "Actions",
 } as const;
 
 export type MessageKey = keyof typeof en;

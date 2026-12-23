@@ -81,6 +81,14 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
   await expect(page.getByRole("heading", { name: "photos" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "laptop", exact: true })).toBeVisible();
 
+  // The command palette finds it again from anywhere.
+  await page.getByRole("link", { name: "Dashboard" }).click();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Go to" }).fill("phot");
+  await expect(page.getByRole("option", { name: /photos/ })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "photos" })).toBeVisible();
+
   // Delete it, typing its name.
   await page.getByRole("button", { name: "Delete bucket" }).click();
   const confirm = page.getByRole("dialog", { name: "Delete bucket photos?" });

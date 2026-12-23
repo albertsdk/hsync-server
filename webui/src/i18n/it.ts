@@ -265,4 +265,13 @@ export const it: Record<MessageKey, string> = {
   "activity.time": "Ora",
   "activity.showTable": "Tabella",
   "activity.showCharts": "Grafici",
+
+  "palette.title": "Vai a",
+  "palette.open": "Cerca",
+  "palette.placeholder": "Pagine, account, bucket…",
+  "palette.empty": "Nessun risultato.",
+  "palette.pages": "Pagine",
+  "palette.accounts": "Account",
+  "palette.buckets": "Bucket",
+  "palette.actions": "Azioni",
 };

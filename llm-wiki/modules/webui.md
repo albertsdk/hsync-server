@@ -18,6 +18,7 @@ files instead of naming their symbols.
 | Session | [`auth/session.tsx`](../../webui/src/auth/session.tsx) | CSRF token in memory only; recovered by `GET` on the session path at load |
 | i18n | [`i18n/`](../../webui/src/i18n/) | `en.ts` is the key source; other dictionaries are `Record<MessageKey, string>` |
 | Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
+| Navigation | [`components/nav.ts`](../../webui/src/components/nav.ts), [`components/CommandPalette.tsx`](../../webui/src/components/CommandPalette.tsx) | one page list feeds the sidebar and the Ctrl/Cmd+K palette; the palette is a WAI-ARIA combobox over a listbox, mounted only while open (account and bucket lists load then), and links an account as `/accounts?q=<name>` |
 | UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals |
 | Tests | [`test/harness.tsx`](../../webui/src/test/harness.tsx), [`test/setup.ts`](../../webui/src/test/setup.ts) | the whole app against a routed fetch double; setup installs the double before any module and polyfills `<dialog>` for jsdom |
 | End-to-end | [`e2e/`](../../webui/e2e/), [`playwright.config.ts`](../../webui/playwright.config.ts) | Playwright drives the built bundle against a real server started by [`e2e/serve.mjs`](../../webui/e2e/serve.mjs); the only place the `Secure` cookie on loopback and the CSP are exercised in a browser |

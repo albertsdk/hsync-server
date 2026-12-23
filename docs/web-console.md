@@ -74,6 +74,11 @@ asks you to type its name. Every change made through the console is recorded in
 the server's admin audit trail, attributed to your account
 ([API Reference → Operator views](api.md#operator-views-and-maintenance)).
 
+To jump anywhere, press **Ctrl+K** (**⌘K** on a Mac) or click **Search** at the
+top of the sidebar, then type part of a page, account or bucket name: arrows
+move through the results, Enter opens one, Escape closes the search. An account
+opens the account list filtered to its name, a bucket opens its detail page.
+
 The theme (system, light, dark) and the language (English, Italian) are under
 the sidebar and are kept in the browser.
 
