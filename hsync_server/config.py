@@ -27,7 +27,7 @@ from hsync_common.models.folder import (
 )
 from hsync_common.models.tombstone import TOMBSTONE_TTL_DAYS_DEFAULT
 from hsync_common.text import split_csv
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from hsync_server.constants import DEFAULT_BIND_ADDRESS
@@ -106,6 +106,8 @@ class Settings(BaseSettings):
         env_prefix="HSYNC_",
         env_file_encoding="utf-8",
         populate_by_name=True,
+        # The input of a rejected admin key is the key itself.
+        hide_input_in_errors=True,
     )
 
     # Server Configuration
@@ -529,6 +531,23 @@ def get_settings() -> Settings:
     # variables by pydantic-settings; the static checker cannot see this,
     # hence the explicit ignore for the "missing argument" false positive.
     return Settings()  # type: ignore[call-arg]
+
+
+def describe_settings_error(exc: ValidationError) -> str | None:
+    """Describe invalid ``HSYNC_*`` variables for the operator, without their values.
+
+    Returns:
+        One ``;``-separated reason per invalid setting, or ``None`` when *exc*
+        comes from another model.
+    """
+    if exc.title != Settings.__name__:
+        return None
+    reasons = []
+    for error in exc.errors(include_url=False, include_context=False, include_input=False):
+        reason = error["msg"].removeprefix("Value error, ")
+        variable = f"HSYNC_{'_'.join(map(str, error['loc'])).upper()}"
+        reasons.append(reason if variable in reason else f"{variable}: {reason}")
+    return "; ".join(reasons)
 
 
 # =============================================================================

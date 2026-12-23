@@ -8,7 +8,7 @@ there first.
 
 | Component | Entry points | Role |
 | --- | --- | --- |
-| Config | `hsync_server/config.py::Settings`, `hsync_server/config.py::get_settings` | pydantic-settings, all knobs are `HSYNC_*`; read through typed `get_*` accessors, never `Settings` directly |
+| Config | `hsync_server/config.py::Settings`, `hsync_server/config.py::get_settings` | pydantic-settings, all knobs are `HSYNC_*`; read through typed `get_*` accessors, never `Settings` directly; an invalid value ends every CLI command with one line (`hsync_server/__main__.py::run`, `hsync_server/config.py::describe_settings_error`), and `hide_input_in_errors` keeps the admin key out of the error |
 | Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/auth.py::verify_token`, `hsync_server/auth.py::require_admin` | token verify, admin gate |
 | Rate limiting | `hsync-common/hsync_common/net.py::source_budget_key`, `hsync_server/rate_limiter.py::AuthAttemptLimiter` | per-network budgets |
 | Body admission | `hsync_server/middleware.py::PreAuthBodyMiddleware`, `hsync_server/middleware.py::MaxRequestSizeMiddleware` | auth and caps before a body is parsed |

@@ -28,6 +28,7 @@ from pydantic import ValidationError
 from hsync_server.cli.common import _fail
 from hsync_server.cli.registry import app
 from hsync_server.config import (
+    describe_settings_error,
     get_allow_plaintext,
     get_host,
     get_log_level,
@@ -344,20 +345,13 @@ def main(
         return
 
     # Get configuration values (CLI args take precedence over env vars).
-    # Settings validation runs lazily here; translate any ValidationError into
-    # a user-friendly message before the logger is even configured.
-    try:
-        effective_log_level = log_level or get_log_level()
-        effective_host, port_candidate = _resolve_bind_host_port(host, port)
-        effective_port = port_candidate or get_port()
-        effective_ssl_enabled = ssl_enabled or get_ssl_enabled()
-        effective_ssl_certfile = ssl_certfile or get_ssl_certfile()
-        effective_ssl_keyfile = ssl_keyfile or get_ssl_keyfile()
-        effective_ssl_cert_dir = ssl_cert_dir or get_ssl_cert_dir()
-    except ValidationError as exc:
-        for err in exc.errors():
-            print(f"Configuration error: {err['msg']}", file=sys.stderr)
-        raise typer.Exit(1) from None
+    effective_log_level = log_level or get_log_level()
+    effective_host, port_candidate = _resolve_bind_host_port(host, port)
+    effective_port = port_candidate or get_port()
+    effective_ssl_enabled = ssl_enabled or get_ssl_enabled()
+    effective_ssl_certfile = ssl_certfile or get_ssl_certfile()
+    effective_ssl_keyfile = ssl_keyfile or get_ssl_keyfile()
+    effective_ssl_cert_dir = ssl_cert_dir or get_ssl_cert_dir()
 
     # Reject an unusable storage root here, with one actionable line: the
     # lifespan hash preload would otherwise abort startup with a traceback.
@@ -470,7 +464,15 @@ def run() -> None:
     # it, so their state DB would otherwise be left to the garbage collector.
     # The close is idempotent, so a served process closes twice by design.
     atexit.register(close_shared_state)
-    app()
+    try:
+        app()
+    except ValidationError as exc:
+        # The settings are validated on first use, which differs per command.
+        reason = describe_settings_error(exc)
+        if reason is None:
+            raise
+        typer.echo(f"Error: invalid configuration: {reason}", err=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
