@@ -6,6 +6,7 @@ import { useEffect, useId, useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { useI18n } from "../../i18n";
+import { useToastHost } from "./toast";
 
 interface DialogProps {
   open: boolean;
@@ -16,6 +17,11 @@ interface DialogProps {
   footer: ReactNode;
   /** When set, the body is a form and Enter submits it. */
   onSubmit?: () => void;
+  /**
+   * False when closing by accident would lose something (a secret shown once):
+   * Escape and the close button do nothing, only the footer's actions close.
+   */
+  dismissible?: boolean;
 }
 
 /**
@@ -23,11 +29,21 @@ interface DialogProps {
  * and restores focus on close, and no style element is injected (the console
  * CSP forbids inline styles).
  */
-export function Dialog({ open, onClose, title, description, children, footer, onSubmit }: DialogProps) {
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  onSubmit,
+  dismissible = true,
+}: DialogProps) {
   const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  useToastHost(ref, open);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -54,14 +70,16 @@ export function Dialog({ open, onClose, title, description, children, footer, on
             </div>
           ) : null}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t("common.close")}
-          className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-        >
-          <X aria-hidden className="size-4" />
-        </button>
+        {dismissible ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("common.close")}
+            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+        ) : null}
       </div>
       {children ? <div className="space-y-4 px-5 py-4">{children}</div> : null}
       <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-3 dark:border-zinc-800">
@@ -78,7 +96,7 @@ export function Dialog({ open, onClose, title, description, children, footer, on
       onClose={onClose}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       className="m-auto w-full max-w-lg rounded-xl bg-white p-0 text-zinc-900 shadow-xl dark:bg-zinc-900 dark:text-zinc-100"
     >

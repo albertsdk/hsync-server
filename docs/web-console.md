@@ -36,7 +36,9 @@ Paste the token of an **admin** account (`hs_<id>_<secret>`) and choose
 answers with a session cookie that JavaScript cannot read.
 
 - A session ends after 30 minutes without activity and 12 hours after sign-in,
-  or when you choose **Log out**. Restarting the server ends every session.
+  or when you choose **Log out**. Activity means using the console in any of
+  its tabs: the refreshes a page makes on its own do not keep an unattended
+  screen signed in. Restarting the server ends every session.
 - Disabling or deleting the account, rotating its key, or removing its admin
   role ends its sessions at the next request.
 - Only the account's current key signs in: during a rotation grace window the
@@ -61,7 +63,9 @@ deleted from the console, since each would end the session: use another admin
 account or the CLI.
 
 A maintenance preview belongs to the criteria it ran with: changing the age, the
-size budget or the bucket discards it, so a deletion always matches what you saw.
+size budget or the bucket discards it, so a deletion always runs with the
+criteria you saw. It selects again when it runs: an item that has aged past the
+limit since the preview is deleted too, and the result reports the final count.
 Restoring a version puts it back at its path as a new change that clients sync;
 if a file is there now, the restore is refused unless you choose to replace it,
 and the replaced content is preserved first.

@@ -28,7 +28,11 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.security.utils import get_authorization_scheme_param
-from hsync_common.protocol.rest import ADMIN_SESSION_COOKIE, HEADER_ADMIN_CSRF
+from hsync_common.protocol.rest import (
+    ADMIN_SESSION_COOKIE,
+    HEADER_ADMIN_BACKGROUND,
+    HEADER_ADMIN_CSRF,
+)
 from loguru import logger as log
 
 from hsync_server.admin_sessions import admin_sessions
@@ -340,7 +344,9 @@ def verify_session(request: Request) -> AuthContext:
     The session only proves the browser logged in; the account behind it is
     re-read on every request, so a disabled, rotated, expired or demoted admin
     loses its sessions at once, as it loses its tokens. A state-changing method
-    must echo the session's CSRF token. A missing, expired or orphaned session
+    must echo the session's CSRF token, and a request carrying
+    ``HEADER_ADMIN_BACKGROUND`` leaves the idle deadline where it was. A
+    missing, expired or orphaned session
     answers 401; the wrong network or a bad CSRF token answers 403.
 
     Consumers: :func:`verify_api_key` (cookie fallback) and
@@ -353,7 +359,9 @@ def verify_session(request: Request) -> AuthContext:
     if not console_network_allowed(address):
         log.warning(f"[SECURITY] Console session refused from {address}")
         raise ForbiddenError
-    session = admin_sessions.lookup(session_id)
+    # A refresh the page sent on its own is not the operator's activity.
+    background = request.headers.get(HEADER_ADMIN_BACKGROUND) == "1"
+    session = admin_sessions.lookup(session_id, touch=not background)
     if session is None:
         raise _not_authenticated()
     store = get_auth_store()

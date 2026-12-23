@@ -10,6 +10,7 @@ import { formatDateTime, formatRelative } from "../lib/format";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { Field, Input } from "./ui/field";
+import { useToast } from "./ui/toast";
 
 /** "3 minutes ago", with the exact moment on hover and for screen readers. */
 export function RelativeTime({ unix }: { unix: number | null | undefined }) {
@@ -20,6 +21,23 @@ export function RelativeTime({ unix }: { unix: number | null | undefined }) {
     <time dateTime={new Date(unix * 1000).toISOString()} title={exact}>
       {formatRelative(unix, language)}
     </time>
+  );
+}
+
+/** A message whose `backticked` parts are commands: those render as code. */
+export function RichText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("`").map((part, index) =>
+        index % 2 === 1 ? (
+          <code key={index} className="rounded bg-zinc-900/5 px-1 font-mono text-[0.9em] dark:bg-white/10">
+            {part}
+          </code>
+        ) : (
+          part
+        ),
+      )}
+    </>
   );
 }
 
@@ -117,6 +135,23 @@ export function ConfirmDialog({
   );
 }
 
+/**
+ * Copy *text* to the clipboard, then call *onCopied*; a refusal (permission,
+ * no clipboard) is reported, since the operator would otherwise paste nothing.
+ */
+export function useCopy(text: string, onCopied: () => void): () => void {
+  const { t } = useI18n();
+  const toast = useToast();
+  return () => {
+    const clipboard = globalThis.navigator?.clipboard;
+    if (!clipboard) {
+      toast.error(t("common.copyFailed"));
+      return;
+    }
+    clipboard.writeText(text).then(onCopied, () => toast.error(t("common.copyFailed")));
+  };
+}
+
 /** A secret shown once, with a copy button and a warning that it cannot be recovered. */
 export function TokenReveal({
   open,
@@ -131,10 +166,7 @@ export function TokenReveal({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    await navigator.clipboard.writeText(token);
-    setCopied(true);
-  };
+  const copy = useCopy(token, () => setCopied(true));
   const close = () => {
     setCopied(false);
     onClose();
@@ -144,6 +176,8 @@ export function TokenReveal({
       open={open}
       onClose={close}
       title={title}
+      // Shown once: only "I have saved it" closes it, never a stray Escape.
+      dismissible={false}
       footer={
         <Button variant="primary" onClick={close}>
           {t("accounts.token.done")}
@@ -158,7 +192,7 @@ export function TokenReveal({
         <code className="min-w-0 flex-1 break-all rounded-md bg-zinc-100 p-2 font-mono text-xs dark:bg-zinc-800">
           {token}
         </code>
-        <Button onClick={() => void copy()} aria-live="polite">
+        <Button onClick={copy} aria-live="polite">
           {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
           {copied ? t("common.copied") : t("common.copy")}
         </Button>

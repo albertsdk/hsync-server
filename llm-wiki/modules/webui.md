@@ -15,11 +15,11 @@ files instead of naming their symbols.
 | Entry, providers | [`main.tsx`](../../webui/src/main.tsx), [`App.tsx`](../../webui/src/App.tsx) | `BrowserRouter` basename `/admin`; the session gate renders the login page or the layout routes |
 | API client | [`api/client.ts`](../../webui/src/api/client.ts) | openapi-fetch over the generated [`schema.d.ts`](../../webui/src/api/schema.d.ts); middleware adds the CSRF header to unsafe methods and reports a 401 (except on the session path) as a lost session |
 | Queries, mutations | [`api/queries.ts`](../../webui/src/api/queries.ts) | TanStack Query; every mutation invalidates its list and the overview |
-| Session | [`auth/session.tsx`](../../webui/src/auth/session.tsx) | CSRF token in memory only; recovered by `GET` on the session path at load |
-| i18n | [`i18n/`](../../webui/src/i18n/) | `en.ts` is the key source; other dictionaries are `Record<MessageKey, string>` |
+| Session | [`auth/session.tsx`](../../webui/src/auth/session.tsx), [`auth/presence.ts`](../../webui/src/auth/presence.ts) | CSRF token in memory only; recovered by `GET` on the session path at load. Presence is the last operator input in any console tab (shared through `localStorage`): after a minute without it the client marks requests `X-HSYNC-Background: 1`, and after the session's `idle_timeout_seconds` the page logs out by itself; input on a page that sends nothing pings the session every 5 minutes |
+| i18n | [`i18n/`](../../webui/src/i18n/) | `en.ts` is the key source; other dictionaries are `Record<MessageKey, string>`. A message with a count is `"singular\|plural"`, chosen by `Intl.PluralRules`; backticked parts render as code through `RichText` |
 | Pages | [`pages/`](../../webui/src/pages/) | dashboard alerts derive client-side from overview, accounts and buckets |
 | Navigation | [`components/nav.ts`](../../webui/src/components/nav.ts), [`components/CommandPalette.tsx`](../../webui/src/components/CommandPalette.tsx) | one page list feeds the sidebar and the Ctrl/Cmd+K palette; the palette is a WAI-ARIA combobox over a listbox, mounted only while open (account and bucket lists load then), and links an account as `/accounts?q=<name>` |
-| UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals |
+| UI kit | [`components/ui/`](../../webui/src/components/ui/) | Tailwind only; native `<dialog>` for modals. A modal makes the page inert, so toasts portal into the topmost open dialog (`useToastHost`); `dismissible={false}` keeps a one-time secret from closing on Escape |
 | Tests | [`test/harness.tsx`](../../webui/src/test/harness.tsx), [`test/setup.ts`](../../webui/src/test/setup.ts) | the whole app against a routed fetch double; setup installs the double before any module and polyfills `<dialog>` for jsdom |
 | End-to-end | [`e2e/`](../../webui/e2e/), [`playwright.config.ts`](../../webui/playwright.config.ts) | Playwright drives the built bundle against a real server started by [`e2e/serve.mjs`](../../webui/e2e/serve.mjs); the only place the `Secure` cookie on loopback and the CSP are exercised in a browser |
 
@@ -36,11 +36,13 @@ files instead of naming their symbols.
   ([`lib/theme.ts`](../../webui/src/lib/theme.ts)), not an inline script.
 - **The token is never stored**: the login form clears it whatever the outcome.
 - **Maintenance previews are bound to their criteria**: editing a field drops
-  the preview, so the delete (`dry_run: false`) always repeats exactly what the
-  operator saw. The server endpoints default to a dry run as well.
+  the preview, so the delete (`dry_run: false`) runs with the criteria the
+  operator saw; it selects again, so its count may grow by what aged
+  meanwhile. The server endpoints default to a dry run as well.
 - Path constants the client cannot import from Python (`CSRF_HEADER`,
-  `SESSION_PATH`) mirror `hsync-common/hsync_common/protocol/rest.py::HEADER_ADMIN_CSRF`
-  and `::REST_ADMIN_SESSION_PATH`; the generated path types catch a renamed route.
+  `BACKGROUND_HEADER`, `SESSION_PATH`) mirror
+  `hsync-common/hsync_common/protocol/rest.py::HEADER_ADMIN_CSRF`,
+  `::HEADER_ADMIN_BACKGROUND` and `::REST_ADMIN_SESSION_PATH`; the generated path types catch a renamed route.
 - Vite writes to `hsync_server/webui_dist/` (git-ignored, packaged through the
   poetry `include`); `hsync_server/webui.py::webui_available` turns its absence
   into a 404 and a startup warning.

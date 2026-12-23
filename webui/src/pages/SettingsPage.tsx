@@ -5,7 +5,7 @@ import { Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useConfig, useOverview } from "../api/queries";
-import { RelativeTime } from "../components/common";
+import { RelativeTime, RichText, useCopy } from "../components/common";
 import { Button } from "../components/ui/button";
 import { Checkbox, Input } from "../components/ui/field";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
@@ -30,14 +30,9 @@ function Value({ value }: { value: unknown }) {
 function CopyButton({ text }: { text: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const copy = useCopy(text, () => setCopied(true));
   return (
-    <Button
-      size="sm"
-      aria-live="polite"
-      onClick={() =>
-        void navigator.clipboard.writeText(text).then(() => setCopied(true))
-      }
-    >
+    <Button size="sm" aria-live="polite" onClick={copy}>
       {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
       {copied ? t("common.copied") : t("common.copy")}
     </Button>
@@ -73,7 +68,9 @@ function TlsCard() {
       ) : (
         <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">{t("dashboard.alert.tlsOff")}</p>
       )}
-      <p className="mt-4 text-xs text-zinc-500">{t("settings.tlsHint")}</p>
+      <p className="mt-4 text-xs text-zinc-500">
+        <RichText text={t("settings.tlsHint")} />
+      </p>
     </Card>
   );
 }

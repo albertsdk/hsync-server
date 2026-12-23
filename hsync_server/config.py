@@ -284,7 +284,7 @@ class Settings(BaseSettings):
     )
     rate_limit_admin: str = Field(
         default="20/minute",
-        description="Rate limit for admin account creation and key rotation",
+        description="Requests per client address to each admin endpoint, console included",
     )
     rate_limit_auth: str = Field(
         default="30/minute",

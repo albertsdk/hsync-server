@@ -68,8 +68,23 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
   await create.getByRole("button", { name: "Create" }).click();
   const reveal = page.getByRole("dialog");
   await expect(reveal.getByText(/^hs_[A-Za-z0-9]+_[0-9a-f]{64}$/)).toBeVisible();
+  // Shown once: a stray Escape must not lose it.
+  await page.keyboard.press("Escape");
+  await expect(reveal).toBeVisible();
   await reveal.getByRole("button", { name: "I have saved it" }).click();
   await expect(page.getByRole("cell", { name: "laptop", exact: true })).toBeVisible();
+
+  // A refusal shows above the open form, where it can be read and dismissed.
+  await page.getByRole("button", { name: "New account" }).click();
+  const again = page.getByRole("dialog", { name: "New account" });
+  await again.getByLabel("Name").fill("laptop");
+  await again.getByRole("button", { name: "Create" }).click();
+  const refusal = again.getByRole("alert");
+  await expect(refusal).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("refusal.png") });
+  await refusal.getByRole("button", { name: "Close" }).click();
+  await expect(refusal).toHaveCount(0);
+  await again.getByRole("button", { name: "Cancel" }).click();
 
   // Bucket owned by the new account.
   await page.getByRole("link", { name: "Buckets" }).click();
@@ -100,7 +115,8 @@ test("an operator creates an account and a bucket, then removes them", async ({ 
   // The audit log names the console session.
   await page.getByRole("link", { name: "Audit log" }).click();
   await expect(page.getByText("DELETE /api/v1/buckets/photos")).toBeVisible();
-  await expect(page.getByText("POST /api/v1/admin/clients")).toBeVisible();
+  // The account created, then the refused duplicate: refusals are recorded too.
+  await expect(page.getByText("POST /api/v1/admin/clients")).toHaveCount(2);
   expect(faults).toEqual([]);
 });
 

@@ -29,8 +29,19 @@ export function detectLanguage(): Language {
   return (preferred.find((tag) => tag in DICTIONARIES) as Language | undefined) ?? "en";
 }
 
+/**
+ * The message *key* in *language*, its {placeholders} filled from *params*.
+ *
+ * A message with a count is written "singular|plural": the form follows
+ * Intl.PluralRules for params.count ("one" picks the first). English and
+ * Italian need no other forms.
+ */
 export function translate(language: Language, key: MessageKey, params?: Params): string {
-  const template: string = DICTIONARIES[language][key];
+  let template: string = DICTIONARIES[language][key];
+  if (template.includes("|") && typeof params?.count === "number") {
+    const [one, other] = template.split("|");
+    template = new Intl.PluralRules(language).select(params.count) === "one" ? one! : other!;
+  }
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>
     name in params ? String(params[name]) : match,

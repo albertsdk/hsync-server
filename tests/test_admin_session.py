@@ -18,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from hsync_common.protocol.rest import (
     ADMIN_SESSION_COOKIE,
+    HEADER_ADMIN_BACKGROUND,
     HEADER_ADMIN_CSRF,
     REST_ADMIN_CLIENTS_PATH,
     REST_ADMIN_SESSION_PATH,
@@ -113,6 +114,15 @@ class TestSessionStore:
         assert store.lookup(session_id) is not None, "activity refreshes the idle deadline"
         now[0] += SESSION_IDLE_SECONDS
         assert store.lookup(session_id) is None
+
+    def test_background_lookup_leaves_the_idle_deadline(self):
+        now = [1000.0]
+        store = AdminSessionStore(clock=lambda: now[0])
+        session_id, _ = store.create("acc", 1)
+        now[0] += SESSION_IDLE_SECONDS - 1
+        assert store.lookup(session_id, touch=False) is not None
+        now[0] += 2
+        assert store.lookup(session_id, touch=False) is None
 
     def test_active_session_still_ends_at_its_absolute_lifetime(self):
         now = [1000.0]
@@ -224,6 +234,19 @@ class TestCookieAuthorizesTheAdminApi:
             headers={HEADER_ADMIN_CSRF: str(login["csrf_token"])},
         )
         assert response.status_code == 201
+
+    async def test_background_request_does_not_count_as_activity(self, browser, test_token):
+        await _login(browser, test_token)
+        (session,) = admin_sessions._sessions.values()
+        session.last_seen_at -= 60
+        seen = session.last_seen_at
+        response = await browser.get(
+            REST_ADMIN_CLIENTS_PATH, headers={HEADER_ADMIN_BACKGROUND: "1"}
+        )
+        assert response.status_code == 200
+        assert session.last_seen_at == seen
+        await browser.get(REST_ADMIN_CLIENTS_PATH)
+        assert session.last_seen_at > seen
 
     async def test_no_cookie_and_no_bearer_is_unauthenticated(self, browser):
         response = await browser.get(REST_ADMIN_CLIENTS_PATH)

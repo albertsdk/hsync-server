@@ -95,8 +95,12 @@ class AdminSessionStore:
             self._sessions[_digest(session_id)] = session
         return session_id, session
 
-    def lookup(self, session_id: str) -> AdminSession | None:
-        """The live session for *session_id*, refreshing its idle deadline."""
+    def lookup(self, session_id: str, *, touch: bool = True) -> AdminSession | None:
+        """The live session for *session_id*.
+
+        With *touch* the request counts as the operator's activity and refreshes
+        the idle deadline; a background request passes ``touch=False``.
+        """
         now = self._clock()
         key = _digest(session_id)
         with self._lock:
@@ -106,7 +110,8 @@ class AdminSessionStore:
             if not session.is_live(now):
                 del self._sessions[key]
                 return None
-            session.last_seen_at = now
+            if touch:
+                session.last_seen_at = now
             return session
 
     def revoke(self, session_id: str) -> None:

@@ -19,7 +19,8 @@ export const queryKeys = {
 
 // Live views refresh on their own; the rest refresh on focus and after changes.
 const LIVE_REFRESH_MS = 15_000;
-const CONNECTIONS_REFRESH_MS = 5_000;
+// Two console windows on this view stay within the admin rate limit (20/minute).
+const CONNECTIONS_REFRESH_MS = 10_000;
 const AUDIT_PAGE_SIZE = 100;
 
 export function useOverview() {

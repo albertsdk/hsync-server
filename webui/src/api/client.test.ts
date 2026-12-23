@@ -6,9 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { json } from "../test/fetch";
 import { fetchMock } from "../test/harness";
 
-import { api, ApiError, CSRF_HEADER, setCsrfToken, setSessionLostHandler, toApiError, unwrap } from "./client";
+import { AWAY_AFTER_MS, lastActivity, markActivity } from "../auth/presence";
+import {
+  api,
+  ApiError,
+  BACKGROUND_HEADER,
+  CSRF_HEADER,
+  lastForegroundRequestAt,
+  setCsrfToken, setSessionLostHandler, toApiError, unwrap } from "./client";
 
 afterEach(() => {
+  vi.useRealTimers();
   fetchMock.mockReset();
   setCsrfToken(null);
   setSessionLostHandler(() => undefined);
@@ -73,5 +81,32 @@ describe("errors", () => {
   it("are thrown by unwrap", async () => {
     fetchMock.mockResolvedValue(json({ detail: "Forbidden" }, 403));
     await expect(unwrap(api.GET("/api/v1/admin/clients"))).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe("background requests", () => {
+  it("are marked once nobody has used the console for a minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    fetchMock.mockImplementation(async () => json([]));
+    markActivity();
+    await api.GET("/api/v1/admin/clients");
+    expect(lastRequest().headers.has(BACKGROUND_HEADER)).toBe(false);
+    const foreground = lastForegroundRequestAt();
+
+    vi.setSystemTime(Date.now() + AWAY_AFTER_MS + 1_000);
+    await api.GET("/api/v1/admin/clients");
+    expect(lastRequest().headers.get(BACKGROUND_HEADER)).toBe("1");
+    expect(lastForegroundRequestAt()).toBe(foreground);
+
+    markActivity();
+    await api.GET("/api/v1/admin/clients");
+    expect(lastRequest().headers.has(BACKGROUND_HEADER)).toBe(false);
+  });
+
+  it("count input in another tab of the console", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 10 * AWAY_AFTER_MS);
+    localStorage.setItem("hsync-admin-activity", String(Date.now()));
+    expect(lastActivity()).toBe(Date.now());
   });
 });

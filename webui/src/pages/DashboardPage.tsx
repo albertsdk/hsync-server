@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 
 import type { Schemas } from "../api/client";
 import { useAccounts, useBuckets, useOverview } from "../api/queries";
-import { RelativeTime } from "../components/common";
+import { RelativeTime, RichText } from "../components/common";
 import { Badge, Card, PageHeader } from "../components/ui/surface";
 import { ErrorState, LoadingState } from "../components/ui/states";
 import { useI18n } from "../i18n";
@@ -40,9 +40,10 @@ export function collectAlerts(
   if (!overview.tls.enabled) alerts.push({ key: "tls", message: t("dashboard.alert.tlsOff") });
   const notAfter = overview.tls.not_valid_after;
   if (notAfter != null && notAfter - nowS < CERT_WARN_DAYS * DAY) {
+    const when = formatRelative(notAfter, language, nowS * 1000);
     alerts.push({
       key: "cert",
-      message: t("dashboard.alert.certExpiring", { when: formatRelative(notAfter, language, nowS * 1000) }),
+      message: t(notAfter <= nowS ? "dashboard.alert.certExpired" : "dashboard.alert.certExpiring", { when }),
     });
   }
   const disk = overview.disk;
@@ -105,7 +106,9 @@ export function DashboardPage() {
             {alerts.map((alert) => (
               <p key={alert.key} className="flex gap-2 p-3 text-sm text-amber-900 dark:text-amber-200">
                 <TriangleAlert aria-hidden className="size-4 shrink-0" />
-                {alert.message}
+                <span>
+                  <RichText text={alert.message} />
+                </span>
               </p>
             ))}
           </Card>
@@ -124,10 +127,7 @@ export function DashboardPage() {
           value={data.disk ? formatBytes(data.disk.free_bytes, language) : t("dashboard.diskUnknown")}
           detail={
             data.disk
-              ? t("dashboard.diskDetail", {
-                  free: formatBytes(data.disk.free_bytes, language),
-                  total: formatBytes(data.disk.total_bytes, language),
-                })
+              ? t("dashboard.diskDetail", { total: formatBytes(data.disk.total_bytes, language) })
               : undefined
           }
         />

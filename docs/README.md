@@ -106,7 +106,7 @@ customize it.
 | `HSYNC_RATE_LIMIT_DEFAULT` | `500/minute` | Default rate limit per client network (IPv4 address or IPv6 `/64`) |
 | `HSYNC_RATE_LIMIT_UPLOAD` | `200/minute` | Upload endpoint rate limit |
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |
-| `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Admin endpoint rate limit |
+| `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Requests per client address to each admin endpoint, web console included |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
 | `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Failed token verifications per client network (IPv4 address or IPv6 `/64`), over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A valid token costs nothing and is never refused; once the budget is spent, further failures get `429` with `Retry-After` over REST and close `1013` over WebSocket until it refills (`0/minute` = unlimited) |
 | `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network. The same list bounds the web admin console, which answers only to loopback when it is empty |

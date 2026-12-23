@@ -53,10 +53,10 @@ describe("conflict copies", () => {
     expect(await card.findByText("photos/a_conflicted_copy.txt")).toBeInTheDocument();
     expect(await body(sent(CONFLICTS)[0])).toEqual({ older_than_days: 10, bucket: "photos", dry_run: true });
 
-    await user.click(card.getByRole("button", { name: "Delete 1 file(s)" }));
-    const dialog = await screen.findByRole("dialog", { name: "Delete 1 file(s)?" });
+    await user.click(card.getByRole("button", { name: "Delete 1 file" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 1 file?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
-    expect(await screen.findByText("1 file(s) deleted.")).toBeInTheDocument();
+    expect(await screen.findByText("1 file deleted.")).toBeInTheDocument();
     expect(await body(sent(CONFLICTS)[1])).toEqual({ older_than_days: 10, bucket: "photos", dry_run: false });
   });
 
@@ -68,9 +68,9 @@ describe("conflict copies", () => {
     renderAt("/maintenance");
     const card = section(await screen.findByText("Conflict copies").then((el) => el.textContent!));
     await user.click(card.getByRole("button", { name: "Preview" }));
-    expect(await card.findByRole("button", { name: "Delete 2 file(s)" })).toBeInTheDocument();
+    expect(await card.findByRole("button", { name: "Delete 2 files" })).toBeInTheDocument();
     await user.type(card.getByLabelText("Older than (days)"), "0");
-    expect(card.queryByRole("button", { name: "Delete 2 file(s)" })).not.toBeInTheDocument();
+    expect(card.queryByRole("button", { name: "Delete 2 files" })).not.toBeInTheDocument();
   });
 });
 

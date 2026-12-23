@@ -271,7 +271,9 @@ must also send `X-HSYNC-CSRF: <csrf_token>`, or it gets `403`.
 its CSRF token.
 
 - A session ends after 30 minutes without requests, 12 hours after login, on
-  logout (`DELETE`, `204`), and when the server restarts.
+  logout (`DELETE`, `204`), and when the server restarts. A request that sends
+  `X-HSYNC-Background: 1` does not count: the console marks so the refreshes
+  it makes on its own while nobody uses it.
 - It also ends at the first request after its account is disabled, deleted or
   demoted, or its key is rotated or expires: that request gets `401`.
 - Login and every cookie request are accepted only from

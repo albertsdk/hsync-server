@@ -55,6 +55,16 @@ describe("collectAlerts", () => {
     expect(keysOf(collectAlerts(expiring, [], [], t, "en", NOW))).toEqual(["cert"]);
   });
 
+  it("says an expired certificate has expired, and counts in the right number", () => {
+    const expired = overview({ tls: { enabled: true, not_valid_after: NOW - 3 * DAY } });
+    const [cert] = collectAlerts(expired, [], [], t, "en", NOW);
+    expect(cert!.message).toMatch(/^The TLS certificate expired 3 days ago:/);
+    const soon = account({ key_expires_at: NOW + DAY });
+    expect(collectAlerts(overview(), [soon], [], t, "en", NOW)[0]!.message).toBe(
+      "1 account key expires within 14 days.",
+    );
+  });
+
   it("separates a disk under the reserve from one nearing it", () => {
     const low = collectAlerts(overview({ disk: { total_bytes: 100, free_bytes: 5, reserve_bytes: 10 } }), [], [], t, "en", NOW);
     expect(low.map((a) => a.message)).toEqual([t("dashboard.alert.diskLow")]);
