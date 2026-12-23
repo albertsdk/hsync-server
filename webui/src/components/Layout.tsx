@@ -15,15 +15,17 @@ import { Button } from "./ui/button";
 
 const SHORTCUT_LABEL = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? "") ? "⌘K" : "Ctrl K";
 
+// The two pickers share a row where it is wide enough; in the sidebar a long
+// language name ("Português (Brasil)") wraps them onto a row each.
 const SELECT =
-  "rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs ring-1 ring-inset ring-zinc-300 dark:ring-zinc-700";
+  "min-w-32 flex-1 rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs ring-1 ring-inset ring-zinc-300 dark:ring-zinc-700";
 
 // Rendered twice (sidebar and narrow-screen bar): one theme state, owned by
 // Layout, and no element ids, which would repeat.
 function Preferences({ theme, setTheme }: { theme: ThemeChoice; setTheme: (choice: ThemeChoice) => void }) {
   const { t, language, setLanguage } = useI18n();
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <select
         aria-label={t("theme.label")}
         className={SELECT}

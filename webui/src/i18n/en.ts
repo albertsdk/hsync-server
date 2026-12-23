@@ -2,7 +2,13 @@
 // Copyright (c) 2025 Alberto Basso
 
 // Source dictionary: every other language must provide exactly these keys.
-// Placeholders are written {name} and filled by t(key, { name }).
+// Placeholders are written {name} and filled by t(key, { name }). A message
+// with a count gives one form per CLDR plural category its language uses for
+// whole numbers (PLURAL_CATEGORIES in ./index.tsx); t(key, { count }) picks it.
+
+export type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>>;
+export type Message = string | PluralForms;
+
 export const en = {
   "app.title": "HSYNC Admin",
   "app.skipToContent": "Skip to content",
@@ -75,8 +81,8 @@ export const en = {
   "dashboard.alert.certExpired": "The TLS certificate expired {when}: clients refuse it. Rotate it with `hsync-server admin tls rotate` and restart.",
   "dashboard.alert.diskLow": "Free disk space is below the reserve: uploads are being refused.",
   "dashboard.alert.diskNearReserve": "Free disk space is close to the reserve.",
-  "dashboard.alert.keysExpiring": "{count} account key expires within 14 days.|{count} account keys expire within 14 days.",
-  "dashboard.alert.orphans": "{count} bucket has no owner.|{count} buckets have no owner.",
+  "dashboard.alert.keysExpiring": { one: "{count} account key expires within 14 days.", other: "{count} account keys expire within 14 days." },
+  "dashboard.alert.orphans": { one: "{count} bucket has no owner.", other: "{count} buckets have no owner." },
 
   "accounts.title": "Accounts",
   "accounts.subtitle": "Every account holds one key. Disable an account to keep it out; rotate its key if it may have leaked.",
@@ -218,11 +224,11 @@ export const en = {
   "maintenance.wholeNumber": "Enter a whole number, 0 or more.",
   "maintenance.preview": "Preview",
   "maintenance.nothing": "Nothing to delete.",
-  "maintenance.wouldDelete": "{count} file would be deleted:|{count} files would be deleted:",
-  "maintenance.andMore": "…and {count} more.",
-  "maintenance.deleteCount": "Delete {count} file|Delete {count} files",
-  "maintenance.confirmTitle": "Delete {count} file?|Delete {count} files?",
-  "maintenance.deleted": "{count} file deleted.|{count} files deleted.",
+  "maintenance.wouldDelete": { one: "{count} file would be deleted:", other: "{count} files would be deleted:" },
+  "maintenance.andMore": { one: "…and 1 more.", other: "…and {count} more." },
+  "maintenance.deleteCount": { one: "Delete {count} file", other: "Delete {count} files" },
+  "maintenance.confirmTitle": { one: "Delete {count} file?", other: "Delete {count} files?" },
+  "maintenance.deleted": { one: "{count} file deleted.", other: "{count} files deleted." },
   "maintenance.conflicts.title": "Conflict copies",
   "maintenance.conflicts.body": "Files named “…_conflicted_copy_…”, kept when two devices changed the same file. Delete the ones nobody reconciled.",
   "maintenance.conflicts.confirmBody": "They are deleted on the server now, and on the clients at their next sync. This cannot be undone.",
@@ -233,14 +239,14 @@ export const en = {
   "maintenance.history.body": "Bytes the server keeps for overwritten and deleted files, so they can be restored. Prune them past an age or a size budget.",
   "maintenance.history.hint": "Empty fields use the retention policy. A size budget of 0 applies the age limit only.",
   "maintenance.history.nothing": "Nothing to remove; {used} in use.",
-  "maintenance.history.wouldRemove": "{count} version would be removed, freeing {freed} of {used}.|{count} versions would be removed, freeing {freed} of {used}.",
-  "maintenance.history.removeCount": "Remove {count} version|Remove {count} versions",
-  "maintenance.history.confirmTitle": "Remove {count} preserved version?|Remove {count} preserved versions?",
+  "maintenance.history.wouldRemove": { one: "{count} version would be removed, freeing {freed} of {used}.", other: "{count} versions would be removed, freeing {freed} of {used}." },
+  "maintenance.history.removeCount": { one: "Remove {count} version", other: "Remove {count} versions" },
+  "maintenance.history.confirmTitle": { one: "Remove {count} preserved version?", other: "Remove {count} preserved versions?" },
   "maintenance.history.confirmBody": "They can no longer be restored. Current files are not touched.",
-  "maintenance.history.removed": "{count} version removed, {freed} freed.|{count} versions removed, {freed} freed.",
+  "maintenance.history.removed": { one: "{count} version removed, {freed} freed.", other: "{count} versions removed, {freed} freed." },
   "history.title": "Version history",
   "history.hint": "Earlier versions of overwritten and deleted files.",
-  "history.summary": "{count} preserved version, {size}.|{count} preserved versions, {size}.",
+  "history.summary": { one: "{count} preserved version, {size}.", other: "{count} preserved versions, {size}." },
   "history.filter": "Filter by path",
   "history.empty": "No preserved version.",
   "history.noMatch": "No version matches.",
@@ -251,7 +257,7 @@ export const en = {
   "history.size": "Size",
   "history.recorded": "Recorded",
   "history.restore": "Restore",
-  "history.more": "{count} more: narrow the filter to see them.",
+  "history.more": { one: "1 more: narrow the filter to see it.", other: "{count} more: narrow the filter to see them." },
   "history.restoreTitle": "Restore this version?",
   "history.restoreBody": "It is put back at its path and synced to the clients as a new change.",
   "history.overwrite": "Replace the file now at that path (its content is preserved first)",
@@ -280,3 +286,4 @@ export const en = {
 } as const;
 
 export type MessageKey = keyof typeof en;
+export type Dictionary = Record<MessageKey, Message>;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import type { MessageKey } from "./en";
+import type { Dictionary } from "./en";
 
-export const it: Record<MessageKey, string> = {
+export const it: Dictionary = {
   "app.title": "HSYNC Admin",
   "app.skipToContent": "Vai al contenuto",
 
@@ -75,8 +75,8 @@ export const it: Record<MessageKey, string> = {
   "dashboard.alert.certExpired": "Il certificato TLS è scaduto {when}: i client lo rifiutano. Ruotalo con `hsync-server admin tls rotate` e riavvia.",
   "dashboard.alert.diskLow": "Lo spazio libero è sotto la riserva: gli upload vengono rifiutati.",
   "dashboard.alert.diskNearReserve": "Lo spazio libero è vicino alla riserva.",
-  "dashboard.alert.keysExpiring": "{count} chiave di account scade entro 14 giorni.|{count} chiavi di account scadono entro 14 giorni.",
-  "dashboard.alert.orphans": "{count} bucket non ha un proprietario.|{count} bucket non hanno un proprietario.",
+  "dashboard.alert.keysExpiring": { one: "{count} chiave di account scade entro 14 giorni.", other: "{count} chiavi di account scadono entro 14 giorni." },
+  "dashboard.alert.orphans": { one: "{count} bucket non ha un proprietario.", other: "{count} bucket non hanno un proprietario." },
 
   "accounts.title": "Account",
   "accounts.subtitle": "Ogni account ha una chiave. Disabilita un account per tenerlo fuori; ruota la chiave se potrebbe essere trapelata.",
@@ -218,11 +218,11 @@ export const it: Record<MessageKey, string> = {
   "maintenance.wholeNumber": "Inserisci un numero intero, 0 o più.",
   "maintenance.preview": "Anteprima",
   "maintenance.nothing": "Niente da eliminare.",
-  "maintenance.wouldDelete": "Verrebbe eliminato {count} file:|Verrebbero eliminati {count} file:",
-  "maintenance.andMore": "…e un altro.|…e altri {count}.",
-  "maintenance.deleteCount": "Elimina {count} file",
-  "maintenance.confirmTitle": "Eliminare {count} file?",
-  "maintenance.deleted": "{count} file eliminato.|{count} file eliminati.",
+  "maintenance.wouldDelete": { one: "Verrebbe eliminato {count} file:", other: "Verrebbero eliminati {count} file:" },
+  "maintenance.andMore": { one: "…e un altro.", other: "…e altri {count}." },
+  "maintenance.deleteCount": { one: "Elimina {count} file", other: "Elimina {count} file" },
+  "maintenance.confirmTitle": { one: "Eliminare {count} file?", other: "Eliminare {count} file?" },
+  "maintenance.deleted": { one: "{count} file eliminato.", other: "{count} file eliminati." },
   "maintenance.conflicts.title": "Copie di conflitto",
   "maintenance.conflicts.body": "File con nome «…_conflicted_copy_…», conservati quando due dispositivi hanno modificato lo stesso file. Elimina quelli che nessuno ha riconciliato.",
   "maintenance.conflicts.confirmBody": "Vengono eliminati subito sul server e sui client alla prossima sincronizzazione. L'operazione non si può annullare.",
@@ -233,14 +233,14 @@ export const it: Record<MessageKey, string> = {
   "maintenance.history.body": "Contenuti che il server conserva per i file sovrascritti ed eliminati, così da poterli ripristinare. Eliminali oltre un'età o uno spazio massimo.",
   "maintenance.history.hint": "I campi vuoti usano la politica di conservazione. Uno spazio massimo di 0 applica solo il limite di età.",
   "maintenance.history.nothing": "Niente da rimuovere; {used} in uso.",
-  "maintenance.history.wouldRemove": "Verrebbe rimossa {count} versione, liberando {freed} su {used}.|Verrebbero rimosse {count} versioni, liberando {freed} su {used}.",
-  "maintenance.history.removeCount": "Rimuovi {count} versione|Rimuovi {count} versioni",
-  "maintenance.history.confirmTitle": "Rimuovere {count} versione conservata?|Rimuovere {count} versioni conservate?",
+  "maintenance.history.wouldRemove": { one: "Verrebbe rimossa {count} versione, liberando {freed} su {used}.", other: "Verrebbero rimosse {count} versioni, liberando {freed} su {used}." },
+  "maintenance.history.removeCount": { one: "Rimuovi {count} versione", other: "Rimuovi {count} versioni" },
+  "maintenance.history.confirmTitle": { one: "Rimuovere {count} versione conservata?", other: "Rimuovere {count} versioni conservate?" },
   "maintenance.history.confirmBody": "Non potranno più essere ripristinate. I file attuali non vengono toccati.",
-  "maintenance.history.removed": "{count} versione rimossa, {freed} liberati.|{count} versioni rimosse, {freed} liberati.",
+  "maintenance.history.removed": { one: "{count} versione rimossa, {freed} liberati.", other: "{count} versioni rimosse, {freed} liberati." },
   "history.title": "Cronologia versioni",
   "history.hint": "Versioni precedenti dei file sovrascritti ed eliminati.",
-  "history.summary": "{count} versione conservata, {size}.|{count} versioni conservate, {size}.",
+  "history.summary": { one: "{count} versione conservata, {size}.", other: "{count} versioni conservate, {size}." },
   "history.filter": "Filtra per percorso",
   "history.empty": "Nessuna versione conservata.",
   "history.noMatch": "Nessuna versione corrisponde.",
@@ -251,7 +251,7 @@ export const it: Record<MessageKey, string> = {
   "history.size": "Dimensione",
   "history.recorded": "Registrata",
   "history.restore": "Ripristina",
-  "history.more": "Un'altra: restringi il filtro per vederla.|Altre {count}: restringi il filtro per vederle.",
+  "history.more": { one: "Un'altra: restringi il filtro per vederla.", other: "Altre {count}: restringi il filtro per vederle." },
   "history.restoreTitle": "Ripristinare questa versione?",
   "history.restoreBody": "Viene rimessa al suo percorso e sincronizzata con i client come nuova modifica.",
   "history.overwrite": "Sostituisci il file presente in quel percorso (il suo contenuto viene conservato prima)",

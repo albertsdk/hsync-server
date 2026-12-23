@@ -3,9 +3,12 @@
 
 // Locale-aware formatting through Intl only: no date or number library.
 
-const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"] as const;
+const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"] as const;
 
-/** Bytes in binary multiples, labelled the way the server docs write sizes. */
+/**
+ * Bytes in binary multiples (1 KB = 1024 bytes, as the server docs count), with
+ * the unit symbols of the locale: "1,5 Go" in French, "1,5 ГБ" in Russian.
+ */
 export function formatBytes(bytes: number, locale: string): string {
   let value = bytes;
   let unit = 0;
@@ -14,7 +17,12 @@ export function formatBytes(bytes: number, locale: string): string {
     unit += 1;
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${UNITS[unit]}`;
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: UNITS[unit],
+    unitDisplay: "short",
+    maximumFractionDigits: digits,
+  }).format(value);
 }
 
 const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [

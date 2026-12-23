@@ -84,7 +84,7 @@ describe("preserved versions", () => {
     const card = section(await screen.findByText("Preserved versions").then((el) => el.textContent!));
     await user.type(card.getByLabelText("Size budget (MB)"), "3");
     await user.click(card.getByRole("button", { name: "Preview" }));
-    expect(await card.findByText("Nothing to remove; 2 KB in use.")).toBeInTheDocument();
+    expect(await card.findByText("Nothing to remove; 2 kB in use.")).toBeInTheDocument();
     expect(await body(sent(HISTORY)[0])).toEqual({
       older_than_days: null,
       max_bytes: 3 * 1024 * 1024,

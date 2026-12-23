@@ -83,8 +83,11 @@ top of the sidebar, then type part of a page, account or bucket name: arrows
 move through the results, Enter opens one, Escape closes the search. An account
 opens the account list filtered to its name, a bucket opens its detail page.
 
-The theme (system, light, dark) and the language (English, Italian) are under
-the sidebar and are kept in the browser.
+The theme (system, light, dark) and the language are under the sidebar and are
+kept in the browser. The console speaks the languages of the whole platform:
+Chinese (Simplified), Dutch, English, French, German, Italian, Japanese, Polish,
+Portuguese (Brazil), Russian and Spanish; on the first visit it follows the
+browser's language, or English.
 
 ## Turn it off
 
