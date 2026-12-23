@@ -425,7 +425,7 @@ With `HSYNC_LOG_FILE` set, the server rotates logs automatically:
 | **Concurrent clients** | Up to `HSYNC_WS_MAX_CONNECTIONS` (default 1000). |
 | **Max upload size** | Configurable via `HSYNC_MAX_UPLOAD_SIZE` (default 10 GiB). |
 | **Max request body** | Configurable via `HSYNC_MAX_REQUEST_BODY_SIZE` (default = max upload + 64 MiB); rejected with `413` before the body is buffered. A body that is not a multipart transfer is held to `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` (default 1 MiB). |
-| **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies received at once; excess requests get `503`. |
+| **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies (multipart uploads and delta signature batches) received at once; excess requests get `503`. |
 | **Concurrent downloads** | `HSYNC_MAX_CONCURRENT_DOWNLOADS` (default 64) bounds the streams served at once; excess requests get `503` with `Retry-After`. |
 | **Failed authentications** | `HSYNC_RATE_LIMIT_AUTH` (default 30/minute) bounds the failed token verifications per client network; once spent, further failures from that network get `429` until the budget refills, while valid tokens keep working. |
 | **Body stall** | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (default 120) abandons a request body that stops making progress, releasing its in-flight slot (`408`). |

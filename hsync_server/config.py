@@ -244,7 +244,8 @@ class Settings(BaseSettings):
         default=64,
         ge=0,
         description=(
-            "Maximum number of multipart transfer bodies (upload, delta apply) "
+            "Maximum number of transfer bodies (multipart upload and delta apply, "
+            "delta signature batches) "
             "received concurrently by the process; excess requests are refused "
             "with 503 (0 = unlimited). Sized above the client's own transfer "
             "concurrency so a legitimate sync never trips it"

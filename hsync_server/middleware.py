@@ -488,13 +488,17 @@ class MaxRequestSizeMiddleware:
             for name, value in scope.get("headers", [])
         )
 
-    def _acquire_transfer_slot(self, scope: Scope, multipart: bool) -> tuple[str, bool] | None:
-        """Reserve the in-flight slot for a transfer body.
+    def _acquire_transfer_slot(self, scope: Scope, large: bool) -> tuple[str, bool] | None:
+        """Reserve the in-flight slot for a body that earned the large cap.
+
+        Every such body takes a slot, multipart or not: a large JSON body (the
+        delta signature batch) is parsed whole in memory, so leaving it out of
+        the budget let concurrent requests each hold up to the upload cap.
 
         Returns ``(client_ip, holds_slot)``, or ``None`` when the budget is
         exhausted. A metadata body needs no slot and returns ``("", False)``.
         """
-        if not (multipart and scope.get("method", "") in _BODY_METHODS):
+        if not (large and scope.get("method", "") in _BODY_METHODS):
             return "", False
         client = scope.get("client")
         peer = client[0] if client else None
@@ -530,7 +534,8 @@ class MaxRequestSizeMiddleware:
             await self._app(scope, receive, send)
             return
 
-        max_size = self._effective_limit(carries_transfer_payload(scope, self._large_json_suffixes))
+        large = carries_transfer_payload(scope, self._large_json_suffixes)
+        max_size = self._effective_limit(large)
         if max_size <= 0:
             await self._app(scope, receive, send)
             return
@@ -539,7 +544,7 @@ class MaxRequestSizeMiddleware:
             await _send_request_too_large(send)
             return
 
-        acquired = self._acquire_transfer_slot(scope, _is_multipart(scope))
+        acquired = self._acquire_transfer_slot(scope, large)
         if acquired is None:
             await _send_server_busy(send)
             return

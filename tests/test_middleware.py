@@ -708,6 +708,54 @@ class TestInFlightBodyBudget:
         assert first_response[0]["status"] == 200
 
     @pytest.mark.anyio
+    async def test_a_large_json_body_takes_a_slot_too(self):
+        """Regression: only multipart bodies were budgeted.
+
+        A delta signature batch is JSON yet earns the large cap and is parsed
+        whole in memory, so it must count against the same in-flight budget.
+        """
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        suffix = "/files/delta/signatures"
+        middleware = MaxRequestSizeMiddleware(
+            self._blocking_app(entered, release),
+            max_size=1024,
+            metadata_max_size=16,
+            large_json_suffixes=(suffix,),
+            max_in_flight=1,
+            max_in_flight_per_ip=0,
+        )
+        json_scope = {
+            **self._scope(),
+            "path": f"/api/v1/buckets/b{suffix}",
+            "headers": [(b"content-type", b"application/json")],
+        }
+
+        async def ignore(message):
+            pass
+
+        first = asyncio.create_task(middleware(json_scope, self._receive_once, ignore))
+        await entered.wait()
+        second: list[dict] = []
+
+        async def second_send(message):
+            second.append(message)
+
+        # Bounded: without the budget the second request enters the app and waits.
+        second_call = middleware(
+            {**json_scope, "client": ("10.0.0.2", 1)}, self._receive_once, second_send
+        )
+        try:
+            await asyncio.wait_for(second_call, timeout=2)
+        except TimeoutError:
+            pass
+        release.set()
+        await first
+
+        assert second[0]["status"] == 503
+        assert middleware._in_flight == 0
+
+    @pytest.mark.anyio
     async def test_budget_is_released_after_the_request(self):
         async def inner(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})

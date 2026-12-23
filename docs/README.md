@@ -97,7 +97,7 @@ always wins over it.
 | `HSYNC_MAX_UPLOAD_SIZE` | `10737418240` (10 GiB) | Maximum upload size in bytes (`0` = unlimited, which also disables the request-body cap below unless it is set explicitly) |
 | `HSYNC_MAX_REQUEST_BODY_SIZE` | `0` (auto) | Hard cap in bytes on any HTTP request body, enforced before it is buffered. `0` derives `HSYNC_MAX_UPLOAD_SIZE` + 64 MiB |
 | `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` | `1048576` (1 MiB) | Cap on a request body that is **not** a multipart transfer (JSON metadata, form fields), enforced before buffering. The delta signature batch (`POST …/files/delta/signatures`) keeps the large cap and its own 50 MB bound (`0` = use `HSYNC_MAX_REQUEST_BODY_SIZE`) |
-| `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent multipart transfer bodies received by the process; excess requests get `503` (`0` = unlimited) |
+| `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent transfer bodies (multipart uploads and delta signature batches) received by the process; excess requests get `503` (`0` = unlimited) |
 | `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` | `32` | Per-client-IP share of the transfer budget (`0` = unlimited) |
 | `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
 | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` | `120` | Seconds without a body byte before a receive is abandoned with `408` (`0` disables the deadline) |
