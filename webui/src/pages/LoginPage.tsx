@@ -7,12 +7,27 @@ import type { FormEvent } from "react";
 
 import { ApiError } from "../api/client";
 import { useSession } from "../auth/session";
-import { Logo } from "../components/common";
+import { Logo, RichText } from "../components/common";
 import { Button } from "../components/ui/button";
 import { Field, Input } from "../components/ui/field";
 import { Card } from "../components/ui/surface";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
+
+// Mirrors hsync_server.auth_store.credentials.BUILTIN_ADMIN_ID.
+const BUILTIN_ADMIN_ID = "HsyncAdminBuiltinId01";
+const ADMIN_KEY = /^[0-9a-f]{64}$/;
+
+/**
+ * The token to sign in with. A package install leaves the operator with the
+ * built-in admin's HSYNC_ADMIN_KEY, not a token: that key, alone or as its
+ * env-file line, is completed into the built-in admin's token, which carries
+ * the same secret.
+ */
+export function toToken(input: string): string {
+  const value = input.trim().replace(/^HSYNC_ADMIN_KEY=/, "").trim();
+  return ADMIN_KEY.test(value) ? `hs_${BUILTIN_ADMIN_ID}_${value}` : value;
+}
 
 function loginError(error: unknown): MessageKey {
   if (error instanceof ApiError) {
@@ -35,7 +50,7 @@ export function LoginPage({ expired }: { expired: boolean }) {
     setPending(true);
     setError(null);
     try {
-      await login(token.trim());
+      await login(toToken(token));
     } catch (failure) {
       setError(loginError(failure));
     } finally {
@@ -56,8 +71,15 @@ export function LoginPage({ expired }: { expired: boolean }) {
             {t("login.expired")}
           </p>
         ) : null}
+        {globalThis.isSecureContext === false ? (
+          // The session cookie is Secure: over plain HTTP the browser would
+          // drop it and the sign-in would silently start over.
+          <p role="alert" className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <RichText text={t("login.insecure", { port: globalThis.location?.port || "9753" })} />
+          </p>
+        ) : null}
         <form className="mt-6 space-y-4" onSubmit={(event) => void submit(event)}>
-          <Field label={t("login.token")} error={error ? t(error) : null}>
+          <Field label={t("login.token")} hint={t("login.tokenHint")} error={error ? t(error) : null}>
             {({ id, describedBy, invalid }) => (
               <Input
                 id={id}
@@ -68,7 +90,7 @@ export function LoginPage({ expired }: { expired: boolean }) {
                 autoFocus
                 aria-describedby={describedBy}
                 aria-invalid={invalid || undefined}
-                placeholder="hs_…"
+                placeholder="hs_… / HSYNC_ADMIN_KEY"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
                 className="font-mono"

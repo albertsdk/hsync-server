@@ -68,7 +68,19 @@ Colorize log output: auto (only on a terminal), always, never (default auto).
 .SH ENVIRONMENT
 .TP
 .B HSYNC_ADMIN_KEY
-Built-in admin secret (64 hex characters, optional).
+Built-in admin secret (64 hex characters, optional). It also signs in to the
+web admin console.
+.TP
+.B HSYNC_ADMIN_ALLOWED_NETWORKS
+Comma-separated networks (CIDR) the web admin console answers and admin tokens
+are accepted from. Empty (default): admin tokens from anywhere, the console
+from this host only; reach it from elsewhere with
+.BR "ssh -L 9753:127.0.0.1:9753" .
+.TP
+.B HSYNC_WEBUI_ENABLED
+Serve the web admin console under
+.I /admin/
+(default true).
 .TP
 .B HSYNC_HOST
 Bind address (default 127.0.0.1, loopback). Set 0.0.0.0 to serve the network.

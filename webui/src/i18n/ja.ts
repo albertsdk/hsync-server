@@ -46,6 +46,8 @@ export const ja: Dictionary = {
   "login.title": "HSYNC 管理にログイン",
   "login.subtitle": "管理者アカウントのトークンを貼り付けてください。トークンはセッションと交換され、このブラウザーには保存されません。",
   "login.token": "管理者トークン",
+  "login.tokenHint": "管理者アカウントのトークン（hs_…）、またはパッケージやスクリプトでインストールした場合の HSYNC_ADMIN_KEY。",
+  "login.insecure": "このページは HTTPS で配信されていないため、ブラウザーはセッションを保持できず、ログインできません。HTTPS でコンソールを開くか、このコンピューターから SSH トンネル経由で開いてください: `ssh -L {port}:127.0.0.1:{port} user@server` の後、`http://localhost:{port}/admin/`。",
   "login.submit": "ログイン",
   "login.invalid": "このトークンは無効です。",
   "login.forbidden": "このトークンではコンソールを開けません。許可されたネットワークから有効な管理者キーを使用してください。",

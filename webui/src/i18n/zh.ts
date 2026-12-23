@@ -47,6 +47,8 @@ export const zh: Dictionary = {
   "login.title": "登录 HSYNC 管理",
   "login.subtitle": "粘贴管理员账户的令牌。它会被换成一个会话，绝不会保存在此浏览器中。",
   "login.token": "管理员令牌",
+  "login.tokenHint": "管理员账户的令牌（hs_…），或通过软件包或脚本安装时的 HSYNC_ADMIN_KEY。",
+  "login.insecure": "此页面未通过 HTTPS 提供，浏览器不会保留会话，因此无法登录。请通过 HTTPS 打开控制台，或在本机通过 SSH 隧道访问：`ssh -L {port}:127.0.0.1:{port} user@server`，然后打开 `http://localhost:{port}/admin/`。",
   "login.submit": "登录",
   "login.invalid": "此令牌无效。",
   "login.forbidden": "此令牌无法打开控制台：请从允许的网络使用有效的管理员密钥。",

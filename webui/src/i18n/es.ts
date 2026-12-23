@@ -46,6 +46,8 @@ export const es: Dictionary = {
   "login.title": "Iniciar sesión en HSYNC Admin",
   "login.subtitle": "Pega el token de una cuenta de administrador. Se cambia por una sesión y nunca se guarda en este navegador.",
   "login.token": "Token de administrador",
+  "login.tokenHint": "El token de una cuenta de administrador (hs_…), o la HSYNC_ADMIN_KEY de una instalación por paquete o por script.",
+  "login.insecure": "Esta página no se sirve por HTTPS, así que el navegador no conservará la sesión y el inicio de sesión no puede funcionar. Abre la consola por HTTPS, o desde este equipo mediante un túnel SSH: `ssh -L {port}:127.0.0.1:{port} usuario@servidor` y luego `http://localhost:{port}/admin/`.",
   "login.submit": "Iniciar sesión",
   "login.invalid": "Este token no es válido.",
   "login.forbidden": "Este token no puede abrir la consola: usa una clave de administrador activa desde una red permitida.",

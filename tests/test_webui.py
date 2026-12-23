@@ -126,6 +126,23 @@ class TestNetworkGate:
                 assert response.status_code == 403, path
                 assert INDEX not in response.content
 
+    async def test_refusal_is_a_page_that_says_how_to_get_in(self, dist):
+        async with _client(("192.0.2.10", 50000)) as remote:
+            response = await remote.get(f"{WEBUI_PATH_PREFIX}/")
+        assert response.status_code == 403
+        assert response.headers["content-type"].startswith("text/html")
+        assert response.headers["cache-control"] == "no-store"
+        _assert_hardened(response)
+        page = response.text
+        assert "<code>192.0.2.10</code>" in page
+        assert "HSYNC_ADMIN_ALLOWED_NETWORKS=192.0.2.0/24" in page
+        assert "ssh -L" in page
+
+    async def test_refusal_escapes_the_address(self):
+        page = webui._refused_page("<script>x</script>", 9753, "https")
+        assert "<script>x" not in page
+        assert "&lt;script&gt;" in page
+
     async def test_remote_browser_in_admin_networks_is_served(self, dist, monkeypatch):
         from hsync_server.config import get_settings
 

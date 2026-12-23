@@ -46,6 +46,8 @@ export const it: Dictionary = {
   "login.title": "Accedi a HSYNC Admin",
   "login.subtitle": "Incolla il token di un account admin. Viene scambiato con una sessione e non viene mai salvato in questo browser.",
   "login.token": "Token admin",
+  "login.tokenHint": "Il token di un account admin (hs_…), oppure l'HSYNC_ADMIN_KEY di un'installazione da pacchetto o da script.",
+  "login.insecure": "Questa pagina non è servita in HTTPS, quindi il browser non conserva la sessione e l'accesso non può funzionare. Apri la console in HTTPS, oppure da questo computer attraverso un tunnel SSH: `ssh -L {port}:127.0.0.1:{port} utente@server`, poi `http://localhost:{port}/admin/`.",
   "login.submit": "Accedi",
   "login.invalid": "Questo token non è valido.",
   "login.forbidden": "Questo token non può aprire la console: usa una chiave admin attiva da una rete consentita.",

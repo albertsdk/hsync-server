@@ -32,7 +32,9 @@ The session cookie is `Secure`, so the browser keeps it only over HTTPS or on
 ## Sign in
 
 Paste the token of an **admin** account (`hs_<id>_<secret>`) and choose
-**Sign in**. The token is sent once and is not stored in the browser: the server
+**Sign in**. After a package or script install, the value of `HSYNC_ADMIN_KEY`
+works too: the form completes it into the built-in admin's token,
+`hs_HsyncAdminBuiltinId01_<HSYNC_ADMIN_KEY>`. The token is sent once and is not stored in the browser: the server
 answers with a session cookie that JavaScript cannot read.
 
 - A session ends after 30 minutes without activity and 12 hours after sign-in,
@@ -98,7 +100,8 @@ endpoints are no longer served. The CLI and the admin API keep working.
 
 | Symptom | Cause |
 | --- | --- |
-| `403` on `/admin/` | Your address is outside `HSYNC_ADMIN_ALLOWED_NETWORKS` (or not loopback when the list is empty). In a container, the browser arrives from the Docker network's gateway: see [Docker → Open the web admin console](getting-started-docker.md#open-the-web-admin-console). |
+| `403` on `/admin/`, with a page naming your address | Your address is outside `HSYNC_ADMIN_ALLOWED_NETWORKS` (or not loopback when the list is empty, as after a fresh install). List its network, or use the SSH tunnel above. In a container, the browser arrives from the Docker network's gateway: see [Docker → Open the web admin console](getting-started-docker.md#open-the-web-admin-console). |
 | `404` on `/admin/`, and the log says the build has no console assets | A source checkout where the console was never built: see [From source → Build the web console](getting-started-source.md#build-the-web-console). Packages, images and binaries always include it. |
-| Sign-in succeeds, then you are back at the sign-in form | The browser dropped the `Secure` cookie: use HTTPS or an SSH tunnel to `localhost`. |
+| The sign-in form warns that the page is not served over HTTPS | The browser would drop the `Secure` session cookie: use HTTPS, or an SSH tunnel to `localhost`. |
+| "This token is not valid" with the key from the conffile | The key was copied incompletely or with other characters: it is exactly 64 lowercase hex characters. `sudo grep '^HSYNC_ADMIN_KEY=' /etc/hsync-server/hsync-server.conf` shows it. |
 | "This token cannot open the console" | The token belongs to a client account, or it is a rotated-out key. |

@@ -46,6 +46,8 @@ export const nl: Dictionary = {
   "login.title": "Aanmelden bij HSYNC Admin",
   "login.subtitle": "Plak het token van een beheerdersaccount. Het wordt ingewisseld voor een sessie en nooit in deze browser bewaard.",
   "login.token": "Beheerderstoken",
+  "login.tokenHint": "Een token van een beheerdersaccount (hs_…), of de HSYNC_ADMIN_KEY van een installatie via pakket of script.",
+  "login.insecure": "Deze pagina wordt niet via HTTPS geserveerd, dus de browser bewaart de sessie niet en aanmelden kan niet werken. Open de console via HTTPS, of vanaf deze computer via een SSH-tunnel: `ssh -L {port}:127.0.0.1:{port} gebruiker@server`, en daarna `http://localhost:{port}/admin/`.",
   "login.submit": "Aanmelden",
   "login.invalid": "Dit token is ongeldig.",
   "login.forbidden": "Dit token kan de console niet openen: gebruik een actieve beheerderssleutel vanaf een toegestaan netwerk.",

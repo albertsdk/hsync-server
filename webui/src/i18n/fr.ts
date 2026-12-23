@@ -46,6 +46,8 @@ export const fr: Dictionary = {
   "login.title": "Connexion à HSYNC Admin",
   "login.subtitle": "Collez le jeton d’un compte administrateur. Il est échangé contre une session et n’est jamais conservé dans ce navigateur.",
   "login.token": "Jeton administrateur",
+  "login.tokenHint": "Le jeton d’un compte administrateur (hs_…), ou la HSYNC_ADMIN_KEY d’une installation par paquet ou par script.",
+  "login.insecure": "Cette page n’est pas servie en HTTPS : le navigateur ne conservera pas la session et la connexion ne peut pas aboutir. Ouvrez la console en HTTPS, ou depuis cette machine via un tunnel SSH : `ssh -L {port}:127.0.0.1:{port} utilisateur@serveur`, puis `http://localhost:{port}/admin/`.",
   "login.submit": "Se connecter",
   "login.invalid": "Ce jeton n’est pas valide.",
   "login.forbidden": "Ce jeton ne peut pas ouvrir la console : utilisez une clé administrateur active depuis un réseau autorisé.",

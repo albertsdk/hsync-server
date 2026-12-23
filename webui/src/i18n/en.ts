@@ -52,6 +52,8 @@ export const en = {
   "login.title": "Sign in to HSYNC Admin",
   "login.subtitle": "Paste an admin account token. It is exchanged for a session and never stored in this browser.",
   "login.token": "Admin token",
+  "login.tokenHint": "An admin account token (hs_…), or the HSYNC_ADMIN_KEY of a package or script install.",
+  "login.insecure": "This page is not served over HTTPS, so the browser will not keep the session and signing in cannot work. Open the console over HTTPS, or from this machine through an SSH tunnel: `ssh -L {port}:127.0.0.1:{port} user@server`, then `http://localhost:{port}/admin/`.",
   "login.submit": "Sign in",
   "login.invalid": "This token is not valid.",
   "login.forbidden": "This token cannot open the console: use an active admin key from an allowed network.",

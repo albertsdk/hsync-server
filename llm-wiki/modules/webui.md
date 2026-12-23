@@ -35,6 +35,16 @@ files instead of naming their symbols.
   dialog/toast libraries. The theme is applied from the module script
   ([`lib/theme.ts`](../../webui/src/lib/theme.ts)), not an inline script.
 - **The token is never stored**: the login form clears it whatever the outcome.
+- **The login form takes the bare `HSYNC_ADMIN_KEY`**
+  ([`pages/LoginPage.tsx::toToken`](../../webui/src/pages/LoginPage.tsx)): 64 hex
+  characters (or a pasted `HSYNC_ADMIN_KEY=` line) become
+  `hs_HsyncAdminBuiltinId01_<key>`, mirroring
+  `hsync_server/auth_store/credentials.py::BUILTIN_ADMIN_ID`. Outside a secure
+  context it warns that the `Secure` cookie will be dropped.
+- **Refusals outside the console networks are a page, not JSON**
+  (`hsync_server/webui.py::_refuse_outside_console_networks`): it names the
+  caller's address, a network to list in `HSYNC_ADMIN_ALLOWED_NETWORKS` and the
+  SSH tunnel, with the same security headers as the console.
 - **Maintenance previews are bound to their criteria**: editing a field drops
   the preview, so the delete (`dry_run: false`) runs with the criteria the
   operator saw; it selects again, so its count may grow by what aged
