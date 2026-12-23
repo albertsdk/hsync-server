@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Alberto Basso
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Lock, RotateCcw, TriangleAlert, Undo2 } from "lucide-react";
+import { Check, Copy, Lock, RotateCcw, TriangleAlert, Undo2, Variable, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 
@@ -275,11 +275,19 @@ export function settingText(
   return { label: t(key as MessageKey), help: t(`${key}.help` as MessageKey) };
 }
 
-function LockBadge({ label, hint }: { label: string; hint: string }) {
+/**
+ * The two reasons a setting is read-only here, told apart: where its value
+ * comes from (the environment, an installation choice) and what the setting
+ * is (critical, never changed from the console).
+ */
+const SOURCE_ICON: LucideIcon = Variable;
+const FIXED_ICON: LucideIcon = Lock;
+
+function IconBadge({ icon: Icon, label, hint }: { icon?: LucideIcon; label: string; hint: string }) {
   return (
     <span title={hint}>
       <Badge>
-        <Lock aria-hidden className="mr-1 size-3" />
+        {Icon ? <Icon aria-hidden className="mr-1 size-3" /> : null}
         {label}
       </Badge>
     </span>
@@ -289,17 +297,17 @@ function LockBadge({ label, hint }: { label: string; hint: string }) {
 /** What the badges mean, said once rather than on every row. */
 function Legend() {
   const { t } = useI18n();
-  const items: [string, string, boolean][] = [
-    [t("settings.badge.environment"), t("settings.environmentHint"), true],
-    [t("settings.badge.fixed"), t("settings.fixedHint"), true],
-    [t("settings.badge.restart"), t("settings.restartHint"), false],
+  const items: [LucideIcon | undefined, string, string][] = [
+    [SOURCE_ICON, t("settings.badge.environment"), t("settings.environmentHint")],
+    [FIXED_ICON, t("settings.badge.fixed"), t("settings.fixedHint")],
+    [undefined, t("settings.badge.restart"), t("settings.restartHint")],
   ];
   return (
     <ul className="grid gap-2 text-xs text-zinc-600 md:grid-cols-3 dark:text-zinc-400">
-      {items.map(([label, hint, locked]) => (
+      {items.map(([Icon, label, hint]) => (
         <li key={label} className="space-y-1">
           <Badge>
-            {locked ? <Lock aria-hidden className="mr-1 size-3" /> : null}
+            {Icon ? <Icon aria-hidden className="mr-1 size-3" /> : null}
             {label}
           </Badge>
           <p>{hint}</p>
@@ -343,9 +351,10 @@ function SettingRow({
           {edit ? <Badge tone="info">{t("settings.badge.unsaved")}</Badge> : null}
           {!edit && entry.source === "console" ? <Badge tone="info">{t("settings.badge.changed")}</Badge> : null}
           {entry.source === "environment" ? (
-            <LockBadge label={t("settings.badge.environment")} hint={t("settings.environmentHint")} />
-          ) : entry.fixed ? (
-            <LockBadge label={t("settings.badge.fixed")} hint={t("settings.fixedHint")} />
+            <IconBadge icon={SOURCE_ICON} label={t("settings.badge.environment")} hint={t("settings.environmentHint")} />
+          ) : null}
+          {entry.fixed ? (
+            <IconBadge icon={FIXED_ICON} label={t("settings.badge.fixed")} hint={t("settings.fixedHint")} />
           ) : null}
           {entry.pending_restart ? (
             <Badge tone="warning">{t("settings.badge.pending")}</Badge>

@@ -87,8 +87,8 @@ next to a section marks its unsaved edits.
 | Badge | Meaning |
 | --- | --- |
 | **Changed** | Saved from the console. |
-| **Set in the environment** | The environment or the env-file sets it, and wins over the console: change it there and restart the server. |
-| **Environment only** | A critical setting (admin key and networks, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file): change it in the env-file and restart. |
+| **Set in the environment** (variable icon) | Where the value comes from: the environment or the env-file sets it, and wins over the console. Change it there and restart the server. |
+| **Environment only** (lock icon) | What the setting is: critical (admin key and networks, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file), so the console never changes it. Change it in the env-file and restart. A critical setting the environment sets shows both badges. |
 | **Applies at restart** | Saved at once, in effect from the next start. |
 | **Restart pending** | Saved, but the server still runs with the value shown next to it. A banner lists these settings until you restart the server. |
 

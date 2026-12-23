@@ -115,6 +115,25 @@ describe("settings page", () => {
     expect(screen.queryByRole("region", { name: "Network" })).not.toBeInTheDocument();
   });
 
+  it("tells a value set in the environment from a setting fixed to it", async () => {
+    const buckets = entry({
+      name: "HSYNC_BUCKETS",
+      group: "storage",
+      kind: "string",
+      value: "/srv",
+      default: "/data",
+      source: "environment",
+      fixed: true,
+      editable: false,
+      apply: "restart",
+    });
+    serve({ "GET /api/v1/admin/config": () => json(view([buckets])) });
+    renderAt("/settings/storage");
+    const storage = await screen.findByRole("region", { name: "Storage" });
+    expect(within(storage).getByText("Set in the environment")).toBeInTheDocument();
+    expect(within(storage).getByText("Environment only")).toBeInTheDocument();
+  });
+
   it("saves the edits in one request and applies the answer", async () => {
     const saved = view([
       { ...DOWNLOADS, value: 8, source: "console" },
