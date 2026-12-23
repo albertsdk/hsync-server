@@ -320,10 +320,6 @@ class TestRateLimitConstants:
 class TestLimiterInstance:
     """Tests for limiter instance."""
 
-    def test_limiter_exists(self):
-        """Limiter instance is created."""
-        assert limiter is not None
-
     def test_limiter_has_default_limits(self):
         """Limiter has default limits configured — the underlying slowapi
         LimitGroup/List collection must be present and non-empty."""

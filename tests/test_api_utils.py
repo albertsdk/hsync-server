@@ -710,7 +710,7 @@ class TestEnforceSizeCap:
             enforce_size_cap(11, 10, label="Delta result")
 
     def test_allows_at_cap(self):
-        enforce_size_cap(10, 10)
+        assert enforce_size_cap(10, 10) is None
 
     def test_non_positive_cap_means_unlimited(self):
-        enforce_size_cap(10**18, 0)
+        assert enforce_size_cap(10**18, 0) is None

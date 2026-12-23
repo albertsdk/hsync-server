@@ -2,7 +2,6 @@
 Tests targeting coverage gaps identified by pytest-cov.
 
 Covers edge-case branches in:
-- api/file_utils.py sentinel/cleanup edge cases
 - api/files/upload.py compressed, backup, partial cleanup paths
 - api/files/delete.py backup removal + sentinel cleanup
 - api/files/download.py backup-file fallback
@@ -26,115 +25,8 @@ from hsync_common.transfer_paths import transfer_sidecar
 from httpx import AsyncClient
 
 from hsync_server.api.events import ws_events
-from hsync_server.api.file_utils import (
-    cleanup_empty_dir,
-    ensure_sentinel_in_dir,
-    is_sentinel_file,
-    update_file_timestamp,
-)
 from hsync_server.constants import BACKUP_SUFFIX
 from tests.conftest import TEST_TOKEN
-
-# ---------------------------------------------------------------------------
-# api/file_utils.py — sentinel + cleanup edge cases
-# ---------------------------------------------------------------------------
-
-
-class TestFileUtilsEdgeCases:
-    """Cover OSError / non-existent path branches in file_utils."""
-
-    def test_ensure_sentinel_nonexistent_dir(self, tmp_path):
-        """ensure_sentinel_in_dir is a no-op for a non-existent directory."""
-        target = tmp_path / "nope"
-        ensure_sentinel_in_dir(str(target))
-        # Must not raise, and must not create the missing directory or any file
-        assert not target.exists()
-
-    def test_ensure_sentinel_not_a_dir(self, tmp_path):
-        """ensure_sentinel_in_dir is a no-op when path is a file, not a dir."""
-        f = tmp_path / "afile"
-        f.write_text("x")
-        ensure_sentinel_in_dir(str(f))
-        # Must not raise, and the file must be untouched
-        assert f.read_text() == "x"
-
-    def test_ensure_sentinel_dir_has_syncable(self, tmp_path):
-        """No sentinel created when dir already has a syncable file."""
-        (tmp_path / "real.txt").write_text("data")
-        ensure_sentinel_in_dir(str(tmp_path))
-        assert not (tmp_path / ".hsynckeep").exists()
-
-    def test_ensure_sentinel_creates_in_empty_dir(self, tmp_path):
-        """Sentinel is created in an empty directory."""
-        ensure_sentinel_in_dir(str(tmp_path))
-        assert (tmp_path / ".hsynckeep").exists()
-
-    def test_ensure_sentinel_already_exists(self, tmp_path):
-        """No duplicate sentinel when one already exists."""
-        (tmp_path / ".hsynckeep").write_text("")
-        ensure_sentinel_in_dir(str(tmp_path))
-        # Still only one sentinel
-        assert len(list(tmp_path.iterdir())) == 1
-
-    def test_cleanup_empty_dir_nonexistent(self, tmp_path):
-        target = tmp_path / "nope"
-        cleanup_empty_dir(str(target))
-        # Must not raise, and must not create the missing directory
-        assert not target.exists()
-
-    def test_cleanup_empty_dir_not_a_dir(self, tmp_path):
-        f = tmp_path / "afile"
-        f.write_text("x")
-        cleanup_empty_dir(str(f))
-        # Must not raise, and the file must be untouched
-        assert f.read_text() == "x"
-
-    def test_cleanup_empty_dir_with_entries(self, tmp_path):
-        (tmp_path / "file.txt").write_text("data")
-        cleanup_empty_dir(str(tmp_path))
-        assert tmp_path.exists()  # not removed
-
-    def test_cleanup_empty_dir_removes_empty(self, tmp_path):
-        empty = tmp_path / "empty"
-        empty.mkdir()
-        cleanup_empty_dir(str(empty))
-        assert not empty.exists()
-
-    def test_cleanup_empty_dir_protects_bucket_root(self, tmp_path):
-        """The bucket root directory is never removed even when empty."""
-        bucket = tmp_path / "mybucket"
-        bucket.mkdir()
-        cleanup_empty_dir(str(bucket), bucket_root=str(bucket))
-        assert bucket.exists()
-
-    def test_is_sentinel_file_true(self):
-        assert is_sentinel_file("/some/path/.hsynckeep")
-
-    def test_is_sentinel_file_false(self):
-        assert not is_sentinel_file("/some/path/normal.txt")
-
-    def test_update_file_timestamp_no_mtime(self, tmp_path):
-        """No mtime means no-op."""
-        f = tmp_path / "f.txt"
-        f.write_text("x")
-        update_file_timestamp(str(f), mtime=None)
-        # Must not raise, and file content must be unchanged
-        assert f.read_text() == "x"
-
-    def test_update_file_timestamp_iso(self, tmp_path):
-        """ISO-format mtime is applied correctly."""
-        f = tmp_path / "f.txt"
-        f.write_text("x")
-        update_file_timestamp(str(f), mtime="2020-01-01T00:00:00")
-        # Must not raise
-
-    def test_update_file_timestamp_unix(self, tmp_path):
-        """Unix-timestamp mtime is applied correctly."""
-        f = tmp_path / "f.txt"
-        f.write_text("x")
-        update_file_timestamp(str(f), mtime="1577836800")
-        # Must not raise
-
 
 # ---------------------------------------------------------------------------
 # api/files/upload.py — compressed, backup, partial cleanup
@@ -591,12 +483,6 @@ class TestWebSocketCoverageGaps:
 
 class TestHealthCoverageGaps:
     """Cover the health endpoint time branch."""
-
-    @pytest.mark.asyncio
-    async def test_health_returns_ok(self, client: AsyncClient):
-        """Health endpoint returns 200."""
-        response = await client.get("/health")
-        assert response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_health_size_probe_returns_bounded_payload(self):

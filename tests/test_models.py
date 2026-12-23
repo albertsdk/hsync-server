@@ -252,12 +252,15 @@ class TestSymlinkModel:
         assert s is None
 
     def test_get_broken_symlink(self, tmp_path):
-        """Get handles broken symlink gracefully."""
+        """Get still describes a broken symlink from its own lstat metadata."""
         link = tmp_path / "broken_link"
         link.symlink_to("/nonexistent/target")
-        # Should not raise an exception
-        Symlink.get(str(link))
-        # Broken symlinks may return None due to stat failure
+
+        symlink = Symlink.get(str(link))
+
+        assert symlink is not None
+        assert symlink.name == "broken_link"
+        assert symlink.target == "/nonexistent/target"
 
 
 class TestTombstoneReexports:

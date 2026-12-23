@@ -375,6 +375,11 @@ class TestWebSocketEvents:
         ):
             await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
 
+        import stat
+
+        assert os.path.isdir(target_dir)
+        assert stat.S_IMODE(os.stat(target_dir).st_mode) == 0o700
+
     @pytest.mark.asyncio
     async def test_deleted_event_dispatched(self, mock_websocket, tmp_path):
         """Deleted event is dispatched to handler."""
