@@ -28,6 +28,13 @@ from hsync_common.protocol.rest import (
 from loguru import logger as log
 from pydantic import BaseModel, Field
 
+from hsync_server.api.admin_models import (
+    BucketMember,
+    MemberGranted,
+    MemberList,
+    MemberRevoked,
+    OwnerChanged,
+)
 from hsync_server.api.authz import bucket_or_404
 from hsync_server.api.responses import (
     account_not_found_response,
@@ -101,7 +108,7 @@ def _resolve_member_target(
         raise ValidationError(str(e)) from None
 
 
-@auth_router.get(rest_bucket_template(REST_MEMBERS_SUFFIX))
+@auth_router.get(rest_bucket_template(REST_MEMBERS_SUFFIX), response_model=MemberList)
 async def list_members(
     bucket: str,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -114,20 +121,19 @@ async def list_members(
     result = []
     for m in members:
         acct = store.get_account(m.client_id)
-        result.append(
-            {
-                "id": m.client_id,
-                "name": acct.name if acct else "?",
-                "role": m.role,
-            }
-        )
+        result.append(BucketMember(id=m.client_id, name=acct.name if acct else "?", role=m.role))
 
     return JSONResponse(
-        status_code=status.HTTP_200_OK, content={"bucket": bucket, "members": result}
+        status_code=status.HTTP_200_OK,
+        content=MemberList(bucket=bucket, members=result).model_dump(),
     )
 
 
-@auth_router.post(rest_bucket_template(REST_MEMBERS_SUFFIX))
+@auth_router.post(
+    rest_bucket_template(REST_MEMBERS_SUFFIX),
+    status_code=status.HTTP_201_CREATED,
+    response_model=MemberGranted,
+)
 async def grant_member(
     bucket: str,
     req: GrantMemberRequest,
@@ -157,11 +163,11 @@ async def grant_member(
 
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
-        content={"info": "Membership request accepted", "bucket": bucket},
+        content=MemberGranted(info="Membership request accepted", bucket=bucket).model_dump(),
     )
 
 
-@auth_router.delete(REST_MEMBERS_CLIENT_PATH_TEMPLATE)
+@auth_router.delete(REST_MEMBERS_CLIENT_PATH_TEMPLATE, response_model=MemberRevoked)
 async def revoke_member(
     bucket: str,
     client_id: str,
@@ -186,11 +192,11 @@ async def revoke_member(
     log.info(f"Revoked membership on '{bucket}' from {client_id} (by {ctx.name})")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"bucket": bucket, "client_id": client_id, "revoked": True},
+        content=MemberRevoked(bucket=bucket, client_id=client_id, revoked=True).model_dump(),
     )
 
 
-@auth_router.post(rest_bucket_template(REST_OWNER_SUFFIX))
+@auth_router.post(rest_bucket_template(REST_OWNER_SUFFIX), response_model=OwnerChanged)
 async def transfer_or_reclaim_owner(
     bucket: str,
     req: TransferOwnerRequest,
@@ -228,12 +234,9 @@ async def transfer_or_reclaim_owner(
     log.info(f"Ownership of '{bucket}' {action} to {target.name} (by {ctx.name})")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={
-            "bucket": bucket,
-            "owner": target.id,
-            "name": target.name,
-            "action": action,
-        },
+        content=OwnerChanged(
+            bucket=bucket, owner=target.id, name=target.name, action=action
+        ).model_dump(),
     )
 
 

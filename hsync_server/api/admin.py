@@ -33,6 +33,20 @@ from loguru import logger as log
 from pydantic import BaseModel, Field
 
 from hsync_server import history
+from hsync_server.api.admin_models import (
+    AccountInfo,
+    AccountList,
+    AccountStatus,
+    BucketHistory,
+    BucketInventory,
+    CreatedAccount,
+    CreatedBucket,
+    DeletedAccount,
+    HistoryEntryInfo,
+    KeyExpiry,
+    RestoreResult,
+    RotatedKey,
+)
 from hsync_server.api.authz import bucket_path
 from hsync_server.api.paths import is_valid_bucket
 from hsync_server.api.responses import (
@@ -42,7 +56,6 @@ from hsync_server.api.responses import (
 )
 from hsync_server.auth import AuthContext, require_admin
 from hsync_server.auth_store import (
-    AccountRow,
     AuthStore,
     ConflictError,
     TargetNotFoundError,
@@ -123,38 +136,25 @@ def _parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
         raise ValidationError(str(e)) from None
 
 
-def _account_to_dict(a: AccountRow) -> dict[str, object]:
-    """Serialize an AccountRow for API responses (never includes hash/secret)."""
-    return {
-        "id": a.id,
-        "name": a.name,
-        "role": a.role,
-        "status": a.status,
-        "key_prefix": a.key_prefix,
-        "key_generation": a.key_generation,
-        "key_expires_at": a.key_expires_at,
-        "created_at": a.created_at,
-        "last_used_at": a.last_used_at,
-    }
-
-
 # =============================================================================
 # Account endpoints
 # =============================================================================
 
 
-@admin_router.get(REST_ADMIN_CLIENTS_PATH)
+@admin_router.get(REST_ADMIN_CLIENTS_PATH, response_model=AccountList)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def list_clients(request: Request, store: StoreDep) -> JSONResponse:
     """List all accounts (never includes hashes or secrets)."""
     accounts = store.list_accounts()
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"clients": [_account_to_dict(a) for a in accounts]},
+        content=AccountList(clients=[AccountInfo.model_validate(a) for a in accounts]).model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_CLIENTS_PATH, status_code=status.HTTP_201_CREATED)
+@admin_router.post(
+    REST_ADMIN_CLIENTS_PATH, status_code=status.HTTP_201_CREATED, response_model=CreatedAccount
+)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def create_client(
     request: Request, req: CreateClientRequest, store: StoreDep
@@ -180,17 +180,17 @@ async def create_client(
     log.info(f"Admin created account '{req.name}' (id={account_id}, role={req.role})")
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
-        content={
-            "id": account_id,
-            "name": req.name,
-            "role": req.role,
-            "token": token,
-            "info": "Save this token now: it cannot be recovered.",
-        },
+        content=CreatedAccount(
+            id=account_id,
+            name=req.name,
+            role=req.role,
+            token=token,
+            info="Save this token now: it cannot be recovered.",
+        ).model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_CLIENT_ROTATE_KEY_PATH)
+@admin_router.post(REST_ADMIN_CLIENT_ROTATE_KEY_PATH, response_model=RotatedKey)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def rotate_key(
     request: Request, client_id: str, req: RotateKeyRequest, store: StoreDep
@@ -208,14 +208,13 @@ async def rotate_key(
     log.info(f"Rotated key for account {client_id}")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={
-            "token": token,
-            "info": "Save this token now: it cannot be recovered.",
-        },
+        content=RotatedKey(
+            token=token, info="Save this token now: it cannot be recovered."
+        ).model_dump(),
     )
 
 
-@admin_router.patch(REST_ADMIN_CLIENT_EXPIRY_PATH)
+@admin_router.patch(REST_ADMIN_CLIENT_EXPIRY_PATH, response_model=KeyExpiry)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def set_expiry(
     request: Request, client_id: str, req: SetExpiryRequest, store: StoreDep
@@ -235,11 +234,11 @@ async def set_expiry(
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"id": client_id, "key_expires_at": expires_at},
+        content=KeyExpiry(id=client_id, key_expires_at=expires_at).model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_CLIENT_DISABLE_PATH)
+@admin_router.post(REST_ADMIN_CLIENT_DISABLE_PATH, response_model=AccountStatus)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def disable_client(
     request: Request,
@@ -261,11 +260,12 @@ async def disable_client(
 
     log.info(f"Disabled account {client_id}")
     return JSONResponse(
-        status_code=status.HTTP_200_OK, content={"id": client_id, "status": "disabled"}
+        status_code=status.HTTP_200_OK,
+        content=AccountStatus(id=client_id, status="disabled").model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_CLIENT_ENABLE_PATH)
+@admin_router.post(REST_ADMIN_CLIENT_ENABLE_PATH, response_model=AccountStatus)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def enable_client(request: Request, client_id: str, store: StoreDep) -> JSONResponse:
     """Enable a previously disabled account."""
@@ -276,11 +276,12 @@ async def enable_client(request: Request, client_id: str, store: StoreDep) -> JS
 
     log.info(f"Enabled account {client_id}")
     return JSONResponse(
-        status_code=status.HTTP_200_OK, content={"id": client_id, "status": "active"}
+        status_code=status.HTTP_200_OK,
+        content=AccountStatus(id=client_id, status="active").model_dump(),
     )
 
 
-@admin_router.delete(REST_ADMIN_CLIENT_PATH)
+@admin_router.delete(REST_ADMIN_CLIENT_PATH, response_model=DeletedAccount)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def delete_client(
     request: Request,
@@ -307,7 +308,10 @@ async def delete_client(
     _close_ws_by_account(client_id)
 
     log.info(f"Deleted account {client_id}")
-    return JSONResponse(status_code=status.HTTP_200_OK, content={"id": client_id, "deleted": True})
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=DeletedAccount(id=client_id, deleted=True).model_dump(),
+    )
 
 
 # =============================================================================
@@ -315,7 +319,7 @@ async def delete_client(
 # =============================================================================
 
 
-@admin_router.get(REST_ADMIN_BUCKETS_PATH)
+@admin_router.get(REST_ADMIN_BUCKETS_PATH, response_model=BucketInventory)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def list_all_buckets(request: Request, store: StoreDep) -> JSONResponse:
     """List all buckets (FS ∪ membership), including orphans and ghosts."""
@@ -324,11 +328,13 @@ async def list_all_buckets(request: Request, store: StoreDep) -> JSONResponse:
     buckets = await to_thread(store.list_all_buckets)
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"buckets": buckets},
+        content=BucketInventory.model_validate({"buckets": buckets}).model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_BUCKETS_PATH, status_code=status.HTTP_201_CREATED)
+@admin_router.post(
+    REST_ADMIN_BUCKETS_PATH, status_code=status.HTTP_201_CREATED, response_model=CreatedBucket
+)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def create_bucket_on_behalf(
     request: Request, req: CreateBucketRequest, store: StoreDep
@@ -352,11 +358,9 @@ async def create_bucket_on_behalf(
     log.info(f"Admin created bucket '{req.bucket}' on behalf of {target.name}")
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
-        content={
-            "bucket": req.bucket,
-            "owner": target.id,
-            "info": "Bucket created successfully.",
-        },
+        content=CreatedBucket(
+            bucket=req.bucket, owner=target.id, info="Bucket created successfully."
+        ).model_dump(),
     )
 
 
@@ -365,7 +369,7 @@ async def create_bucket_on_behalf(
 # =============================================================================
 
 
-@admin_router.get(REST_ADMIN_BUCKET_HISTORY_PATH)
+@admin_router.get(REST_ADMIN_BUCKET_HISTORY_PATH, response_model=BucketHistory)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
     """List the versions the server preserved for one bucket, newest first.
@@ -378,25 +382,25 @@ async def list_bucket_history(request: Request, bucket: str) -> JSONResponse:
     items = await to_thread(history.entries, bucket)
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={
-            "bucket": bucket,
-            "entries": [
-                {
-                    "entry_id": item.entry_id,
-                    "path": item.entry["relpath"],
-                    "size": item.entry["size"],
-                    "recorded_at": item.entry["recorded_at"],
-                    "reason": item.entry["reason"],
-                    "cid": item.entry["cid"],
-                }
+        content=BucketHistory(
+            bucket=bucket,
+            entries=[
+                HistoryEntryInfo(
+                    entry_id=item.entry_id,
+                    path=item.entry["relpath"],
+                    size=item.entry["size"],
+                    recorded_at=item.entry["recorded_at"],
+                    reason=item.entry["reason"],
+                    cid=item.entry["cid"],
+                )
                 for item in items
             ],
-            "storage_bytes": await to_thread(history.storage_bytes, bucket),
-        },
+            storage_bytes=await to_thread(history.storage_bytes, bucket),
+        ).model_dump(),
     )
 
 
-@admin_router.post(REST_ADMIN_BUCKET_HISTORY_RESTORE_PATH)
+@admin_router.post(REST_ADMIN_BUCKET_HISTORY_RESTORE_PATH, response_model=RestoreResult)
 @limiter.limit(RATE_LIMIT_ADMIN)
 async def restore_bucket_history_entry(
     request: Request,
@@ -427,7 +431,9 @@ async def restore_bucket_history_entry(
         )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
-            content={"status": outcome.status.value, "path": outcome.relpath, "size": outcome.size},
+            content=RestoreResult(
+                status=outcome.status.value, path=outcome.relpath, size=outcome.size
+            ).model_dump(),
         )
     if outcome.status is RestoreStatus.CONFLICT:
         return conflict_response(

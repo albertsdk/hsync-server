@@ -222,7 +222,7 @@ outcome:
  "next_before": 42}
 ```
 
-`via` is `token` or `session` (`null` for an unauthenticated request).
+`via` is `token` or `session`, or `null` when no token was recognised. A console login is recorded with `via` `token` and the account that sent the token, whether it was granted or refused.
 `next_before` is set when more entries may follow. Request bodies are never
 recorded. The trail keeps the most recent 10,000 entries and survives the
 deletion of the accounts it names. Changes made with the `hsync-server admin`

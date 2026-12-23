@@ -20,6 +20,7 @@ from hsync_common.protocol.rest import REST_BUCKET_PATH_TEMPLATE, REST_BUCKETS_P
 from hsync_common.time_utils import to_iso
 from loguru import logger as log
 
+from hsync_server.api.admin_models import BucketDeleted
 from hsync_server.api.authz import check_bucket_access
 from hsync_server.auth import AuthContext, require_admin, verify_api_key
 from hsync_server.bucket_provisioning import create_bucket as _create_bucket
@@ -108,7 +109,7 @@ async def create_bucket(
     )
 
 
-@auth_router.delete(REST_BUCKET_PATH_TEMPLATE)
+@auth_router.delete(REST_BUCKET_PATH_TEMPLATE, response_model=BucketDeleted)
 async def delete_bucket(
     bucket: str,
     ctx: Annotated[AuthContext, Depends(require_admin)],
@@ -127,10 +128,7 @@ async def delete_bucket(
 
     return JSONResponse(
         status_code=200,
-        content={
-            "info": "Bucket deleted successfully",
-            "bucket": bucket,
-        },
+        content=BucketDeleted(info="Bucket deleted successfully", bucket=bucket).model_dump(),
     )
 
 

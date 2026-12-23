@@ -291,6 +291,14 @@ class TestAuditTrail:
         assert entry["via"] is None
         assert "secretvalue" not in str(entry)
 
+    async def test_login_is_attributed_to_its_account(self, admin, anonymous, test_token):
+        _, client_token = get_auth_store().create_account("dave", "client", None)
+        await anonymous.post(REST_ADMIN_SESSION_PATH, json={"token": client_token})
+        await anonymous.post(REST_ADMIN_SESSION_PATH, json={"token": test_token})
+        granted, refused = (await self._entries(admin))[:2]
+        assert (granted["actor_name"], granted["via"], granted["status"]) == ("admin", "token", 201)
+        assert (refused["actor_name"], refused["via"], refused["status"]) == ("dave", "token", 403)
+
     async def test_console_session_is_recorded_as_such(self, admin, anonymous, test_token):
         login = (await anonymous.post(REST_ADMIN_SESSION_PATH, json={"token": test_token})).json()
         await anonymous.post(

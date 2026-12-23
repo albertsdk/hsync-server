@@ -80,6 +80,8 @@ async def create_session(
         raise ForbiddenError
     store = get_auth_store()
     ctx = verify_token(req.token, store, client_key=get_client_ip(request))
+    # The audit trail attributes the login, granted or refused, to the account.
+    request.state.auth = ctx
     if ctx.role != "admin":
         log.warning(f"[SECURITY] Console login refused for non-admin account {ctx.name}")
         raise ForbiddenError

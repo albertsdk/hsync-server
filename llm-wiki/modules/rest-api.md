@@ -17,7 +17,7 @@ diagrams are in `../docs/internal/architecture.md`.
 | Rename / delete / metadata | `hsync_server/api/files/rename.py::rename_file`, `hsync_server/api/files/delete.py::delete_file`, `hsync_server/api/files/permissions.py::patch_file_permissions`, `hsync_server/api/files/symlinks.py::create_symlink` | zero-byte move, delete, chmod/touch, structural symlinks |
 | Delta | `hsync_server/api/files/delta/signatures.py::get_delta_signatures`, `hsync_server/api/files/delta/apply.py::delta_apply`, `hsync_server/api/files/delta/data.py::get_delta_data` | rsync-style block sync (`../docs/delta-transfer.md`) |
 | Members / presence | `hsync_server/api/members.py::grant_member`, `hsync_server/api/presence.py::get_presence` | membership, owner transfer, connected/total counts |
-| Admin | `hsync_server/api/admin.py::admin_router` | accounts, buckets, history; admin role only |
+| Admin | `hsync_server/api/admin.py::admin_router` | accounts, buckets, history; admin role only; bodies are the models in `hsync_server/api/admin_models.py` |
 | Console session | `hsync_server/api/admin_session.py::create_session`, `::get_session`, `::delete_session` | admin token → session cookie for the web console (ADR-0067) |
 | Operator views | `hsync_server/api/admin_server.py::get_overview`, `::get_config`, `::list_connections`, `::close_connection`, `::list_audit` | overview, redacted config, live WS sessions, audit trail; on `admin_router` |
 | Maintenance | `hsync_server/api/admin_server.py::prune_conflicts`, `::prune_backups`, `::prune_history` | remote form of `admin maintenance` / `admin history prune`; dry run unless the body says otherwise |
