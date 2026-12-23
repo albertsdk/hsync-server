@@ -27,6 +27,9 @@ hsync-server = "hsync_server.__main__:run"
 
 [tool.poetry]
 packages = [{include = "hsync_server"}]
+# The console build output is git-ignored, so it must be listed to enter the
+# wheel and the sdist (ADR-0067).
+include = [{path = "hsync_server/webui_dist/**/*", format = ["sdist", "wheel"]}]
 
 [tool.poetry.dependencies]
 hsync-common = {path = "../hsync-common", develop = true}

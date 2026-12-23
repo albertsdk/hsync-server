@@ -10,6 +10,7 @@ there first.
 | --- | --- | --- |
 | Config | `hsync_server/config.py::Settings`, `hsync_server/config.py::get_settings` | pydantic-settings, all knobs are `HSYNC_*`; read through typed `get_*` accessors, never `Settings` directly |
 | Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/auth.py::verify_token`, `hsync_server/auth.py::require_admin` | token verify, admin gate |
+| Console sessions | `hsync_server/admin_sessions.py::AdminSessionStore`, `hsync_server/auth.py::verify_session`, `hsync_server/webui.py` | in-memory console sessions, cookie + CSRF verify, SPA serving (ADR-0067) |
 | Rate limiting | `hsync_server/rate_limiter.py::client_budget_key`, `hsync_server/rate_limiter.py::AuthAttemptLimiter` | per-network budgets |
 | Body admission | `hsync_server/middleware.py::PreAuthBodyMiddleware`, `hsync_server/middleware.py::MaxRequestSizeMiddleware` | auth and caps before a body is parsed |
 | TLS | `hsync_server/ssl_utils.py::ensure_certificates`, `hsync_server/cli/tls.py::tls_rotate` | persisted self-signed identity |
@@ -36,6 +37,9 @@ there first.
 - Tokens are `hs_<id>_<secret>`; every request reads the account row, compares the secret's SHA-256 in constant time (`hsync_server/auth_store/credentials.py::_verify_secret`) and checks status/generation/expiry. No token cache: a rotated-out key stops working at the next request. Only `key_prefix` is logged.
 - Failed verifications (malformed token, unknown account, wrong secret) are charged to `hsync_server/rate_limiter.py::auth_attempt_limiter`; once spent, the failure becomes `AuthRateLimitedError`. A valid token is never charged or refused. `verify_token` takes `client_key` and is shared by `verify_api_key`, `PreAuthBodyMiddleware` and the WS handshake, so all three share one budget.
 - An admin token from outside `get_admin_networks` is refused (`hsync_server/auth.py::admin_network_allowed`): 403 on REST, close 4003 on WS. The CIDR list is validated at load so a typo never opens the admin API. `client` tokens are unaffected.
+- **Console sessions** (ADR-0067): `verify_api_key` falls back to `verify_session` only when no Bearer is sent, so a token always wins over a cookie. The registry keeps the SHA-256 of the session id, never the id; it bounds count and lifetime only. Account liveness, role and the key generation captured at login are re-read on every request, and a refused session is revoked, so re-enabling an account never revives it. Unsafe methods compare `HEADER_ADMIN_CSRF` in constant time. In-memory is sound only because one process serves a state dir (`hsync_server/instance_lock.py::acquire_instance_lock`).
+- The console network gate (`hsync_server/auth.py::console_network_allowed`) is stricter than the token rule: an empty `get_admin_networks` means loopback, not everywhere, because any browser on the network can load the page. Login checks it before verifying the token, so a refused network never spends or probes the auth budget.
+- `hsync_server/webui.py::_resolve_asset` confines assets by resolving and checking containment, which refuses `..` and escaping symlinks; extension-less misses get `index.html` (client-side routes), a miss with an extension is a 404. The CSP has no `unsafe-inline`: the SPA must not inject `<script>`/`<style>` elements.
 - Every bucket directory path comes from the one validated helper `hsync_server/api/authz.py::bucket_path` (`::bucket_or_404` adds the 404), so a malformed name is the same 400 everywhere.
 
 **Rate limiting**

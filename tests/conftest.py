@@ -293,6 +293,9 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
     from hsync_server import storage_quota as _storage_quota
 
     _storage_quota.reset_cache()
+    from hsync_server.admin_sessions import admin_sessions as _admin_sessions
+
+    _admin_sessions.clear()
     from hsync_common.models.sqlstore import reset_state_db_cache as _reset_state_db
 
     _reset_state_db()

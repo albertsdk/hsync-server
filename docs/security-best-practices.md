@@ -136,6 +136,20 @@ From any other address, an admin token gets `403` on the REST API and close
 code `4003` on the WebSocket. `client` tokens are unaffected. Behind a reverse
 proxy, the address checked is the one resolved through `HSYNC_TRUSTED_PROXIES`.
 
+### Keep the web admin console on your admin networks
+
+The web admin console (`/admin/`) answers only to the networks in
+`HSYNC_ADMIN_ALLOWED_NETWORKS`, and **only to loopback when that list is
+empty**. List your administration networks to reach it from another machine.
+In a container, the browser arrives from the container bridge network, so list
+that network too.
+
+The console keeps the admin token out of the browser: the login exchanges it for
+an `HttpOnly`, `Secure`, `SameSite=Strict` session cookie, and every
+state-changing request must also carry a per-session CSRF token. Because the
+cookie is `Secure`, open the console over HTTPS, or over `http://localhost` on
+the server itself. Set `HSYNC_WEBUI_ENABLED=false` to turn it off.
+
 ---
 
 ## Information Disclosure
@@ -409,6 +423,7 @@ your log aggregation platform.
 - [ ] File permissions: `prod.env` is 600, the data directory is owned by the configured user
 - [ ] Rate limits are configured (not set to 0)
 - [ ] `HSYNC_ADMIN_ALLOWED_NETWORKS` lists only your administration networks
+- [ ] The web admin console is reached over HTTPS, or `HSYNC_WEBUI_ENABLED=false`
 - [ ] `HSYNC_MAX_STORAGE_PER_ACCOUNT` is set on a multi-tenant server
 - [ ] WebSocket connection limits are set
 - [ ] Structured JSON logging is enabled for production

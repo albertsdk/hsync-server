@@ -54,6 +54,9 @@ memberships. See [Roles and Permissions](roles-and-permissions.md) for the full
 access-control model. The admin endpoints (`/api/v1/admin/*`) additionally
 require the `admin` role.
 
+The web admin console authenticates with a session cookie instead of the
+header: see [Admin console session](#admin-console-session).
+
 ## REST API Endpoints
 
 > Rate limits are per-IP defaults, configurable through environment variables
@@ -121,6 +124,9 @@ lifecycle.
 | `POST` | `/api/v1/admin/buckets` | Create a bucket on behalf of an owner | 20/min |
 | `GET` | `/api/v1/admin/buckets/{bucket}/history` | List the versions preserved for a bucket | 20/min |
 | `POST` | `/api/v1/admin/buckets/{bucket}/history/{entry_id}/restore` | Restore one preserved version | 20/min |
+| `POST` | `/api/v1/admin/session` | Log in to the web console: exchange an admin token for a session cookie | 20/min |
+| `GET` | `/api/v1/admin/session` | Describe the current console session | 20/min |
+| `DELETE` | `/api/v1/admin/session` | Log out of the web console | 20/min |
 
 The history endpoints are the remote form of `hsync-server admin history
 list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
@@ -147,6 +153,44 @@ body `{"overwrite": true}`, which preserves the content being replaced first. A
 copy that no longer matches its recorded checksum also answers `409` and is
 never published. An unknown entry or bucket answers `404`, a failed write
 `500`.
+
+#### Admin console session
+
+The web admin console never keeps the admin token. It logs in once:
+
+```http
+POST /api/v1/admin/session
+Content-Type: application/json
+
+{"token": "hs_<account_id>_<secret>"}
+```
+
+A valid `admin` token answers `201` with the session and sets the
+`hsync_admin_session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`):
+
+```json
+{"account_id": "...", "account_name": "admin",
+ "csrf_token": "...", "expires_at": 1700043200, "idle_timeout_seconds": 1800}
+```
+
+While the session lives, the cookie authenticates every endpoint that accepts
+a Bearer token; a request that sends a Bearer token is authenticated by the
+token instead. A `POST`, `PATCH`, `PUT` or `DELETE` authenticated by the cookie
+must also send `X-HSYNC-CSRF: <csrf_token>`, or it gets `403`.
+`GET /api/v1/admin/session` returns the same body, so a reloaded page recovers
+its CSRF token.
+
+- A session ends after 30 minutes without requests, 12 hours after login, on
+  logout (`DELETE`, `204`), and when the server restarts.
+- It also ends at the first request after its account is disabled, deleted or
+  demoted, or its key is rotated or expires: that request gets `401`.
+- Login and every cookie request are accepted only from
+  `HSYNC_ADMIN_ALLOWED_NETWORKS`, or from loopback when that list is empty;
+  elsewhere they get `403`. A failed login counts against the same budget as a
+  failed token verification (`HSYNC_RATE_LIMIT_AUTH`).
+- A `client` token answers `403`, and so does the previous key of a rotation
+  during its grace period: log in with the new key. An invalid token answers
+  `401`.
 
 ### Files
 

@@ -12,8 +12,9 @@ ADR-0025). Diagrams: `../docs/internal/architecture.md`.
 | App assembly | `hsync_server/main.py::app`, `hsync_server/main.py::lifespan`, `hsync_server/main.py::_serve` | middleware, routers, metrics; lifespan takes the instance lock, then bootstraps admin, preloads the hash cache, starts maintenance tasks |
 | CLI / process | `hsync_server/__main__.py::main`, `hsync_server/__main__.py::run`, `hsync_server/cli/registry.py::app` | serve command + `admin` groups; frozen app exposes the same CLI |
 | Routers | `hsync_server/routers.py::auth_router`, `hsync_server/api/admin.py::admin_router`, `hsync_server/routers.py::public_router` | account token / admin role / no auth (health, time, WS) |
+| Web admin console | `hsync_server/api/admin_session.py::session_router`, `hsync_server/webui.py::webui_router` | session login/info/logout and the SPA assets (ADR-0067); included only with `HSYNC_WEBUI_ENABLED` |
 | Endpoints | `hsync_server/api/` | attach to a router by decorator in their own module; `main.py` only imports and includes |
-| Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/api/authz.py::check_bucket_access` | token verify + membership gate |
+| Auth | `hsync_server/auth.py::verify_api_key`, `hsync_server/auth.py::verify_session`, `hsync_server/api/authz.py::check_bucket_access` | token or console-session verify + membership gate |
 | Errors | `hsync_server/error_handlers.py::register_exception_handlers` | `HSyncError` → HTTP code via `EXCEPTION_STATUS_CODES`, uniform envelope |
 | Broadcast | `hsync_server/api/connection_manager.py::bucket_manager` | REST writes and WS handlers fan events out to bucket subscribers |
 

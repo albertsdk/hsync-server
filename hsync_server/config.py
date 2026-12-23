@@ -344,6 +344,15 @@ class Settings(BaseSettings):
         description="Expose /docs (Swagger UI) and /redoc endpoints",
     )
 
+    # Web admin console (ADR-0067)
+    webui_enabled: bool = Field(
+        default=True,
+        description=(
+            "Serve the web admin console under /admin to HSYNC_ADMIN_ALLOWED_NETWORKS "
+            "(loopback only when that list is empty)"
+        ),
+    )
+
     # Response disclosure
     expose_version_headers: bool = Field(
         default=False,
@@ -792,6 +801,11 @@ def get_ws_max_connections_per_ip() -> int:
 def get_reload() -> bool:
     """Get uvicorn auto-reload flag (late binding)."""
     return get_settings().reload
+
+
+def get_webui_enabled() -> bool:
+    """Get the web admin console flag (late binding)."""
+    return get_settings().webui_enabled
 
 
 def get_expose_version_headers() -> bool:

@@ -78,3 +78,6 @@ Thumbs.db
 
 # HSYNC
 .hsynckeep
+
+# Web admin console build output (built from webui/)
+hsync_server/webui_dist/

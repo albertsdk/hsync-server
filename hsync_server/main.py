@@ -21,6 +21,7 @@ from hsync_common.protocol.rest import (
     REST_DELTA_SIGNATURES_SUFFIX,
     REST_HEALTH_PATH,
     REST_METRICS_PATH,
+    WEBUI_PATH_PREFIX,
 )
 from loguru import logger as log
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -29,6 +30,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from .api import admin as admin_api
 from .api import (  # noqa: F401
+    admin_session,
     buckets,
     events,
     files,
@@ -47,6 +49,7 @@ from .config import (
     get_max_metadata_request_body_size,
     get_max_request_body_size,
     get_settings,
+    get_webui_enabled,
 )
 from .constants import (
     HEADER_CLIENT_NAME,
@@ -78,6 +81,7 @@ from .state_maintenance import (
     vacuum_on_shutdown,
     vacuum_on_startup,
 )
+from .webui import webui_available, webui_router
 
 
 @asynccontextmanager
@@ -148,6 +152,12 @@ async def _serve() -> AsyncIterator[None]:
     maintenance_task = asyncio.create_task(run_periodic_incremental_vacuum(maintenance_stop))
     history_stop = asyncio.Event()
     history_task = asyncio.create_task(run_periodic_prune(history_stop))
+
+    if get_webui_enabled():
+        if webui_available():
+            log.info(f"Web admin console served under {WEBUI_PATH_PREFIX}/")
+        else:
+            log.warning("Web admin console enabled, but this build has no console assets")
 
     tot_time = round(time.time() - start, 3)
     log.info(f"HSYNC Server started in: {tot_time} sec.")
@@ -224,6 +234,10 @@ app.include_router(public_router)
 app.include_router(auth_router)
 # Admin router: endpoints that require admin role
 app.include_router(admin_api.admin_router)
+# Web admin console (ADR-0067): session endpoints and static assets.
+if get_webui_enabled():
+    app.include_router(admin_session.session_router)
+    app.include_router(webui_router)
 
 # Add GZip compression middleware for responses larger than 1000 bytes.
 # Transfer payloads (file bytes and delta literals) are excluded: their coding
