@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from functools import lru_cache
 from typing import Any
 
-from hsync_common.protocol.rest import REST_API_PREFIX
+from hsync_common.protocol.rest import REST_API_PREFIX, REST_HEALTH_PATH, REST_METRICS_PATH
 from loguru import logger as log
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -79,6 +79,43 @@ class AdminNoStoreMiddleware:
             await send(message)
 
         await self.app(scope, receive, no_store)
+
+
+# What the API answers is data, never a page: a browser must not sniff a
+# download into HTML, run anything it holds, or frame it. The console under
+# WEBUI_PATH_PREFIX and the optional /docs pages set their own policy.
+API_SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'; sandbox"),
+]
+_API_PATHS = (f"{REST_API_PREFIX}/", REST_HEALTH_PATH, REST_METRICS_PATH)
+
+
+class ApiSecurityHeadersMiddleware:
+    """Pure ASGI middleware: every API answer is inert in a browser.
+
+    A downloaded file is served as ``application/octet-stream`` with an
+    ``attachment`` disposition, but a browser that sniffs content or opens the
+    URL directly could still render a stored HTML or SVG file in the server's
+    origin. ``nosniff`` and a ``sandbox`` CSP with no allowed source close that
+    for downloads, delta payloads and JSON alike, errors included.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if not (path in _API_PATHS or path.startswith(_API_PATHS[0])):
+            await self.app(scope, receive, send)
+            return
+
+        async def secured(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message = _with_headers(message, API_SECURITY_HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, secured)
 
 
 # Accepted incoming correlation IDs: a narrow charset prevents log markup

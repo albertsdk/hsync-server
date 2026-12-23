@@ -183,6 +183,16 @@ The server does not send `Server: uvicorn`, and unknown paths or methods answer
 a bare `{"error": "Not Found"}` / `{"error": "Method Not Allowed"}`.
 Validation details go to the log only.
 
+### Stored files never render in the server's origin
+
+Every `/api/v1/`, `/health` and `/metrics` answer carries
+`X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`.
+A peer can store any file, HTML and SVG included; opened in a browser, the
+download is never sniffed into a page, runs no script and cannot be framed.
+The web console keeps its own policy for its pages. A reverse proxy
+needs no extra header for this.
+
 ### Hide the proxy's own banner too
 
 The reverse proxy is the remaining component that advertises a version; see
@@ -335,7 +345,8 @@ is the exception: it keeps the large cap and its own 50 MB bound.
 export HSYNC_MAX_METADATA_REQUEST_BODY_SIZE=65536   # 64 KiB
 ```
 
-Concurrent transfer bodies are budgeted process-wide and per client IP;
+Concurrent transfer bodies (uploads, delta applies and delta signature
+batches) are budgeted process-wide and per client IP;
 requests over the budget get `503` with `Retry-After`. The tunables are
 `HSYNC_MAX_IN_FLIGHT_BODIES` (`64`), `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP`
 (`32`) and `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`120`).

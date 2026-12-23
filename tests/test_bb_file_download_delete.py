@@ -33,6 +33,33 @@ def _delete(client: httpx.Client, bucket: str, filename: str, cid: str = _CID) -
     )
 
 
+class TestDownloadIsInertInABrowser:
+    def test_a_stored_html_file_cannot_render_in_the_server_origin(
+        self, bb_upload, bb_http: httpx.Client, bb_bucket: str
+    ):
+        # Given a peer stored an HTML page with a script
+        page = b"<html><script>alert(document.cookie)</script></html>"
+        bb_upload(bb_http, bb_bucket, "page.html", page)
+
+        # When it is downloaded (as a browser opening the URL would)
+        r = bb_http.get(
+            f"/api/v1/buckets/{bb_bucket}/files/download", params={"filename": "page.html"}
+        )
+
+        # Then the answer forbids sniffing, scripts and framing
+        assert r.status_code == 200
+        assert r.content == page
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        csp = r.headers["Content-Security-Policy"]
+        assert "default-src 'none'" in csp
+        assert "sandbox" in csp
+
+    def test_api_errors_and_health_carry_the_same_policy(self, bb_http: httpx.Client):
+        for response in (bb_http.get("/health"), bb_http.get("/api/v1/buckets/nonexistent9")):
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert "sandbox" in response.headers["Content-Security-Policy"]
+
+
 class TestDownloadHappy:
     def test_download_streams_correct_bytes(self, bb_upload, bb_http: httpx.Client, bb_bucket: str):
         # Given an uploaded file (small enough to skip download compression)

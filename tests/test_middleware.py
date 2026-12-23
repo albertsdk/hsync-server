@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 from fastapi import FastAPI
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.testclient import TestClient
 
 from hsync_server.constants import (
@@ -21,6 +21,7 @@ from hsync_server.constants import (
 from hsync_server.error_handlers import global_exception_handler
 from hsync_server.logger import get_request_id
 from hsync_server.middleware import (
+    ApiSecurityHeadersMiddleware,
     DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
@@ -1188,3 +1189,43 @@ class TestDefaultRateLimitMiddleware:
         codes = [client.get("/missing").status_code for _ in range(3)]
 
         assert codes == [404, 404, 404]
+
+
+class TestApiSecurityHeadersMiddleware:
+    """API answers are inert in a browser; the console keeps its own policy."""
+
+    @staticmethod
+    def _app() -> FastAPI:
+        app = FastAPI()
+        app.add_middleware(ApiSecurityHeadersMiddleware)
+
+        @app.get("/api/v1/buckets/{bucket}/files/download")
+        async def download():
+            return Response(b"<html></html>", media_type="application/octet-stream")
+
+        @app.get("/health")
+        async def health():
+            return {"ok": True}
+
+        @app.get("/admin/{rest:path}")
+        async def console(rest: str):
+            return Response("page", headers={"Content-Security-Policy": "default-src 'self'"})
+
+        return app
+
+    @pytest.mark.parametrize(
+        "path", ["/api/v1/buckets/b/files/download", "/health", "/api/v1/nope"]
+    )
+    def test_api_paths_get_nosniff_and_a_sandbox_policy(self, path):
+        response = TestClient(self._app()).get(path)
+
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["content-security-policy"] == (
+            "default-src 'none'; frame-ancestors 'none'; sandbox"
+        )
+
+    def test_the_console_keeps_its_own_policy(self):
+        response = TestClient(self._app()).get("/admin/index.html")
+
+        assert response.headers["content-security-policy"] == "default-src 'self'"
+        assert "x-content-type-options" not in response.headers

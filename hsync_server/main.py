@@ -71,6 +71,7 @@ from .instance_lock import (
 from .logger import logging_configured, setup_logging
 from .middleware import (
     AdminNoStoreMiddleware,
+    ApiSecurityHeadersMiddleware,
     DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
@@ -308,6 +309,9 @@ app.add_middleware(AdminAuditMiddleware)
 
 # Admin answers carry secrets (one-time tokens, the CSRF token): never cached.
 app.add_middleware(AdminNoStoreMiddleware)
+
+# API answers are data: no sniffing, no rendering, no framing in a browser.
+app.add_middleware(ApiSecurityHeadersMiddleware)
 
 # Count answered sync API requests for the console's activity chart.
 app.add_middleware(ActivityMiddleware)
