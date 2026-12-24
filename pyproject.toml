@@ -9,15 +9,15 @@ requires-python = ">=3.12,<3.15"
 dependencies = [
     "aiofiles>=25.1.0,<26.0.0",
     "cryptography>=50.0.2,<51.0.0",
-    "fastapi>=0.162.2,<0.166.0",
+    "fastapi>=0.168.4,<0.169.0",
     "hsync-common==1.2.6",
     "loguru>=0.7.3,<0.9.0",
     "prometheus-fastapi-instrumentator>=8.1.0,<9.0.0",
     "pydantic-settings>=2.12.0,<3.0.0",
-    "python-multipart>=0.0.33,<0.0.35",
+    "python-multipart>=0.0.37,<0.0.38",
     "slowapi>=0.1.10,<0.2.0",
     "typer>=0.29.0,<0.30.0",
-    "uvicorn>=0.54.0,<0.55.0",
+    "uvicorn>=0.58.0,<0.59.0",
     "websockets>=16.0,<18.0",
     "zstandard>=0.25.0,<0.26.0",
 ]
@@ -44,7 +44,7 @@ pytest-asyncio = "^1.4.0"
 pytest-cov = "^7.0.0"
 pytest-mock = "^3.15.1"
 pytest-rerunfailures = ">=16.7"
-httpx = "^0.28.1"
+httpx = "^0.29.0"
 ruff = "0.17.8"
 mypy = "^2.3.1"
 pre-commit = "^4.6.2"
@@ -83,7 +83,7 @@ filterwarnings = [
     # hsync_server/tests DeprecationWarning->error filters above stay intact.
     "ignore::DeprecationWarning:slowapi.*",
     # Starlette 1.6+ emits a transitional warning on the TestClient import,
-    # inviting to migrate to the httpx2 fork. httpx (0.28) still works fully;
+    # inviting to migrate to the httpx2 fork. httpx still works fully;
     # suppress only this single message so the output stays clean without
     # masking any other deprecations.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",

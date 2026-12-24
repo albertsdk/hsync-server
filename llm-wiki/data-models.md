@@ -58,7 +58,7 @@ name → folder UUID. Sentinel helpers: `hsync_server/api/file_utils.py::ensure_
 - Capture is hooked into `hsync_server/maintenance.py::delete_path_state` (before tombstone and unlink) and both publish paths (`hsync_server/api/files/upload.py`, `hsync_server/api/files/delta/apply.py`, before the atomic `replace`).
 - A bucket's deletion removes its history directory too (`hsync_server/history.py::purge_bucket`), so a bucket re-created under the same name starts empty.
 - Restore is not a store operation: `hsync_server/maintenance.py::restore_entry` republishes as a live, causally newer version (`hsync_server/maintenance.py::RestoreOutcome`).
-- Contract lives in `hsync-common/hsync_common/models/history.py::HistoryEntry`; bounds are the `HISTORY_*_DEFAULT` constants in `hsync-common/hsync_common/defaults.py`.
+- Contract lives in `hsync-common/hsync_common/models/history.py::HistoryEntry`; the window is `HSYNC_HISTORY_RETENTION_DAYS` (`hsync_server/config.py::get_history_retention_days`; `0` = `capture_file` keeps nothing and the sweep empties the store), its default and the size budget are the `HISTORY_*_DEFAULT` constants in `hsync-common/hsync_common/defaults.py`.
 - Tests isolate the state dir (`tests/conftest.py::_isolate_config_accessors`); `tests/test_state_isolation.py` fails if a loaded module resolves the repository root again.
 
 ## See also

@@ -46,7 +46,7 @@ from hsync_common.models.trash import is_safe_relpath
 from hsync_common.models.version import relpath_in_bucket
 from loguru import logger as log
 
-from hsync_server.config import get_state_dir
+from hsync_server.config import get_history_retention_days, get_state_dir
 
 __all__ = [
     "HistoryItem",
@@ -111,10 +111,13 @@ def capture_file(
     """Preserve *abs_path* in the bucket's history; return the entry id or ``None``.
 
     Symlinks and special files are skipped (their bytes are not the ones a restore
-    would need), and so is anything outside *bucket_dir*.
+    would need), and so is anything outside *bucket_dir*. Nothing is preserved
+    while the retention window is ``0``.
     """
     if reason not in HISTORY_REASONS:
         raise ValueError(f"unknown history reason: {reason!r}")
+    if get_history_retention_days() == 0:
+        return None
     relpath = relpath_in_bucket(abs_path, bucket_dir)
     if relpath is None or not is_safe_relpath(relpath):
         return None

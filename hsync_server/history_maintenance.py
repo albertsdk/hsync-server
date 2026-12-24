@@ -23,13 +23,12 @@ from pathlib import Path
 from hsync_common.defaults import (
     HISTORY_QUOTA_FLOOR_MB_DEFAULT,
     HISTORY_QUOTA_PERCENT_DEFAULT,
-    HISTORY_RETENTION_DAYS_DEFAULT,
 )
 from hsync_common.disk import share_of_volume_bytes
 from loguru import logger as log
 
 from hsync_server import history
-from hsync_server.config import get_state_dir
+from hsync_server.config import get_history_retention_days, get_state_dir
 
 __all__ = [
     "SWEEP_INTERVAL_S",
@@ -56,12 +55,12 @@ class PruneBounds:
 
 
 def default_bounds() -> PruneBounds:
-    """Return the deployment policy: the shared defaults, sized from the volume.
+    """Return the deployment policy: the configured window, sized from the volume.
 
     Consumers: ``hsync-server`` (admin CLI, ``api/admin.py``, the sweep).
     """
     return PruneBounds(
-        retention_days=HISTORY_RETENTION_DAYS_DEFAULT,
+        retention_days=get_history_retention_days(),
         max_bytes=share_of_volume_bytes(
             Path(get_state_dir()),
             percent=HISTORY_QUOTA_PERCENT_DEFAULT,

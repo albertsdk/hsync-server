@@ -291,6 +291,8 @@ export const de: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Gesamtgröße der Buckets eines Kontos (0 = unbegrenzt).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Aufbewahrung von Löschmarkern",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Tage, die der Marker einer gelöschten Datei aufbewahrt wird, damit jeder Client von der Löschung erfährt (0 = für immer).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Aufbewahrung früherer Versionen",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Tage, die der Inhalt überschriebener und gelöschter Dateien zur Wiederherstellung aufbewahrt wird (0 = nichts aufbewahren und Vorhandenes entfernen).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Größte Datei",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Größte Datei, die ein Client hochladen darf (0 = unbegrenzt).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Größte Anfrage",

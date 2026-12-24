@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web console: role changes, a key expiry by number of days or by date, the built-in admin marked as such, refusals in the console's language, a paged history with a server-side path filter, and dashboard alerts for expired keys, ghost buckets and settings waiting for a restart.
 - Admin audit records say what the request asked (a dry run or a deletion, the settings changed, the target), never a secret.
 - `HSYNC_RATE_LIMIT_BUCKET_PROBE` (default `10/hour`, environment only) budgets, per account, the bucket names refused because another account holds them; past it every bucket creation from the account answers `429` `HSYNC-1012`.
+- `HSYNC_HISTORY_RETENTION_DAYS` (default `7`, also in the web console) sets how long the content of replaced and deleted files is kept; `0` keeps none and removes what is stored.
 
 ### Changed
 
@@ -39,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The request-id, version and rate-limit middlewares are pure ASGI: light requests are 7–25% faster.
 - `POST /buckets` answers `409` with `reason` `bucket_exists` for a bucket the caller may use and `bucket_unavailable` for one another account holds.
 - The client budget key is memoized: the per-request rate-limit gate no longer parses the address each time.
+- Dependencies: fastapi 0.168, uvicorn 0.58 and python-multipart 0.0.37, which parses hostile multipart bodies faster and refuses malformed ones. The access log shows the request path as the client sent it (`%2F` stays encoded).
 
 ### Removed
 

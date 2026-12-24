@@ -292,6 +292,8 @@ export const pt: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Tamanho total dos buckets de uma conta (0 = ilimitado).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Retenção dos marcadores de exclusão",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Dias em que o marcador de um arquivo excluído é mantido, para que todos os clientes saibam da exclusão (0 = para sempre).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Retenção das versões preservadas",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Dias em que o conteúdo dos arquivos sobrescritos e excluídos é mantido, para que possa ser restaurado (0 = não manter nada e remover o que está guardado).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Maior arquivo",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Maior arquivo que um cliente pode enviar (0 = ilimitado).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Maior requisição",

@@ -297,6 +297,8 @@ export const en = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Total size of the buckets one account owns (0 = unlimited).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Deletion markers kept",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Days a deleted file's marker is kept, so every client learns of the deletion (0 = forever).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Preserved versions kept",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Days the content of overwritten and deleted files is kept, so it can be restored (0 = keep none and remove what is stored).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Largest file",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Largest file a client may upload (0 = unlimited).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Largest request",

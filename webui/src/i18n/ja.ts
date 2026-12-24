@@ -291,6 +291,8 @@ export const ja: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "1 つのアカウントが所有するバケットの合計サイズ (0 = 無制限)。",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "削除マーカーの保持期間",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "削除されたファイルのマーカーを保持する日数。すべてのクライアントに削除を伝えるためです (0 = 無期限)。",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "保存されたバージョンの保持期間",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "上書き・削除されたファイルの内容を復元用に保持する日数 (0 = 保持せず、保存済みの分も削除)。",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "最大ファイルサイズ",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "クライアントがアップロードできる最大のファイル (0 = 無制限)。",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "最大リクエストサイズ",

@@ -25,6 +25,7 @@ from hsync_common.defaults import (
 )
 from hsync_common.disk import share_of_volume_bytes
 
+from hsync_server import config as server_config
 from hsync_server import history as history_mod
 from hsync_server import history_maintenance
 from tests.history_helpers import age_entry
@@ -72,6 +73,32 @@ def test_the_default_bounds_are_the_shared_policy(state_dir) -> None:
         percent=HISTORY_QUOTA_PERCENT_DEFAULT,
         floor_mb=HISTORY_QUOTA_FLOOR_MB_DEFAULT,
     )
+
+
+def test_the_retention_setting_drives_the_policy(state_dir, monkeypatch) -> None:
+    monkeypatch.setenv("HSYNC_HISTORY_RETENTION_DAYS", "3")
+    server_config.get_settings.cache_clear()
+
+    assert history_maintenance.default_bounds().retention_days == 3
+
+
+def test_zero_retention_preserves_nothing(state_dir, bucket_dir, monkeypatch) -> None:
+    """``0`` turns the store off: no new copy, and the sweep frees the old ones."""
+    entry_id = _capture(bucket_dir)
+    age_entry(state_dir, "photos", entry_id, 1)
+    monkeypatch.setenv("HSYNC_HISTORY_RETENTION_DAYS", "0")
+    server_config.get_settings.cache_clear()
+
+    captured = history_mod.capture_file(
+        "photos",
+        str(bucket_dir / "a.txt"),
+        bucket_dir=str(bucket_dir),
+        reason=HISTORY_REASON_OVERWRITE,
+    )
+
+    assert captured is None
+    assert history_maintenance.prune_now().removed == 1
+    assert history_mod.entries("photos") == []
 
 
 # ── sweep ───────────────────────────────────────────────────────────────

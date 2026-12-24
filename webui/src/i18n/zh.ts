@@ -292,6 +292,8 @@ export const zh: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "一个账户所拥有存储桶的总大小（0 = 不限）。",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "删除标记保留时间",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "已删除文件的标记保留天数，确保每个客户端都得知删除（0 = 永久）。",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "保留版本的保留时间",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "为便于恢复，被覆盖和被删除文件的内容保留的天数（0 = 不保留，并清除已保存的内容）。",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "最大文件",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "客户端可上传的最大文件（0 = 不限）。",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "最大请求",

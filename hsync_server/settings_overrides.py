@@ -117,6 +117,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "max_buckets_per_account": SettingSpec("storage", "live"),
     "max_storage_per_account": SettingSpec("storage", "live"),
     "tombstone_ttl_days": SettingSpec("storage", "restart"),
+    "history_retention_days": SettingSpec("storage", "live"),
     # Transfers
     "max_upload_size": SettingSpec("transfers", "restart"),
     "max_request_body_size": SettingSpec("transfers", "restart"),

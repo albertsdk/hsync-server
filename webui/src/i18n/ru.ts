@@ -291,6 +291,8 @@ export const ru: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Общий размер бакетов одной учётной записи (0 = без ограничений).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Хранение отметок об удалении",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Сколько дней хранится отметка удалённого файла, чтобы каждый клиент узнал об удалении (0 = всегда).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Хранение сохранённых версий",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Сколько дней хранится содержимое перезаписанных и удалённых файлов, чтобы его можно было восстановить (0 = ничего не хранить и удалить уже сохранённое).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Самый большой файл",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Самый большой файл, который может загрузить клиент (0 = без ограничений).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Самый большой запрос",

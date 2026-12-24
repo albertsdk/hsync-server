@@ -497,9 +497,14 @@ the replaced bytes in `<data>/state/history/<bucket>/`, outside the buckets, so
 clients never see it. Each entry records the path, size, mode, mtime, SHA-256
 and why it was kept (`overwrite` or `delete`).
 
-Two bounds keep the store small: entries older than 7 days are dropped, and the
-store may use 10 % of its filesystem (at least 512 MiB), reclaiming the oldest
-entries of the bucket with the most history first.
+Two bounds keep the store small: entries older than
+`HSYNC_HISTORY_RETENTION_DAYS` (7 by default) are dropped, and the store may
+use 10 % of its filesystem (at least 512 MiB), reclaiming the oldest entries of
+the bucket with the most history first.
+
+`HSYNC_HISTORY_RETENTION_DAYS=0` turns the store off: replaced and deleted
+content is not kept, and the next sweep removes the entries already stored. A
+wrong overwrite or delete can then be undone only from your backups.
 
 Inspect what is preserved, then reclaim it (age first, then the size share):
 
