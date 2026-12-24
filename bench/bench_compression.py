@@ -6,7 +6,7 @@
 Two transfer paths compress with zstd: ``async_compress_stream`` streams one
 frame per compressed download, and the delta endpoint compresses its literal
 payload one-shot. A ``ZstdCompressor`` instance is never shared between
-concurrent or interleaved operations (python-zstandard 0.25 corrupts frames
+concurrent or interleaved operations (python-zstandard corrupts frames
 and can segfault), so the streaming helper builds one compressor per call
 and the one-shot path goes through hsync-common's thread-local
 ``compress_data``. This script prices that isolation:

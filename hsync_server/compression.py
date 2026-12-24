@@ -31,7 +31,7 @@ from hsync_server.constants import STAGING_SPACE_CHECK_BYTES
 
 # A zstd compressor instance is never shared: concurrent or interleaved
 # operations on one instance (``stream_writer`` included) corrupt frames and
-# can segfault the process (python-zstandard 0.25.0). Each
+# can segfault the process with python-zstandard. Each
 # ``async_compress_stream`` call owns its compressor for the whole transfer.
 # Its ``write``/``close`` calls are always awaited one at a time, so although
 # the executor may run them on different threads they are never concurrent:
