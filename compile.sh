@@ -35,6 +35,9 @@
 #   -h, --help              Show this help message
 #
 # Requirements:
+#   - every target: Node.js 26 or later (npm), which builds the web admin
+#     console (webui/) into hsync_server/webui_dist once, on the host; the
+#     bundle is architecture-independent and every artifact embeds it
 #   - native target: Python virtual environment (.venv) with the build group
 #     installed; run 'poetry install --with build'
 #   - deb target: Python virtual environment (.venv) + dpkg-deb (available on
@@ -104,6 +107,8 @@ readonly BIN_EXT="$([[ "${OS_NAME}" == "windows" ]] && echo ".exe" || echo "")"
 readonly OUTPUT_BASE="dist"
 readonly OUTPUT_DIR="${OUTPUT_BASE}/${PLATFORM}"
 readonly BUILD_DIR="build"
+readonly WEBUI_DIR="webui"
+readonly WEBUI_DIST="hsync_server/webui_dist"
 readonly VENV_DIR=".venv"
 # PyInstaller lives under Scripts/ on Windows venvs and bin/ elsewhere.
 if [[ "${OS_NAME}" == "windows" ]]; then
@@ -384,6 +389,7 @@ _onefile_pyi_flags() {
         --name ${APP_NAME} \
         --log-level ERROR \
         --collect-submodules hsync_server \
+        --collect-data hsync_server \
         --collect-submodules hsync_common \
         --hidden-import uvicorn.logging \
         --hidden-import uvicorn.loops.auto \
@@ -415,6 +421,7 @@ _onedir_pyi_flags() {
         --name ${APP_NAME} \
         --log-level ERROR \
         --collect-submodules hsync_server \
+        --collect-data hsync_server \
         --collect-submodules hsync_common \
         --hidden-import uvicorn.logging \
         --hidden-import uvicorn.loops.auto \
@@ -463,6 +470,29 @@ cleanup_temp_files() {
 
 # Build the standalone binary for the host OS/arch.
 # Output: dist/<os>-<arch>/hsync-server[.exe]
+# Build the web admin console into hsync_server/webui_dist. It runs on the
+# host before every target: the bundle is plain HTML/JS/CSS, so the container
+# builds (rpi, deb-all, rpm-all) read the same output from the mounted tree,
+# and PyInstaller picks it up as package data (--collect-data hsync_server).
+build_webui() {
+    log_step "Building the web admin console..."
+    if ! command -v npm >/dev/null 2>&1; then
+        log_error "npm not found: Node.js 26 or later is required to build the web admin console."
+        exit 1
+    fi
+    (
+        cd "${WEBUI_DIR}"
+        npm ci --no-audit --no-fund --loglevel=error
+        npm run --silent build
+    )
+    if [[ ! -f "${WEBUI_DIST}/index.html" ]]; then
+        log_error "Web admin console build produced no ${WEBUI_DIST}/index.html"
+        exit 1
+    fi
+    log_ok "Web admin console ready in ${WEBUI_DIST}"
+    echo
+}
+
 build_native() {
     local version
     version="$(get_version)"
@@ -1296,6 +1326,10 @@ main() {
     echo -e "${BOLD}HSYNC Server - Build${RESET}"
     echo -e "${DIM}────────────────────${RESET}"
     echo
+
+    case "${target}" in
+        native|rpi|deb|deb-all|rpm|rpm-all) build_webui ;;
+    esac
 
     case "${target}" in
         native)

@@ -30,9 +30,23 @@ from hsync_server.auth import AuthContext
 from hsync_server.auth_store import get_auth_store
 from hsync_server.bucket_provisioning import create_bucket
 from hsync_server.config import get_buckets_path
-from hsync_server.exceptions import BucketNotFoundError, ConflictError, InvalidBucketNameError
+from hsync_server.exceptions import (
+    BucketNotFoundError,
+    BucketProbeLimitedError,
+    ConflictError,
+    InvalidBucketNameError,
+)
+from hsync_server.rate_limiter import bucket_probe_limiter
 
-__all__ = ["bucket_or_404", "bucket_path", "check_bucket_access", "ensure_bucket_access"]
+__all__ = [
+    "bucket_or_404",
+    "bucket_path",
+    "charge_unavailable_bucket",
+    "check_bucket_access",
+    "ensure_bucket_access",
+    "has_bucket_access",
+    "refuse_bucket_probe",
+]
 
 
 def bucket_path(bucket: str) -> Path:
@@ -64,6 +78,26 @@ def bucket_or_404(bucket: str) -> Path:
     return bucket_dir
 
 
+def has_bucket_access(bucket: str, ctx: AuthContext) -> bool:
+    """Whether *ctx* is an admin or a member of *bucket* (no existence check)."""
+    return get_auth_store().has_access(ctx.id, bucket, is_admin=(ctx.role == "admin"))
+
+
+def refuse_bucket_probe(ctx: AuthContext) -> None:
+    """Raise 429 when the account spent its budget of refused bucket names.
+
+    Called before any self-service creation, so once the budget is spent a free
+    name and a foreign one get the same answer.
+    """
+    if bucket_probe_limiter.exhausted(ctx.id):
+        raise BucketProbeLimitedError(bucket_probe_limiter.retry_after(ctx.id))
+
+
+def charge_unavailable_bucket(ctx: AuthContext) -> None:
+    """Charge a name refused because another account holds it."""
+    bucket_probe_limiter.charge(ctx.id)
+
+
 def check_bucket_access(bucket: str, ctx: AuthContext) -> None:
     """Raise 404 if the caller cannot access *bucket* (or it doesn't exist).
 
@@ -89,15 +123,27 @@ def ensure_bucket_access(bucket: str, ctx: AuthContext) -> None:
     so a request that loses a creation race can never roll back a directory it
     did not create: the loser gets ``ConflictError`` and falls through to the
     membership check (404 for a non-member, so existence is still not leaked).
-    If the directory already exists, this is equivalent to
-    :func:`check_bucket_access`.
+    If the directory already exists and the caller may use it, this is
+    equivalent to :func:`check_bucket_access`.
+
+    Creating on first upload answers whether a name is free, so this path
+    shares ``POST /buckets``'s budget of refused names: a foreign bucket is
+    charged, and a spent budget refuses (429) everything but the caller's own
+    buckets, a free name included.
     """
-    if not bucket_path(bucket).exists():
-        try:
-            create_bucket(bucket, owner_account_id=ctx.id, owner_name=ctx.name, enforce_quota=True)
-        except ConflictError:
-            # Another writer (a concurrent request, the admin CLI) created it
-            # between the existence check and the creation.
-            pass
+    exists = bucket_path(bucket).exists()
+    if not (exists and has_bucket_access(bucket, ctx)):
+        refuse_bucket_probe(ctx)
+        if not exists:
+            try:
+                create_bucket(
+                    bucket, owner_account_id=ctx.id, owner_name=ctx.name, enforce_quota=True
+                )
+            except ConflictError:
+                # Another writer (a concurrent request, the admin CLI) created
+                # it between the existence check and the creation.
+                pass
+        if not has_bucket_access(bucket, ctx):
+            charge_unavailable_bucket(ctx)
     # Bucket exists — check access.
     check_bucket_access(bucket, ctx)

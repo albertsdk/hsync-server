@@ -106,16 +106,12 @@ def history_prune(
     from hsync_common.disk import BYTES_PER_MB
 
     from hsync_server import history
-    from hsync_server.history_maintenance import PruneBounds, default_bounds, prune_now
+    from hsync_server.history_maintenance import bounds_with, prune_now
 
     if bucket is not None:
         _require_valid_bucket(bucket)
-    defaults = default_bounds()
-    bounds = PruneBounds(
-        retention_days=defaults.retention_days if older_than_days is None else older_than_days,
-        max_bytes=(
-            defaults.max_bytes if max_size_mb is None else max_size_mb * BYTES_PER_MB or None
-        ),
+    bounds = bounds_with(
+        older_than_days, None if max_size_mb is None else max_size_mb * BYTES_PER_MB
     )
     report = prune_now(bounds, bucket=bucket, dry_run=dry_run)
     if as_json:

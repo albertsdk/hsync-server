@@ -138,7 +138,9 @@ def parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
     """Convert ``expires_at`` (RFC3339 UTC) or ``valid_days`` to a Unix UTC timestamp.
 
     Raises ``ValueError`` when both are given, or when ``expires_at`` is not a
-    valid timezone-aware timestamp. Returns ``None`` when neither is given.
+    valid timezone-aware timestamp in the future: a key issued already expired
+    is a disabled account in disguise, which the last-admin guard would not
+    see. Returns ``None`` when neither is given.
 
     Consumers: ``hsync_server.api.admin`` (REST), ``hsync_server.__main__`` (CLI).
     """
@@ -151,7 +153,10 @@ def parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
             raise ValueError(f"Invalid expires_at: {e}") from None
         if dt.tzinfo is None:
             raise ValueError("Timestamp must include timezone (UTC).")
-        return int(dt.timestamp())
+        moment = int(dt.timestamp())
+        if moment <= int(time.time()):
+            raise ValueError("expires_at must be in the future.")
+        return moment
     if valid_days is not None:
         return int(time.time()) + valid_days * 86400
     return None

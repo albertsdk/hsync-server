@@ -15,9 +15,9 @@ Admin operates on any bucket; owner on their own; member gets 403; others 404.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import Depends, status
+from fastapi import Depends, Request, status
 from fastapi.responses import JSONResponse
 from hsync_common.protocol.rest import (
     REST_MEMBERS_CLIENT_PATH_TEMPLATE,
@@ -28,12 +28,20 @@ from hsync_common.protocol.rest import (
 from loguru import logger as log
 from pydantic import BaseModel, Field
 
+from hsync_server.api.admin_models import (
+    BucketMember,
+    MemberGranted,
+    MemberList,
+    MemberRevoked,
+    OwnerChanged,
+)
 from hsync_server.api.authz import bucket_or_404
 from hsync_server.api.responses import (
     account_not_found_response,
-    conflict_response,
+    conflict_error_response,
     not_found_response,
 )
+from hsync_server.audit import note
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.auth_store import (
     AccountRow,
@@ -101,7 +109,7 @@ def _resolve_member_target(
         raise ValidationError(str(e)) from None
 
 
-@auth_router.get(rest_bucket_template(REST_MEMBERS_SUFFIX))
+@auth_router.get(rest_bucket_template(REST_MEMBERS_SUFFIX), response_model=MemberList)
 async def list_members(
     bucket: str,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -114,21 +122,26 @@ async def list_members(
     result = []
     for m in members:
         acct = store.get_account(m.client_id)
+        # The store's role is a plain string its CHECK constraint bounds: validate it.
         result.append(
-            {
-                "id": m.client_id,
-                "name": acct.name if acct else "?",
-                "role": m.role,
-            }
+            BucketMember.model_validate(
+                {"id": m.client_id, "name": acct.name if acct else "?", "role": m.role}
+            )
         )
 
     return JSONResponse(
-        status_code=status.HTTP_200_OK, content={"bucket": bucket, "members": result}
+        status_code=status.HTTP_200_OK,
+        content=MemberList(bucket=bucket, members=result).model_dump(),
     )
 
 
-@auth_router.post(rest_bucket_template(REST_MEMBERS_SUFFIX))
+@auth_router.post(
+    rest_bucket_template(REST_MEMBERS_SUFFIX),
+    status_code=status.HTTP_201_CREATED,
+    response_model=MemberGranted,
+)
 async def grant_member(
+    request: Request,
     bucket: str,
     req: GrantMemberRequest,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -141,6 +154,7 @@ async def grant_member(
     The owner can confirm the result via the member listing. A non-admin target
     must be an immutable ``client_id`` (see ``_resolve_member_target``).
     """
+    note(request, client_id=req.client_id, name=req.name)
     _check_owner_or_admin(bucket, ctx)
 
     target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
@@ -151,17 +165,17 @@ async def grant_member(
                 bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin")
             )
         except ConflictError as e:
-            return conflict_response(str(e))
+            return conflict_error_response(e)
         if granted:
             log.info(f"Granted membership on '{bucket}' to {target.name} (by {ctx.name})")
 
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
-        content={"info": "Membership request accepted", "bucket": bucket},
+        content=MemberGranted(info="Membership request accepted", bucket=bucket).model_dump(),
     )
 
 
-@auth_router.delete(REST_MEMBERS_CLIENT_PATH_TEMPLATE)
+@auth_router.delete(REST_MEMBERS_CLIENT_PATH_TEMPLATE, response_model=MemberRevoked)
 async def revoke_member(
     bucket: str,
     client_id: str,
@@ -174,9 +188,9 @@ async def revoke_member(
     try:
         store.revoke_member(bucket, client_id, ctx.id, caller_is_admin=(ctx.role == "admin"))
     except TargetNotFoundError:
-        return not_found_response("Account is not a member of this bucket.")
+        return not_found_response("Account is not a member of this bucket.", "not_a_member")
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
 
     # Close WS for that account on this bucket only.
     from hsync_server.api.connection_manager import bucket_manager
@@ -186,12 +200,13 @@ async def revoke_member(
     log.info(f"Revoked membership on '{bucket}' from {client_id} (by {ctx.name})")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"bucket": bucket, "client_id": client_id, "revoked": True},
+        content=MemberRevoked(bucket=bucket, client_id=client_id, revoked=True).model_dump(),
     )
 
 
-@auth_router.post(rest_bucket_template(REST_OWNER_SUFFIX))
+@auth_router.post(rest_bucket_template(REST_OWNER_SUFFIX), response_model=OwnerChanged)
 async def transfer_or_reclaim_owner(
+    request: Request,
     bucket: str,
     req: TransferOwnerRequest,
     ctx: Annotated[AuthContext, Depends(verify_api_key)],
@@ -201,6 +216,7 @@ async def transfer_or_reclaim_owner(
     If the bucket has an owner, this transfers ownership (ex-owner stays
     member).  If the bucket has no owner (orphan), only admin can reclaim.
     """
+    note(request, client_id=req.client_id, name=req.name)
     _check_owner_or_admin(bucket, ctx)
 
     target = _resolve_member_target(req, caller_is_admin=(ctx.role == "admin"))
@@ -211,6 +227,7 @@ async def transfer_or_reclaim_owner(
 
     store = get_auth_store()
     current_owner = store.get_owner(bucket)
+    action: Literal["transferred", "reclaimed"]
     try:
         if current_owner is None:
             # Orphan reclaim — admin only (checked by _check_owner_or_admin
@@ -223,17 +240,14 @@ async def transfer_or_reclaim_owner(
             store.transfer_owner(bucket, target, ctx.id, caller_is_admin=(ctx.role == "admin"))
             action = "transferred"
     except ConflictError as e:
-        return conflict_response(str(e))
+        return conflict_error_response(e)
 
     log.info(f"Ownership of '{bucket}' {action} to {target.name} (by {ctx.name})")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={
-            "bucket": bucket,
-            "owner": target.id,
-            "name": target.name,
-            "action": action,
-        },
+        content=OwnerChanged(
+            bucket=bucket, owner=target.id, name=target.name, action=action
+        ).model_dump(),
     )
 
 

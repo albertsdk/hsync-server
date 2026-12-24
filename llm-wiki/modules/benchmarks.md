@@ -105,6 +105,20 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
   (rate limits are raised by `bench/server_process.py`). Downloads fare better
   (117/121/154 ops/s at 1/4/8). Use it for A/B, not as an SLA.
 
+* **Middleware and listing costs (measured 2026-12-23, loaded host).**
+  slowapi's `SlowAPIMiddleware` (a `BaseHTTPMiddleware` plus a full route scan)
+  cost ~0.6–1 ms per light request, and on FastAPI's included-router wrappers it
+  found no endpoint, so the default limit never applied
+  (`hsync_server/middleware.py::DefaultRateLimitMiddleware` replaces it). With
+  RequestId/Version also pure ASGI, `/health` 3.27→2.83 ms, bucket info
+  4.60→4.29 ms, empty listing 7.39→5.52 ms, limit check now included. On a
+  1000-entry listing (342 KB) gzip at level 9 was ~28 ms of ~92 ms; level 6
+  halves the compressor CPU for a body ~0.4% larger. The per-entry
+  `compact_json_bytes` built a new `JSONEncoder` per call (~27% of encoding;
+  `hsync-common` now shares one). Group-encoding entries would save another
+  ~1.4 µs/entry but break the per-chunk size bound: not done. Soak after
+  these changes: 300 s, 4 threads, 18 462 ops, 0 errors, ΔRSS 26 MB, `SOAK-PASS`.
+
 * **Compression context isolation (measured).** Every compressed download and
   every delta-literal compression owns its zstd context — python-zstandard
   instances are not safe for concurrent or interleaved use (one shared

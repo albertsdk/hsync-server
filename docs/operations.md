@@ -425,9 +425,11 @@ With `HSYNC_LOG_FILE` set, the server rotates logs automatically:
 | **Concurrent clients** | Up to `HSYNC_WS_MAX_CONNECTIONS` (default 1000). |
 | **Max upload size** | Configurable via `HSYNC_MAX_UPLOAD_SIZE` (default 10 GiB). |
 | **Max request body** | Configurable via `HSYNC_MAX_REQUEST_BODY_SIZE` (default = max upload + 64 MiB); rejected with `413` before the body is buffered. A body that is not a multipart transfer is held to `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` (default 1 MiB). |
-| **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies received at once; excess requests get `503`. |
+| **Concurrent transfers** | `HSYNC_MAX_IN_FLIGHT_BODIES` (default 64) and its per-IP share `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` (default 32) bound the transfer bodies (multipart uploads and delta signature batches) received at once; excess requests get `503`. |
 | **Concurrent downloads** | `HSYNC_MAX_CONCURRENT_DOWNLOADS` (default 64) bounds the streams served at once; excess requests get `503` with `Retry-After`. |
 | **Failed authentications** | `HSYNC_RATE_LIMIT_AUTH` (default 30/minute) bounds the failed token verifications per client network; once spent, further failures from that network get `429` until the budget refills, while valid tokens keep working. |
+| **Bucket name probing** | `HSYNC_RATE_LIMIT_BUCKET_PROBE` (default 10/hour) bounds, per account, the bucket names refused because another account holds them; once spent, the account's bucket creations get `429` until it refills. |
+| **Request head deadline** | A connection must deliver each request line and its headers within 30 seconds of opening (after TLS) or of the previous response; a client that trickles them is disconnected (`hsync_server/http_protocol.py`). Not configurable. |
 | **Body stall** | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (default 120) abandons a request body that stops making progress, releasing its in-flight slot (`408`). |
 
 ### One process per state directory
@@ -469,9 +471,12 @@ sudo hsync-server admin maintenance prune-conflicts --older-than-days 30
 sudo hsync-server admin maintenance prune-conflicts --bucket photos --older-than-days 30 --dry-run
 ```
 
+Without a shell, use the admin API: see
+[API → Operator views and maintenance](api.md#operator-views-and-maintenance).
+
 ### Interrupted overwrite snapshots
 
-An overwrite keeps the previous bytes in `<path>.backup` until the new content is
+An overwrite keeps the previous bytes in `<path>.backup.part.part` until the new content is
 published. If the process dies in that window the snapshot stays behind, hidden
 from listings. While the file itself is missing the snapshot is the **last
 complete copy** (the server serves it as a fallback), so the sweep below only
@@ -481,6 +486,9 @@ removes snapshots whose file exists again:
 sudo hsync-server admin maintenance prune-backups --older-than-days 7
 sudo hsync-server admin maintenance prune-backups --bucket photos --older-than-days 7 --dry-run
 ```
+
+Without a shell, use the admin API: see
+[API → Operator views and maintenance](api.md#operator-views-and-maintenance).
 
 ### Preserved versions (history)
 

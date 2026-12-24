@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HSYNC_RATE_LIMIT_AUTH` (default `30/minute`) budgets full token verifications per client network over REST and WebSocket (`429` `HSYNC-1011` / close `1013`).
 - `HSYNC_MAX_STORAGE_PER_ACCOUNT` caps the total size of an account's owned buckets (`403` `HSYNC-3006`; off by default).
 - `HSYNC_ADMIN_ALLOWED_NETWORKS` restricts admin tokens to the listed CIDR networks.
+- `PATCH /api/v1/admin/clients/{client_id}/role` and `hsync-server admin client set-role` make an account an admin or a client; demoting the last usable admin needs `--force` (CLI only).
+- Admin refusals carry a stable `details.reason` slug (`last_admin`, `self_action`, `builtin_admin`, `owns_buckets`, …) next to the English message.
+- Web console: role changes, a key expiry by number of days or by date, the built-in admin marked as such, refusals in the console's language, a paged history with a server-side path filter, and dashboard alerts for expired keys, ghost buckets and settings waiting for a restart.
+- Admin audit records say what the request asked (a dry run or a deletion, the settings changed, the target), never a secret.
+- `HSYNC_RATE_LIMIT_BUCKET_PROBE` (default `10/hour`, environment only) budgets, per account, the bucket names refused because another account holds them; past it every bucket creation from the account answers `429` `HSYNC-1012`.
 
 ### Changed
 
@@ -22,14 +27,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Delta download tokens are capped per account; past the share the server answers the `delta_budget_exhausted` refusal.
 - `GET /health?size=` probes are limited per client network (`429`).
 - WebSocket frames are capped at the shared 2 MiB limit.
+- `GET /api/v1/admin/buckets/{bucket}/history` answers by page (`limit`, `cursor`, `q` path filter) with `total` and `next_cursor`.
+- `admin bucket delete` and `DELETE /api/v1/buckets/{bucket}` delete a ghost bucket (directory missing on disk) like any other.
+- An admin cannot delete or change the role of their own account over the API; the built-in admin can be disabled but not deleted or demoted.
+- The last-admin guard counts only active admins whose key has not expired.
+- `expires_at` must be in the future when creating an account, rotating a key or setting an expiry.
+- `HSYNC_RATE_LIMIT_ADMIN` and `HSYNC_RATE_LIMIT_AUTH` are set only in the environment, never from the console.
+- `HSYNC_TRUSTED_PROXIES` defaults to `127.0.0.1,::1` and alone decides whose `X-Forwarded-For` is honoured; uvicorn no longer applies forwarded headers itself.
+- The overwrite snapshot is named `<path>.backup.part.part` (it was `<path>.backup`), a name no peer can upload: a user file called `*.backup` is ordinary content.
+- API responses are gzipped at zlib level 6 instead of 9: about 40% less event-loop CPU on a large file listing for a body about 0.4% larger.
+- The request-id, version and rate-limit middlewares are pure ASGI: light requests are 7–25% faster.
+- `POST /buckets` answers `409` with `reason` `bucket_exists` for a bucket the caller may use and `bucket_unavailable` for one another account holds.
+- The client budget key is memoized: the per-request rate-limit gate no longer parses the address each time.
+
+### Removed
+
+- `admin bucket delete --db-only`: deletion always removes everything the server holds for the bucket.
 
 ### Security
 
 - Symlink targets with `..` after a name are refused, and renames that would rebase a link outside the bucket are rejected (cross-bucket escape).
+- `X-Forwarded-For` is honoured only from a peer listed in `HSYNC_TRUSTED_PROXIES`: a client can no longer choose its own address to dodge per-client limits and bans.
+- A file uploaded as `<name>.backup` can no longer overwrite or stand in for the server's snapshot of `<name>`.
+- An account can no longer map other tenants' bucket names through `POST /buckets` or the upload auto-create: refused names are budgeted (`HSYNC_RATE_LIMIT_BUCKET_PROBE`).
+- Every `/api/v1/`, `/health` and `/metrics` answer carries `X-Content-Type-Options: nosniff` and a `default-src 'none'; frame-ancestors 'none'; sandbox` CSP, so a stored HTML or SVG file never renders in the server's origin.
+- A connection must deliver each request line and its headers within 30 seconds: a client trickling them a byte at a time can no longer hold sockets open (slowloris).
+- Delta signature batches, parsed whole in memory, take an in-flight slot (`HSYNC_MAX_IN_FLIGHT_BODIES`) like multipart bodies.
 
 ### Fixed
 
 - `dev.env.example` / `prod.env.example` set `HSYNC_MIN_FREE_DISK_SPACE` with a unit, so the server starts with them.
+- Deleting a bucket also deletes the versions the history store preserved for it.
+- `HSYNC_RATE_LIMIT_DEFAULT` applies to every route without a limit of its own (`/health`, bucket info, creation and deletion, file deletion, members, owner, `/metrics`, the console assets); before, slowapi's middleware exempted them all.
+- A write that fills the disk, a quota or the state database answers `507` `HSYNC-4004`, like the free-space guard, instead of `500`.
+- A failed overwrite no longer leaves its `.backup.part.part` snapshot behind when the file was never replaced.
+- `bench/bench_api.py` seeds its bucket again (it sent the directory inside the multipart filename, which the server refuses).
+- `dev.env.example` and `prod.env.example` no longer set `HSYNC_TRUSTED_PROXIES` empty, which overrode the same-host proxy default.
 
 ## [1.2.0] - 2026-12-05
 

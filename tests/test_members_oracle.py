@@ -12,6 +12,7 @@ without a live server.
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import Request
 
 from hsync_server.api import members
 from hsync_server.api.members import (
@@ -57,6 +58,11 @@ class _Store:
         self.transferred.append(target.id)
 
 
+def _request() -> Request:
+    """A bare request: the handlers only note their audit detail on it."""
+    return Request({"type": "http", "method": "POST", "headers": []})
+
+
 @pytest.fixture
 def store(monkeypatch) -> _Store:
     stub = _Store()
@@ -97,7 +103,7 @@ class TestUniformResponses:
     @pytest.mark.anyio
     async def test_owner_transfer_unknown_and_disabled_are_identical(self, store):
         unknown = await transfer_or_reclaim_owner(
-            "bucket", TransferOwnerRequest(client_id="missing"), _ctx()
+            _request(), "bucket", TransferOwnerRequest(client_id="missing"), _ctx()
         )
         store.get_account = lambda account_id: None
         monkeypatch_target = _target("disabled")
@@ -106,7 +112,7 @@ class TestUniformResponses:
         members._resolve_member_target = lambda req, *, caller_is_admin: monkeypatch_target
         try:
             disabled = await transfer_or_reclaim_owner(
-                "bucket", TransferOwnerRequest(client_id="disabled-id"), _ctx()
+                _request(), "bucket", TransferOwnerRequest(client_id="disabled-id"), _ctx()
             )
         finally:
             members._resolve_member_target = original
@@ -117,13 +123,15 @@ class TestUniformResponses:
 
     @pytest.mark.anyio
     async def test_grant_unknown_and_disabled_are_identical(self, store):
-        unknown = await grant_member("bucket", GrantMemberRequest(client_id="missing"), _ctx())
+        unknown = await grant_member(
+            _request(), "bucket", GrantMemberRequest(client_id="missing"), _ctx()
+        )
 
         original = members._resolve_member_target
         members._resolve_member_target = lambda req, *, caller_is_admin: _target("disabled")
         try:
             disabled = await grant_member(
-                "bucket", GrantMemberRequest(client_id="disabled-id"), _ctx()
+                _request(), "bucket", GrantMemberRequest(client_id="disabled-id"), _ctx()
             )
         finally:
             members._resolve_member_target = original

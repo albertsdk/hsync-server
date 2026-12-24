@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 from fastapi import FastAPI
-from starlette.responses import JSONResponse, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.testclient import TestClient
 
 from hsync_server.constants import (
@@ -21,6 +21,8 @@ from hsync_server.constants import (
 from hsync_server.error_handlers import global_exception_handler
 from hsync_server.logger import get_request_id
 from hsync_server.middleware import (
+    ApiSecurityHeadersMiddleware,
+    DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
     RequestIdMiddleware,
@@ -454,6 +456,12 @@ class TestTransferAwareGZipMiddleware:
         assert response.headers.get("Content-Encoding") == "gzip"
         assert len(response.json()["entries"]) == 200
 
+    def test_compresses_at_zlib_default_level(self):
+        """Level 9 (Starlette's default) costs ~1.7x the loop CPU for ~0.4% less."""
+        middleware = TransferAwareGZipMiddleware(_gzip_app())
+
+        assert middleware._gzip.compresslevel == 6
+
     def test_small_api_response_is_not_gzipped(self):
         """Responses below ``minimum_size`` stay uncompressed."""
         client = TestClient(_gzip_app())
@@ -699,6 +707,54 @@ class TestInFlightBodyBudget:
 
         assert second[0]["status"] == 503
         assert first_response[0]["status"] == 200
+
+    @pytest.mark.anyio
+    async def test_a_large_json_body_takes_a_slot_too(self):
+        """Regression: only multipart bodies were budgeted.
+
+        A delta signature batch is JSON yet earns the large cap and is parsed
+        whole in memory, so it must count against the same in-flight budget.
+        """
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        suffix = "/files/delta/signatures"
+        middleware = MaxRequestSizeMiddleware(
+            self._blocking_app(entered, release),
+            max_size=1024,
+            metadata_max_size=16,
+            large_json_suffixes=(suffix,),
+            max_in_flight=1,
+            max_in_flight_per_ip=0,
+        )
+        json_scope = {
+            **self._scope(),
+            "path": f"/api/v1/buckets/b{suffix}",
+            "headers": [(b"content-type", b"application/json")],
+        }
+
+        async def ignore(message):
+            pass
+
+        first = asyncio.create_task(middleware(json_scope, self._receive_once, ignore))
+        await entered.wait()
+        second: list[dict] = []
+
+        async def second_send(message):
+            second.append(message)
+
+        # Bounded: without the budget the second request enters the app and waits.
+        second_call = middleware(
+            {**json_scope, "client": ("10.0.0.2", 1)}, self._receive_once, second_send
+        )
+        try:
+            await asyncio.wait_for(second_call, timeout=2)
+        except TimeoutError:
+            pass
+        release.set()
+        await first
+
+        assert second[0]["status"] == 503
+        assert middleware._in_flight == 0
 
     @pytest.mark.anyio
     async def test_budget_is_released_after_the_request(self):
@@ -1051,3 +1107,125 @@ class TestGateOrdering:
         )
 
         assert response.status_code == 413
+
+
+class TestDefaultRateLimitMiddleware:
+    """Default limits apply to undecorated routes of included routers, once."""
+
+    @staticmethod
+    def _app(default: str = "2/minute") -> TestClient:
+        from fastapi import APIRouter, Request, Response
+        from slowapi import Limiter
+        from slowapi.errors import RateLimitExceeded
+
+        from hsync_server.rate_limiter import rate_limit_exceeded_handler
+
+        limiter = Limiter(
+            key_func=lambda request: "client", default_limits=[default], headers_enabled=True
+        )
+        router = APIRouter()
+
+        @router.get("/plain/{name}")
+        async def plain(name: str):
+            return {"name": name}
+
+        @router.get("/own")
+        @limiter.limit("5/minute")
+        async def own(request: Request, response: Response):
+            return {"own": True}
+
+        @router.get("/stream")
+        async def stream():
+            async def chunks():
+                for part in (b"a" * 10, b"b" * 10, b"c" * 10):
+                    yield part
+
+            return StreamingResponse(chunks(), media_type="application/octet-stream")
+
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
+        # Included, as in the server: FastAPI then lists only the router wrapper
+        # in app.routes, which is what hid the endpoints from slowapi.
+        app.include_router(router)
+        app.add_middleware(DefaultRateLimitMiddleware, routes=router.routes)
+        return TestClient(app)
+
+    def test_an_undecorated_route_gets_the_default_limit(self):
+        client = self._app()
+
+        # The budget is per URL (slowapi's default key style).
+        codes = [client.get("/plain/x").status_code for _ in range(2)]
+        refused = client.get("/plain/x")
+
+        assert codes == [200, 200]
+        assert refused.status_code == 429
+        assert refused.json()["error"] == "Rate limit exceeded"
+        assert "retry-after" in refused.headers
+
+    def test_an_allowed_answer_carries_the_limit_headers(self):
+        response = self._app().get("/plain/x")
+
+        assert response.status_code == 200
+        assert response.headers["x-ratelimit-limit"] == "2"
+        assert response.headers["x-ratelimit-remaining"] == "1"
+
+    def test_a_decorated_route_is_left_to_its_own_limit(self):
+        client = self._app()
+
+        codes = [client.get("/own").status_code for _ in range(6)]
+
+        assert codes == [200] * 5 + [429]
+
+    def test_a_streamed_body_reaches_the_client_whole(self):
+        response = self._app().get("/stream")
+
+        assert response.status_code == 200
+        assert response.content == b"a" * 10 + b"b" * 10 + b"c" * 10
+
+    def test_an_unknown_path_is_not_limited(self):
+        client = self._app(default="1/minute")
+
+        codes = [client.get("/missing").status_code for _ in range(3)]
+
+        assert codes == [404, 404, 404]
+
+
+class TestApiSecurityHeadersMiddleware:
+    """API answers are inert in a browser; the console keeps its own policy."""
+
+    @staticmethod
+    def _app() -> FastAPI:
+        app = FastAPI()
+        app.add_middleware(ApiSecurityHeadersMiddleware)
+
+        @app.get("/api/v1/buckets/{bucket}/files/download")
+        async def download():
+            return Response(b"<html></html>", media_type="application/octet-stream")
+
+        @app.get("/health")
+        async def health():
+            return {"ok": True}
+
+        @app.get("/admin/{rest:path}")
+        async def console(rest: str):
+            return Response("page", headers={"Content-Security-Policy": "default-src 'self'"})
+
+        return app
+
+    @pytest.mark.parametrize(
+        "path", ["/api/v1/buckets/b/files/download", "/health", "/api/v1/nope"]
+    )
+    def test_api_paths_get_nosniff_and_a_sandbox_policy(self, path):
+        response = TestClient(self._app()).get(path)
+
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["content-security-policy"] == (
+            "default-src 'none'; frame-ancestors 'none'; sandbox"
+        )
+
+    def test_the_console_keeps_its_own_policy(self):
+        response = TestClient(self._app()).get("/admin/index.html")
+
+        assert response.headers["content-security-policy"] == "default-src 'self'"
+        assert "x-content-type-options" not in response.headers

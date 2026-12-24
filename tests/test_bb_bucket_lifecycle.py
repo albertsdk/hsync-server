@@ -267,3 +267,59 @@ class TestStatePersistence:
                 )
                 assert dl.status_code == 200
                 assert dl.content == keep.payload, keep.ctx
+
+
+class TestBucketNameProbing:
+    """Creating a bucket must not become a free oracle on other accounts' names."""
+
+    @staticmethod
+    def _account(admin: httpx.Client, base: str) -> httpx.Client:
+        created = admin.post(
+            "/api/v1/admin/clients",
+            json={"name": f"probe-{uuid.uuid4().hex[:8]}", "role": "client"},
+        )
+        assert created.status_code == 201, created.text
+        token = created.json()["token"]
+        return httpx.Client(
+            base_url=base, headers={"Authorization": f"Bearer {token}"}, timeout=15.0
+        )
+
+    def test_foreign_names_are_budgeted_and_own_buckets_are_not(self, start_live_server):
+        # Given a server allowing two refused names per account, and a bucket
+        # held by another account
+        with start_live_server({"HSYNC_RATE_LIMIT_BUCKET_PROBE": "2/hour"}) as (base, api_key):
+            with httpx.Client(
+                base_url=base, headers={"Authorization": f"Bearer {api_key}"}, timeout=15.0
+            ) as admin:
+                owner, prober = self._account(admin, base), self._account(admin, base)
+            with owner, prober:
+                assert owner.post("/api/v1/buckets", params={"bucket": "secret"}).status_code == 201
+                assert prober.post("/api/v1/buckets", params={"bucket": "mine"}).status_code == 201
+
+                # When the prober re-creates its own bucket, it is told so, at no cost
+                for _ in range(3):
+                    own = prober.post("/api/v1/buckets", params={"bucket": "mine"})
+                    assert own.status_code == 409
+                    assert own.json()["reason"] == "bucket_exists"
+
+                # When it tries the foreign name, by POST and by upload
+                taken = prober.post("/api/v1/buckets", params={"bucket": "secret"})
+                upload = prober.post(
+                    "/api/v1/buckets/secret/files",
+                    data={"cid": "ProbeClient1234567890", "path": "", "sha256sum": "0" * 64},
+                    files={"file": ("x.txt", b"x")},
+                )
+
+                # Then it learns the name is unavailable, nothing more
+                assert taken.status_code == 409
+                assert taken.json()["reason"] == "bucket_unavailable"
+                assert upload.status_code == 404
+
+                # And with the budget spent a free name and a foreign one look alike
+                free = prober.post("/api/v1/buckets", params={"bucket": "free-name"})
+                foreign = prober.post("/api/v1/buckets", params={"bucket": "secret"})
+                assert free.status_code == foreign.status_code == 429
+                assert free.json()["error"] == "HSYNC-1012"
+                assert "Retry-After" in free.headers
+                # While its own buckets keep working
+                assert prober.get("/api/v1/buckets/mine").status_code == 200

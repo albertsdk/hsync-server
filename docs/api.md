@@ -54,6 +54,9 @@ memberships. See [Roles and Permissions](roles-and-permissions.md) for the full
 access-control model. The admin endpoints (`/api/v1/admin/*`) additionally
 require the `admin` role.
 
+The web admin console authenticates with a session cookie instead of the
+header: see [Admin console session](#admin-console-session).
+
 ## REST API Endpoints
 
 > Rate limits are per-IP defaults, configurable through environment variables
@@ -65,11 +68,22 @@ require the `admin` role.
 |--------|----------|-------------|------------|
 | `GET` | `/api/v1/buckets/{bucket}` | Get bucket information | 500/min |
 | `POST` | `/api/v1/buckets?bucket={name}` | Create a new bucket | 500/min |
-| `DELETE` | `/api/v1/buckets/{bucket}` | Delete a bucket (admin only) | 500/min |
+| `DELETE` | `/api/v1/buckets/{bucket}` | Delete a bucket with its files, memberships, sync state and preserved versions, a ghost included (admin only) | 500/min |
 
 `POST /buckets` returns `409` when the bucket name already exists, and `403`
 when the caller already owns `HSYNC_MAX_BUCKETS_PER_ACCOUNT` buckets (default
-`100`; `0` = unlimited).
+`100`; `0` = unlimited). The `409` body names the case in `reason`:
+`bucket_exists` when the caller may use the bucket, `bucket_unavailable` when
+another account holds it.
+
+Bucket names are global, so a creation necessarily says whether a name is
+taken, while every other route answers `404` for a missing and a foreign
+bucket alike. Each `bucket_unavailable` refusal, and each upload that reaches a
+foreign bucket, is charged to the account's `HSYNC_RATE_LIMIT_BUCKET_PROBE`
+budget (default `10/hour`). Once it is spent, every bucket creation from the
+account (`POST /buckets` or an upload to a bucket it cannot use, a free name
+included) answers `429` `HSYNC-1012` with `Retry-After` until it refills; its
+own buckets keep working.
 
 `DELETE /buckets/{bucket}` removes the files, the memberships and the bucket's
 sync history (causal versions and deletion markers). A bucket created later
@@ -114,6 +128,7 @@ lifecycle.
 | `POST` | `/api/v1/admin/clients` | Create an account (returns the token once) | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/rotate-key` | Rotate an account's key | 20/min |
 | `PATCH` | `/api/v1/admin/clients/{client_id}/expiry` | Set/extend/remove key expiry | 20/min |
+| `PATCH` | `/api/v1/admin/clients/{client_id}/role` | Make an account an `admin` or a `client` | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/disable` | Disable an account | 20/min |
 | `POST` | `/api/v1/admin/clients/{client_id}/enable` | Re-enable an account | 20/min |
 | `DELETE` | `/api/v1/admin/clients/{client_id}` | Delete an account (`?cascade=true`) | 20/min |
@@ -121,12 +136,25 @@ lifecycle.
 | `POST` | `/api/v1/admin/buckets` | Create a bucket on behalf of an owner | 20/min |
 | `GET` | `/api/v1/admin/buckets/{bucket}/history` | List the versions preserved for a bucket | 20/min |
 | `POST` | `/api/v1/admin/buckets/{bucket}/history/{entry_id}/restore` | Restore one preserved version | 20/min |
+| `POST` | `/api/v1/admin/session` | Log in to the web console: exchange an admin token for a session cookie | 20/min |
+| `GET` | `/api/v1/admin/session` | Describe the current console session | 20/min |
+| `DELETE` | `/api/v1/admin/session` | Log out of the web console | 20/min |
+| `GET` | `/api/v1/admin/overview` | Version, uptime, served TLS certificate, disk, counts | 20/min |
+| `GET` | `/api/v1/admin/config` | Every setting: value, source, how a change applies (secrets redacted) | 20/min |
+| `PATCH` | `/api/v1/admin/config` | Change settings or restore their defaults | 20/min |
+| `GET` | `/api/v1/admin/connections` | Live WebSocket sessions | 20/min |
+| `DELETE` | `/api/v1/admin/connections/{bucket}/{cid}` | Close one WebSocket session | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-conflicts` | Delete old conflicted copies | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-backups` | Delete leftover overwrite snapshots | 20/min |
+| `POST` | `/api/v1/admin/maintenance/prune-history` | Delete preserved versions past the retention bounds | 20/min |
+| `GET` | `/api/v1/admin/audit` | Administrative audit trail | 20/min |
+| `GET` | `/api/v1/admin/activity` | The last hour of activity samples | 20/min |
 
 The history endpoints are the remote form of `hsync-server admin history
 list|restore`, for containers and appliances with no shell (see [Operations → Preserved versions](operations.md#preserved-versions-history)):
 
 ```http
-GET /api/v1/admin/buckets/BUCKET_NAME/history
+GET /api/v1/admin/buckets/BUCKET_NAME/history?limit=100&q=report
 Authorization: Bearer ADMIN_TOKEN
 
 {"bucket": "photos",
@@ -136,17 +164,175 @@ Authorization: Bearer ADMIN_TOKEN
               "recorded_at": 1700000000,
               "reason": "overwrite",
               "cid": null}],
+ "total": 1,
+ "next_cursor": null,
  "storage_bytes": 11}
 ```
 
-Entries are listed newest first. A deleted bucket still reports what it
-preserved. `POST .../{entry_id}/restore` publishes the preserved bytes at the
+Entries are listed newest first, `limit` (1–500, default 100) at a time; pass
+`next_cursor` back as `cursor` for the next page (a malformed cursor answers
+`400`). `q` keeps the paths containing that text, case ignored; `total` counts
+the matching entries over every page, `storage_bytes` the whole history of the
+bucket. A bucket whose directory went missing still reports what it preserved;
+deleting a bucket removes its preserved versions. `POST .../{entry_id}/restore` publishes the preserved bytes at the
 path the entry records and answers `200` with `status` (`restored` or
 `unchanged`), `path` and `size`. An occupied path answers `409`: retry with the
 body `{"overwrite": true}`, which preserves the content being replaced first. A
 copy that no longer matches its recorded checksum also answers `409` and is
 never published. An unknown entry or bucket answers `404`, a failed write
 `500`.
+
+#### Operator views and maintenance
+
+`GET /api/v1/admin/overview` answers what an operator checks first:
+
+```json
+{"version": "1.2.6", "started_at": 1700000000, "uptime_seconds": 3600,
+ "tls": {"enabled": true, "fingerprint": "sha256:...", "not_valid_after": 2331000000},
+ "disk": {"total_bytes": 500000000000, "free_bytes": 120000000000, "reserve_bytes": 524288000},
+ "accounts": {"total": 4, "active": 3, "admins": 1},
+ "buckets": 2, "connections": 3, "history_bytes": 1048576}
+```
+
+`accounts.admins` counts the active admin accounts.
+
+`tls` describes the certificate the running process serves, which is what
+clients pin; after `admin tls rotate` it changes only once the server restarts.
+`disk` is `null` when the buckets volume cannot be read.
+
+`GET /api/v1/admin/config` returns `{"entries": [...], "restart_required": bool}`.
+Each entry describes one `HSYNC_*` setting, grouped and in display order:
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `description` | The environment variable and what it does |
+| `group` | `network`, `security`, `tls`, `storage`, `transfers`, `rate_limits`, `websocket`, `logging` or `development` |
+| `kind` | `boolean`, `integer`, `number`, `bytes` (an integer byte count), `string`, `choice` (one of `choices`) or `secret`; `minimum`/`maximum` bound numbers |
+| `value`, `default` | Configured and default value |
+| `source` | `environment` (environment or env-file), `console` (saved through this API) or `default` |
+| `fixed` | A critical setting, changed only in the environment |
+| `editable` | Not fixed and not set by the environment |
+| `apply` | `live` (in effect at once) or `restart` (from the next start) |
+| `pending_restart`, `running_value` | A `restart` setting whose configured value differs from the one the process runs with, and that value |
+
+Secrets are reported as `"<redacted>"` (or `null` when unset), never in clear.
+
+`PATCH /api/v1/admin/config` takes `{"values": {"HSYNC_MAX_CONCURRENT_DOWNLOADS": 8,
+"HSYNC_DELTA_ENABLED": null}}`: a value sets the setting, `null` restores its
+default. The change is all or nothing and answers with the new view. A refused
+change answers `400` with a message per setting in `details.fields`: the
+setting is unknown, fixed, set by the environment, or the value is not valid.
+The values are stored in `<state_dir>/settings.json`, which the server reads
+after the environment and before the defaults.
+
+`GET /api/v1/admin/activity` returns the last hour of activity, one sample
+every `interval_seconds` (30), oldest first:
+
+```json
+{"interval_seconds": 30,
+ "samples": [{"at": 1700000030, "connections": 3, "requests": 42, "errors": 0,
+              "free_bytes": 120000000000}]}
+```
+
+`connections` is the number of live WebSocket sessions at `at`; `requests` and
+`errors` count the sync API requests answered in the interval that ends at
+`at`, and those answered with a 5xx. Admin API, console and health requests are
+not counted. The samples live in memory, so a restart starts a new hour; for
+long-term monitoring scrape `/metrics`.
+
+`GET /api/v1/admin/connections` lists the live WebSocket sessions (`cid`,
+`bucket`, `account_id`, `account_name`, `address`, `connected_at`).
+`DELETE /api/v1/admin/connections/{bucket}/{cid}` closes one with code `1012`,
+so the client reconnects; to keep an account out, disable it instead. An
+unknown session answers `404`.
+
+The maintenance endpoints run the same cleanup as `hsync-server admin
+maintenance` and `admin history prune`, and **default to a dry run**: they
+delete only when the body says `"dry_run": false`.
+
+```http
+POST /api/v1/admin/maintenance/prune-conflicts
+{"older_than_days": 30, "bucket": "photos", "dry_run": false}
+
+{"dry_run": false, "count": 1,
+ "paths": [{"bucket": "photos", "path": "docs/a_conflicted_copy_20200101T000000Z_cid1.txt"}]}
+```
+
+`prune-backups` takes the same body and answers the same shape. Without
+`bucket` they sweep every bucket; a malformed name answers `400`, a missing
+bucket `404`. `prune-history` takes `bucket`, `older_than_days` and `max_bytes`
+(each optional, defaulting to the retention policy; `max_bytes: 0` applies the
+age bound only) and answers `{"dry_run", "removed", "freed_bytes",
+"storage_bytes"}`.
+
+`GET /api/v1/admin/audit?limit=100&before=ID` pages through the audit trail,
+newest first. It records every `POST`, `PATCH`, `PUT` and `DELETE` to
+`/api/v1/admin/*`, including refused console logins, and every bucket,
+membership or ownership change made by an `admin` account, whatever the
+outcome:
+
+```json
+{"entries": [{"id": 42, "at": 1700000000, "actor_id": "...", "actor_name": "admin",
+              "via": "session", "method": "POST", "path": "/api/v1/admin/clients",
+              "detail": "name=laptop role=client",
+              "status": 201, "address": "10.0.0.5"}],
+ "next_before": 42}
+```
+
+Request bodies are never recorded. `detail` names what the body asked, without
+secrets: `dry run` or `delete` with the bucket and bounds of a maintenance
+request, the `settings=` a configuration change named, the account and role of
+a new account, the target of a membership or ownership change; it is `null`
+when there is nothing to add to the path.
+
+`via` is `token` or `session`, or `null` when no token was recognised. A console login is recorded with `via` `token` and the account that sent the token, whether it was granted or refused.
+`next_before` is set only when older entries follow, so the last page never
+comes back empty. Request bodies are never
+recorded. The trail keeps the most recent 10,000 entries and survives the
+deletion of the accounts it names. Changes made with the `hsync-server admin`
+CLI act on the files directly and are not part of it.
+
+#### Admin console session
+
+The web admin console never keeps the admin token. It logs in once:
+
+```http
+POST /api/v1/admin/session
+Content-Type: application/json
+
+{"token": "hs_<account_id>_<secret>"}
+```
+
+A valid `admin` token answers `201` with the session and sets the
+`hsync_admin_session` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`):
+
+```json
+{"account_id": "...", "account_name": "admin",
+ "csrf_token": "...", "expires_at": 1700043200, "idle_timeout_seconds": 1800}
+```
+
+While the session lives, the cookie authenticates every endpoint that accepts
+a Bearer token; a request that sends a Bearer token is authenticated by the
+token instead. A `POST`, `PATCH`, `PUT` or `DELETE` authenticated by the cookie
+must also send `X-HSYNC-CSRF: <csrf_token>`, or it gets `403`.
+`GET /api/v1/admin/session` returns the same body, so a reloaded page recovers
+its CSRF token.
+
+- A session ends after 30 minutes without requests, 12 hours after login, on
+  logout (`DELETE`, `204`), and when the server restarts. Logout always answers
+  `204` and clears the cookie, also for a session that already ended; a live
+  session must send its CSRF token to end. A request that sends
+  `X-HSYNC-Background: 1` does not count: the console marks so the refreshes
+  it makes on its own while nobody uses it.
+- It also ends at the first request after its account is disabled, deleted or
+  demoted, or its key is rotated or expires: that request gets `401`.
+- Login and every cookie request are accepted only from
+  `HSYNC_ADMIN_ALLOWED_NETWORKS`, or from loopback when that list is empty;
+  elsewhere they get `403`. A failed login counts against the same budget as a
+  failed token verification (`HSYNC_RATE_LIMIT_AUTH`).
+- A `client` token answers `403`, and so does the previous key of a rotation
+  during its grace period: log in with the new key. An invalid token answers
+  `401`.
 
 ### Files
 
@@ -547,7 +733,7 @@ vector_clocks); both sides use the intersection.
 | 422 | Unprocessable Entity - Request body validation failed |
 | 429 | Too Many Requests - Rate limit exceeded, including the failed-verification budget `HSYNC_RATE_LIMIT_AUTH` (`HSYNC-1011`); retry after `Retry-After` |
 | 500 | Internal Server Error |
-| 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply |
+| 507 | Insufficient Storage - Not enough free disk space for an upload or delta apply, or the storage filled during any write (full disk, exhausted quota, full state database) |
 
 ### Error Response Format
 
@@ -562,6 +748,38 @@ Errors follow this JSON format:
   }
 }
 ```
+
+Every answer under `/api/v1/admin/` carries `Cache-Control: no-store`: they
+hold one-time tokens, the console's CSRF token and the server's configuration.
+A `role` outside `admin` and `client` is refused by the request schema (`422`).
+
+An admin or membership refusal names its cause in `details.reason`, a stable
+slug the web console translates (the English `message` is for people reading
+the raw answer), with any count it mentions alongside:
+
+```json
+{"error": "HSYNC-3004", "message": "Account owns 2 bucket(s). Transfer ownership or use cascade=true.",
+ "details": {"reason": "owns_buckets", "owned": 2}}
+```
+
+| `reason` | Status | Cause |
+|----------|--------|-------|
+| `self_action` | 409 | The caller's own account: disable, delete, change role; or a member grant/transfer to oneself |
+| `last_admin` | 409 | No other active admin with an unexpired key would be left |
+| `builtin_admin` | 409 | The built-in admin is deleted or made a client |
+| `owns_buckets` | 409 | The account owns buckets (`owned`) and `cascade` is not set |
+| `name_taken` | 409 | An account with that name exists |
+| `bucket_exists` | 409 | A bucket with that name exists (and, on `POST /buckets`, the caller may use it) |
+| `bucket_unavailable` | 409 | `POST /buckets`: another account holds that bucket name |
+| `target_disabled` | 409 | The target account is disabled |
+| `already_owner`, `already_member` | 409 | The target already has that membership |
+| `owner_not_revocable` | 409 | The owner's membership is revoked without a transfer |
+| `has_owner` | 409 | An orphan reclaim on a bucket that has an owner |
+| `concurrent_change` | 409 | The ownership changed during the request |
+| `path_occupied`, `history_damaged` | 409 | A history restore onto an occupied path, or from a copy that no longer matches |
+| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future; or a set-expiry body names none of `expires_at`, `valid_days`, `none` |
+| `invalid_name` | 400 | A new account's name is not 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit |
+| `account_not_found`, `bucket_not_found`, `connection_not_found`, `history_entry_not_found`, `not_a_member` | 404 | The target does not exist |
 
 > **Exception: the delta-transfer endpoints** (`/files/delta/*`) return
 > `{"detail": ...}` bodies for their own failures (`404 {"detail": "Not Found"}`
@@ -603,6 +821,7 @@ Admission refusals, returned before the request is processed:
 | `HSYNC-1008` | 503 | Too many downloads in flight (`HSYNC_MAX_CONCURRENT_DOWNLOADS`); retry after `Retry-After` |
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
 | `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` failed token verifications; retry after `Retry-After` |
+| `HSYNC-1012` | 429 | The account spent its `HSYNC_RATE_LIMIT_BUCKET_PROBE` budget of bucket names held by other accounts; bucket creation waits for `Retry-After` |
 
 The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 `HSYNC-1007` respectively.
@@ -634,7 +853,7 @@ The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 | `HSYNC-4000` | Generic file operation failure |
 | `HSYNC-4001` | File upload failed |
 | `HSYNC-4003` | File deletion failed |
-| `HSYNC-4004` | Insufficient storage space on server |
+| `HSYNC-4004` | Insufficient storage space on server, foreseen before a write or met during one |
 | `HSYNC-4005` | Upload causally dominated by the stored version (stale) |
 | `HSYNC-4006` | Upload lost the deterministic tie-break; content preserved as conflicted copy |
 

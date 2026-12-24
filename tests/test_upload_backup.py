@@ -8,7 +8,7 @@ from hsync_common.path_validation import MAX_PATH_COMPONENT_BYTES, is_internal_n
 from hsync_common.transfer_paths import transfer_sidecar
 
 from hsync_server.api.files import upload as upload_mod
-from hsync_server.api.files.upload import _backup_existing_file
+from hsync_server.api.files.upload import _backup_existing_file, _restore_backup_on_failure
 from hsync_server.constants import BACKUP_SUFFIX
 
 
@@ -16,7 +16,7 @@ class TestBackupExistingFile:
     def test_prefers_hard_link(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
 
         _backup_existing_file(str(src), str(backup))
 
@@ -34,7 +34,7 @@ class TestBackupExistingFile:
     def test_falls_back_to_copy_when_link_unsupported(self, tmp_path, monkeypatch):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
 
         def _no_link(*args, **kwargs):
             raise OSError("links unsupported")
@@ -48,7 +48,7 @@ class TestBackupExistingFile:
     def test_stale_backup_is_replaced(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
         backup.write_bytes(b"stale")
 
         # A pre-existing backup makes link fail with FileExistsError; the copy
@@ -60,7 +60,7 @@ class TestBackupExistingFile:
     def test_stale_self_link_is_reused(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup"
+        backup = tmp_path / "orig.bin.backup.part.part"
         # Simulate a crash between the link and the atomic publish: the stale
         # snapshot is the same inode as the target.
         os.link(src, backup)
@@ -72,6 +72,34 @@ class TestBackupExistingFile:
         assert backup.read_bytes() == b"previous content"
         assert backup.stat().st_ino == src.stat().st_ino
         assert src.read_bytes() == b"previous content"
+
+
+class TestRestoreBackupOnFailure:
+    def test_linked_snapshot_of_an_unchanged_target_is_removed(self, tmp_path):
+        """Regression: rename between two links to one inode is a no-op.
+
+        A failure before the publish left the hard-link snapshot behind forever.
+        """
+        target = tmp_path / "f.txt"
+        target.write_bytes(b"previous")
+        backup = tmp_path / "f.txt.backup.part.part"
+        _backup_existing_file(str(target), str(backup))
+
+        _restore_backup_on_failure(str(backup), str(target))
+
+        assert not backup.exists()
+        assert target.read_bytes() == b"previous"
+
+    def test_copied_snapshot_replaces_a_changed_target(self, tmp_path):
+        target = tmp_path / "f.txt"
+        backup = tmp_path / "f.txt.backup.part.part"
+        backup.write_bytes(b"previous")
+        target.write_bytes(b"half-written")
+
+        _restore_backup_on_failure(str(backup), str(target))
+
+        assert not backup.exists()
+        assert target.read_bytes() == b"previous"
 
 
 def test_transfer_sidecars_switch_at_each_suffix_limit(tmp_path):

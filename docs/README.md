@@ -53,6 +53,7 @@ the bucket and grant access; the full command reference is in
 
 | Task | Guide |
 | --- | --- |
+| Administer from a browser | [Web Admin Console](web-console.md) |
 | Backup, restore, upgrade, monitoring | [Operations Guide](operations.md) |
 | Roles, permissions, keys, bucket membership | [Roles and Permissions](roles-and-permissions.md) |
 | Public Internet production | [Deployment Guide](deployment.md) |
@@ -75,10 +76,13 @@ the bucket and grant access; the full command reference is in
 
 ## Environment Variables
 
-The server is configured entirely through `HSYNC_*` environment variables.
+The server is configured through `HSYNC_*` environment variables.
 Copy [`dev.env.example`](../dev.env.example) or
 [`prod.env.example`](../prod.env.example) to `dev.env` / `prod.env` and
-customize it.
+customize it. Most settings can also be changed from the
+[web admin console](web-console.md#change-settings), which stores them in
+`<state_dir>/settings.json`; a variable set in the environment or the env-file
+always wins over it.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -93,7 +97,7 @@ customize it.
 | `HSYNC_MAX_UPLOAD_SIZE` | `10737418240` (10 GiB) | Maximum upload size in bytes (`0` = unlimited, which also disables the request-body cap below unless it is set explicitly) |
 | `HSYNC_MAX_REQUEST_BODY_SIZE` | `0` (auto) | Hard cap in bytes on any HTTP request body, enforced before it is buffered. `0` derives `HSYNC_MAX_UPLOAD_SIZE` + 64 MiB |
 | `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` | `1048576` (1 MiB) | Cap on a request body that is **not** a multipart transfer (JSON metadata, form fields), enforced before buffering. The delta signature batch (`POST …/files/delta/signatures`) keeps the large cap and its own 50 MB bound (`0` = use `HSYNC_MAX_REQUEST_BODY_SIZE`) |
-| `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent multipart transfer bodies received by the process; excess requests get `503` (`0` = unlimited) |
+| `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent transfer bodies (multipart uploads and delta signature batches) received by the process; excess requests get `503` (`0` = unlimited) |
 | `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP` | `32` | Per-client-IP share of the transfer budget (`0` = unlimited) |
 | `HSYNC_MAX_CONCURRENT_DOWNLOADS` | `64` | Concurrent download streams; each pins a descriptor and a reader (`0` = unlimited) |
 | `HSYNC_BODY_STALL_TIMEOUT_SECONDS` | `120` | Seconds without a body byte before a receive is abandoned with `408` (`0` disables the deadline) |
@@ -105,11 +109,12 @@ customize it.
 | `HSYNC_RATE_LIMIT_DEFAULT` | `500/minute` | Default rate limit per client network (IPv4 address or IPv6 `/64`) |
 | `HSYNC_RATE_LIMIT_UPLOAD` | `200/minute` | Upload endpoint rate limit |
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |
-| `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Admin endpoint rate limit |
+| `HSYNC_RATE_LIMIT_ADMIN` | `20/minute` | Requests per client address to each admin endpoint, web console included |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | `10/second` | WebSocket message rate limit |
 | `HSYNC_RATE_LIMIT_AUTH` | `30/minute` | Failed token verifications per client network (IPv4 address or IPv6 `/64`), over REST and WebSocket. All the `/64`s of one IPv6 `/48` share at most 16 times this budget. A valid token costs nothing and is never refused; once the budget is spent, further failures get `429` with `Retry-After` over REST and close `1013` over WebSocket until it refills (`0/minute` = unlimited) |
-| `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network |
-| `HSYNC_TRUSTED_PROXIES` | — | Comma-separated reverse-proxy IPs; `X-Forwarded-For` uses the rightmost untrusted hop |
+| `HSYNC_RATE_LIMIT_BUCKET_PROBE` | `10/hour` | Bucket names an account may be refused because another account holds them (`POST /buckets` or an upload). Past it, every bucket creation from the account gets `429` `HSYNC-1012` until the budget refills, so the answers no longer tell taken names from free ones; its own buckets keep working (`0/hour` = unlimited) |
+| `HSYNC_ADMIN_ALLOWED_NETWORKS` | — | Comma-separated CIDR networks (`10.0.0.0/8,::1/128`) from which an admin token is accepted; elsewhere it gets `403` (REST) or close `4003` (WebSocket). Empty = every network. The same list bounds the web admin console, which answers only to loopback when it is empty |
+| `HSYNC_TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated reverse-proxy IPs; `X-Forwarded-For` is read only from these peers and uses the rightmost untrusted hop. The default trusts a proxy on the same host; set it empty when nothing on the host forwards requests, so a loopback peer is never taken for another address |
 | `HSYNC_WS_HEARTBEAT_INTERVAL` | `30` | WebSocket heartbeat interval (seconds) |
 | `HSYNC_WS_HEARTBEAT_TIMEOUT` | `10` | WebSocket heartbeat timeout (seconds) |
 | `HSYNC_WS_AUTH_TIMEOUT` | `10` | WebSocket authentication timeout (seconds) |
@@ -131,7 +136,9 @@ customize it.
 | `HSYNC_RATE_LIMIT_DELTA` | `100/minute` | Rate limit for delta transfer endpoints |
 | `HSYNC_RELOAD` | `false` | Enable uvicorn auto-reload (development only) |
 | `HSYNC_ENABLE_DOCS` | `false` (app default) | Expose `/docs` (Swagger UI) and `/redoc`. Set it to `true` in your env-file to browse the API interactively (`prod.env.example` leaves it off) |
+| `HSYNC_WEBUI_ENABLED` | `true` | Serve the web admin console under `/admin/` and its session endpoints. It answers only to `HSYNC_ADMIN_ALLOWED_NETWORKS`, or to loopback when that list is empty |
 | `HSYNC_EXPOSE_VERSION_HEADERS` | `false` | Advertise `X-Server-Version`/`X-Protocol-Version` on responses. Off by default so an unauthenticated caller cannot read the exact build |
+| `HSYNC_UPDATE_CHECK` | `false` | Look up the newest hsync-server release on GitHub at startup and every 24 hours, for the console's dashboard. Off by default because each check shows the server's address to github.com; the console's **Check now** works either way ([web console](web-console.md#release-check)) |
 
 > **Packaged installs**: the frozen binary of the `.deb`/`.rpm` loads
 > `/etc/hsync-server/hsync-server.conf` at startup (the same file the systemd

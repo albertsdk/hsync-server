@@ -242,7 +242,9 @@ class TestRenameFile:
             params={"src": "old.bin", "dst": "new.bin"},
         )
 
-        assert response.status_code == 500
+        assert (
+            response.status_code == 507
+        )  # the disk filled: insufficient storage, not a generic failure
         assert (bucket_path / "old.bin").read_bytes() == b"survivor"
         assert not (bucket_path / "new.bin").exists()
         markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()
@@ -334,7 +336,9 @@ class TestRenameDirectory:
             params={"src": "tree", "dst": "moved"},
         )
 
-        assert response.status_code == 500
+        assert (
+            response.status_code == 507
+        )  # the disk filled: insufficient storage, not a generic failure
         assert (bucket_path / "tree" / "one.bin").read_bytes() == b"one"
         assert not (bucket_path / "moved").exists()
         markers = (await client.get(f"/api/v1/buckets/{bucket}/tombstones")).json()

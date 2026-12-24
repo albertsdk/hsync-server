@@ -82,6 +82,8 @@ class ConnectionEntry:
     websocket: WebSocket
     ctx: AuthContext
     bucket: str
+    address: str
+    connected_at: float
 
     @property
     def account_id(self) -> str:
@@ -318,6 +320,40 @@ class BucketConnectionManager:
             return
         self._close_account_in_bucket(account_id, bucket, manager, code=code, reason=reason)
         self._prune_empty_managers()
+
+    # ------------------------------------------------------------------
+    # Operator view (admin API)
+    # ------------------------------------------------------------------
+
+    def connections(self) -> list[tuple[str, ConnectionEntry]]:
+        """Every live ``(cid, entry)``, a snapshot safe to iterate across awaits."""
+        return [
+            (cid, entry)
+            for manager in list(self.buckets.values())
+            for cid, entry in list(manager.active_connections.items())
+        ]
+
+    def close_connection(
+        self,
+        bucket: str,
+        cid: str,
+        *,
+        code: int = 1012,
+        reason: str = "Disconnected by an administrator",
+    ) -> bool:
+        """Close one connection; ``False`` when it is not registered.
+
+        1012 (service restart) tells the client to reconnect: a disconnect
+        resets a session, it does not revoke the account (disable it for that).
+        """
+        manager = self.buckets.get(bucket)
+        entry = manager.active_connections.pop(cid, None) if manager else None
+        if entry is None:
+            return False
+        fire_and_forget(close_quietly(entry.websocket, code, reason))
+        log.info(f"{ActionLabel.WS} Closed connection {cid} (bucket {bucket}) by an administrator")
+        self._prune_empty_managers()
+        return True
 
 
 # Global singleton.

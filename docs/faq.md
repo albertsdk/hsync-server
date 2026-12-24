@@ -390,7 +390,7 @@ HSYNC_LOG_LEVEL=debug ./docker.sh start
 | 422 | Unprocessable Entity | Request body validation failed |
 | 429 | Too Many Requests | Rate limit exceeded |
 | 500 | Internal Server Error | Unexpected server error |
-| 507 | Insufficient Storage | Not enough free disk space for upload |
+| 507 | Insufficient Storage | Not enough free disk space for the write, or the disk filled during it |
 
 The complete list is in [API → Error Codes Reference](api.md#error-codes-reference).
 

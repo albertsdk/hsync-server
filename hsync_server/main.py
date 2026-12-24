@@ -21,14 +21,18 @@ from hsync_common.protocol.rest import (
     REST_DELTA_SIGNATURES_SUFFIX,
     REST_HEALTH_PATH,
     REST_METRICS_PATH,
+    WEBUI_PATH_PREFIX,
 )
 from loguru import logger as log
 from prometheus_fastapi_instrumentator import Instrumentator
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
 
+from . import config, server_info
+from .activity import ActivityMiddleware, run_periodic_sampling
 from .api import admin as admin_api
 from .api import (  # noqa: F401
+    admin_server,
+    admin_session,
     buckets,
     events,
     files,
@@ -36,6 +40,7 @@ from .api import (  # noqa: F401
     members,
     presence,
 )
+from .audit import AdminAuditMiddleware
 from .auth_store import get_auth_store
 from .config import (
     get_body_stall_timeout_seconds,
@@ -47,6 +52,7 @@ from .config import (
     get_max_metadata_request_body_size,
     get_max_request_body_size,
     get_settings,
+    get_webui_enabled,
 )
 from .constants import (
     HEADER_CLIENT_NAME,
@@ -62,7 +68,11 @@ from .instance_lock import (
     acquire_instance_lock,
     release_instance_lock,
 )
+from .logger import logging_configured, setup_logging
 from .middleware import (
+    AdminNoStoreMiddleware,
+    ApiSecurityHeadersMiddleware,
+    DefaultRateLimitMiddleware,
     MaxRequestSizeMiddleware,
     PreAuthBodyMiddleware,
     RequestIdMiddleware,
@@ -78,6 +88,8 @@ from .state_maintenance import (
     vacuum_on_shutdown,
     vacuum_on_startup,
 )
+from .update_check import run_periodic_check
+from .webui import webui_available, webui_router
 
 
 @asynccontextmanager
@@ -110,6 +122,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _serve() -> AsyncIterator[None]:
     """Built-in admin account, warm up server state, start background tasks."""
     start = time.time()
+    # With auto-reload uvicorn serves from a child process that never ran the
+    # CLI's setup_logging; uvicorn's own logging config is off (log_config=None),
+    # so without this the child would drop its access lines.
+    if config.get_reload() and not logging_configured():
+        setup_logging(level=config.get_log_level())
+    server_info.mark_started()
+    # The settings this process runs with, for the console's pending restarts.
+    config.mark_running()
 
     # Create the built-in admin account (one is created if the table is empty).
     from .config import get_admin_key
@@ -148,6 +168,16 @@ async def _serve() -> AsyncIterator[None]:
     maintenance_task = asyncio.create_task(run_periodic_incremental_vacuum(maintenance_stop))
     history_stop = asyncio.Event()
     history_task = asyncio.create_task(run_periodic_prune(history_stop))
+    activity_stop = asyncio.Event()
+    activity_task = asyncio.create_task(run_periodic_sampling(activity_stop))
+    update_stop = asyncio.Event()
+    update_task = asyncio.create_task(run_periodic_check(update_stop))
+
+    if get_webui_enabled():
+        if webui_available():
+            log.info(f"Web admin console served under {WEBUI_PATH_PREFIX}/")
+        else:
+            log.warning("Web admin console enabled, but this build has no console assets")
 
     tot_time = round(time.time() - start, 3)
     log.info(f"HSYNC Server started in: {tot_time} sec.")
@@ -157,8 +187,12 @@ async def _serve() -> AsyncIterator[None]:
     finally:
         maintenance_stop.set()
         history_stop.set()
+        activity_stop.set()
+        update_stop.set()
         await maintenance_task
         await history_task
+        await activity_task
+        await update_task
         try:
             vacuum_on_shutdown()
         finally:
@@ -210,20 +244,27 @@ app = FastAPI(
     openapi_url="/openapi.json" if _settings.enable_docs else None,
 )
 
-# Configure rate limiting
+# Public router: endpoints that don't require authentication; auth router:
+# account token authentication; admin router: admin role; the web admin console
+# (ADR-0067): session endpoints and static assets.
+_routers = [public_router, auth_router, admin_api.admin_router]
+if get_webui_enabled():
+    _routers += [admin_session.session_router, webui_router]
+
+# Configure rate limiting: decorated routes check their own limit, every other
+# route gets the default limits from the middleware, which matches the same
+# routers the app serves.
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(
+    DefaultRateLimitMiddleware, routes=[route for router in _routers for route in router.routes]
+)
 
 # Register custom exception handlers for standardized error responses
 register_exception_handlers(app)
 
-# Public router: endpoints that don't require authentication
-app.include_router(public_router)
-# Auth router: endpoints that require account token authentication
-app.include_router(auth_router)
-# Admin router: endpoints that require admin role
-app.include_router(admin_api.admin_router)
+for _router in _routers:
+    app.include_router(_router)
 
 # Add GZip compression middleware for responses larger than 1000 bytes.
 # Transfer payloads (file bytes and delta literals) are excluded: their coding
@@ -262,6 +303,18 @@ app.add_middleware(
 
 # Add CORS middleware only for an explicit origin allow-list (see helper).
 configure_cors(app, enabled=get_cors_enabled(), origins=get_cors_origins())
+
+# Record administrative changes once their answer is known (ADR-0067).
+app.add_middleware(AdminAuditMiddleware)
+
+# Admin answers carry secrets (one-time tokens, the CSRF token): never cached.
+app.add_middleware(AdminNoStoreMiddleware)
+
+# API answers are data: no sniffing, no rendering, no framing in a browser.
+app.add_middleware(ApiSecurityHeadersMiddleware)
+
+# Count answered sync API requests for the console's activity chart.
+app.add_middleware(ActivityMiddleware)
 
 # Add Request ID middleware for distributed tracing
 # This must be added after other middleware to ensure request_id is set first

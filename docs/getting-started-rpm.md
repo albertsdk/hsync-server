@@ -33,7 +33,7 @@ The package behaves like the Debian package and does not enable the service
 automatically. Follow the steps in
 [Debian package → Configure before the first start](getting-started-deb.md#configure-before-the-first-start)
 through
-[→ Connect your clients](getting-started-deb.md#connect-your-clients), using
+[→ Open the web admin console](getting-started-deb.md#open-the-web-admin-console), using
 `sudo dnf upgrade hsync-server-*.rpm` instead of `dpkg -i` to update.
 
 Data is stored under `/var/lib/hsync-server`; logs under

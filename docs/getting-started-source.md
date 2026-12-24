@@ -15,6 +15,8 @@ managed host prefer the [installer script](getting-started-script.md) or the
 - The `hsync-common` repository checked out as a sibling of `hsync-server`
   (a path dependency of the project)
 - OpenSSL (to generate the built-in admin secret shown below)
+- Node.js 26 or later, to build the [web admin console](web-console.md); the
+  standalone binary build below builds it as well
 
 ## Install and run
 
@@ -63,7 +65,26 @@ curl --insecure https://localhost:9753/health && echo "SERVER OK!"
 > LAN only. For a public server follow the
 > [Production Deployment Guide](deployment.md).
 
+### Build the web console
+
+The [web admin console](web-console.md) is a static bundle the server serves
+under `/admin/`. A clone does not contain the built bundle: build it once, and
+again after updating the sources:
+
+```bash
+cd webui
+npm ci
+npm run build
+cd ..
+```
+
+The build lands in `hsync_server/webui_dist/`, which the server reads at start.
+Without it the server runs normally and logs that the console has no assets.
+
 ## Standalone binary (no Python on the target)
+
+`compile.sh` builds the web admin console first and embeds it, so it needs
+Node.js 26 or later as well.
 
 `compile.sh` freezes the server into a self-contained executable (install the
 build dependencies first — see [Contributing](../CONTRIBUTING.md)):

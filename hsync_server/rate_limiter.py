@@ -19,7 +19,9 @@ Reverse-proxy handling:
 - HSYNC_TRUSTED_PROXIES: comma-separated list of trusted reverse-proxy IPs.
   X-Forwarded-For is only honoured when the direct peer is one of these IPs;
   otherwise the header is ignored to prevent IP spoofing / rate-limit bypass.
-  Empty (default) = no proxy trusted, always use the direct peer address.
+  Default "127.0.0.1,::1" (a proxy on the same host); empty = no proxy
+  trusted, always use the direct peer address. This is the only place the
+  header is read: uvicorn's own proxy-header handling is off.
 
 Format: "<number>/<period>" where period is: second, minute, hour, day
 Examples: "100/minute", "1000/hour", "10/second"
@@ -43,6 +45,7 @@ from starlette.responses import JSONResponse
 from hsync_server.config import (
     get_rate_limit_admin,
     get_rate_limit_auth,
+    get_rate_limit_bucket_probe,
     get_rate_limit_default,
     get_rate_limit_delta,
     get_rate_limit_download,
@@ -378,3 +381,57 @@ def _ipv6_aggregate_key(key: str) -> str | None:
 
 
 auth_attempt_limiter = AuthAttemptLimiter(get_rate_limit_auth())
+
+
+class BucketProbeLimiter:
+    """Per-account budget of bucket names refused because another account holds them.
+
+    Bucket names are global: creating one (``POST /buckets`` or the upload
+    auto-create) necessarily tells the caller a name is taken, while every
+    other route answers 404 for a missing and a foreign bucket alike. A free
+    name costs the caller a bucket of its quota, a taken one costs nothing, so
+    without this budget an account could test any number of names. Only a
+    refusal is charged: the caller's own buckets never are. Keyed by account
+    id, not address: probing needs a valid token anyway.
+    """
+
+    def __init__(self, rate: str) -> None:
+        count, period = rate.split("/", 1)
+        self._count = int(count)
+        self._period_s = _RATE_PERIOD_S[period]
+        self._lock = threading.Lock()
+        self._limiter = self._new_limiter()
+
+    def _new_limiter(self) -> TokenBucketLimiter | None:
+        if self._count <= 0:
+            return None
+        return TokenBucketLimiter(self._count, self._count, self._period_s, max_keys=_AUTH_MAX_KEYS)
+
+    def exhausted(self, account_id: str) -> bool:
+        """True when *account_id* has no refused name left."""
+        if self._limiter is None:
+            return False
+        with self._lock:
+            return not self._limiter.has_tokens(account_id)
+
+    def charge(self, account_id: str) -> None:
+        """Charge one refused name to *account_id*."""
+        if self._limiter is None:
+            return
+        with self._lock:
+            self._limiter.allow(account_id)
+
+    def retry_after(self, account_id: str) -> int:
+        """Seconds until *account_id* may create a bucket again (>= 1)."""
+        if self._limiter is None:
+            return 1
+        with self._lock:
+            return max(1, self._limiter.retry_after(account_id))
+
+    def reset(self) -> None:
+        """Forget every budget (tests)."""
+        with self._lock:
+            self._limiter = self._new_limiter()
+
+
+bucket_probe_limiter = BucketProbeLimiter(get_rate_limit_bucket_probe())

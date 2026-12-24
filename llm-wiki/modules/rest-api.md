@@ -17,7 +17,11 @@ diagrams are in `../docs/internal/architecture.md`.
 | Rename / delete / metadata | `hsync_server/api/files/rename.py::rename_file`, `hsync_server/api/files/delete.py::delete_file`, `hsync_server/api/files/permissions.py::patch_file_permissions`, `hsync_server/api/files/symlinks.py::create_symlink` | zero-byte move, delete, chmod/touch, structural symlinks |
 | Delta | `hsync_server/api/files/delta/signatures.py::get_delta_signatures`, `hsync_server/api/files/delta/apply.py::delta_apply`, `hsync_server/api/files/delta/data.py::get_delta_data` | rsync-style block sync (`../docs/delta-transfer.md`) |
 | Members / presence | `hsync_server/api/members.py::grant_member`, `hsync_server/api/presence.py::get_presence` | membership, owner transfer, connected/total counts |
-| Admin | `hsync_server/api/admin.py::admin_router` | accounts, buckets, history; admin role only |
+| Admin | `hsync_server/api/admin.py::admin_router` | accounts (role included), buckets, history (paged by a position cursor, filtered by path); admin role only; bodies are the models in `hsync_server/api/admin_models.py` |
+| Console session | `hsync_server/api/admin_session.py::create_session`, `::get_session`, `::delete_session` | admin token → session cookie for the web console (ADR-0067) |
+| Operator views | `hsync_server/api/admin_server.py::get_overview`, `::get_config`, `::list_connections`, `::close_connection`, `::list_audit` | overview, redacted config, live WS sessions, audit trail; on `admin_router` |
+| Release check | `hsync_server/api/admin_server.py::get_update`, `::check_update` | last answer (no request) and an on-demand GitHub lookup (ADR-0068) |
+| Maintenance | `hsync_server/api/admin_server.py::prune_conflicts`, `::prune_backups`, `::prune_history` | remote form of `admin maintenance` / `admin history prune`; dry run unless the body says otherwise |
 | Health / time | `hsync_server/api/health.py::root`, `hsync_server/api/health.py::get_time` | unauthenticated readiness/throughput probe and time authority |
 | Shared helpers | `hsync_server/api/paths.py`, `hsync_server/api/limits.py`, `hsync_server/api/fs_metadata.py`, `hsync_server/api/http_utils.py`, `hsync_server/api/files/version_publish.py::record_published_version` | confinement, admission guards, permission wrappers, post-publish bookkeeping |
 
@@ -39,7 +43,7 @@ mirrors cannot drift. Per-route rate-limit classes come from
 **Buckets (`hsync_server/bucket_provisioning.py`)**
 - The per-account bucket quota is a **policy** cap, not a hard invariant: concurrent creations can land one bucket over. It is checked before `mkdir`; the admin CLI and admin create-on-behalf skip it.
 - On ownership failure the orphan directory is removed with `rmdir` only — payload bytes are never deleted. When root creates a bucket (packaged admin CLI), the directory adopts the buckets root's uid/gid so the service user can write.
-- Deletion runs `hsync_server/bucket_state.py::purge_bucket_state` under the bucket's tombstone + version locks, so a re-created bucket starts with no history. The cascade (`hsync_server/auth_store/accounts.py::AccountsMixin._remove_owned_bucket`) attempts every owned bucket, then raises one error naming the failures; `hsync_server/api/admin.py::delete_client` still closes the account's sockets.
+- Deletion (`hsync_server/auth_store/buckets.py::BucketsMixin.delete_bucket`) removes whatever the server holds for the bucket: membership rows, then `hsync_server/bucket_state.py::purge_bucket_state` under the bucket's tombstone + version locks, the preserved versions (`hsync_server/history.py::purge_bucket`) and the directory. A ghost (rows, no directory) is deleted the same way; a bucket with neither is a 404. A re-created bucket therefore starts with no state and no history. The cascade (`hsync_server/auth_store/accounts.py::AccountsMixin._remove_owned_bucket`) attempts every owned bucket, then raises one error naming the failures; `hsync_server/api/admin.py::delete_client` still closes the account's sockets.
 - The REST delete runs the blocking `rmtree` + DB work on a worker thread; a concurrent delete that loses the race is 404, not 500. CLI deletion runs under `hsync_server/instance_lock.py::exclusive_state_access` and refuses while a server serves.
 
 **Upload**
@@ -59,7 +63,7 @@ mirrors cannot drift. Per-route rate-limit classes come from
 - Post-publish bookkeeping is shared with delta apply (`record_published_version`): invalidate **then** set the hash cache, clear the deletion marker, record the version, capture the broadcast model.
 
 **Download**
-- Readers always get a **complete** file: the primary is served (atomic `replace` means old or new inode, never partial). `<path>.backup` is used only when the primary is absent; preferring it is a TOCTOU (the uploader can remove it mid-request → 500).
+- Readers always get a **complete** file: the primary is served (atomic `replace` means old or new inode, never partial). `<path>.backup.part.part` is used only when the primary is absent; preferring it is a TOCTOU (the uploader can remove it mid-request → 500).
 - **Described and served from one descriptor** (`hsync_server/api/files/download.py::_open_serving_file`): `fstat`, hash exactly that length (`hsync-common/hsync_common/hashing.py::digest_of_descriptor`), stream the same range from the same descriptor — header and body always describe one version (ADR-0063). The cached digest is used only for that descriptor's identity (`hsync_server/hashes.py::get_sha256_hash_for_stat`).
 - The open is descriptor-relative (`hsync-common/hsync_common/path_validation.py::open_within`, `O_NOFOLLOW|O_DIRECTORY` for parents), so a parent swapped for a symlink after validation cannot redirect the read. A symlink whose target stays in the bucket is served transparently; one that escapes is a 400. Symlinks replicate structurally (WS `symlink`, `POST /symlinks`), never through this endpoint.
 - Streams are **budgeted** (`hsync_server/api/files/download.py::_acquire_download_slot`, released in `::_stream_with_slot`): an exhausted budget is `503` + `Retry-After`, because rate limiting alone does not stop slow readers from pinning descriptors.
@@ -107,3 +111,5 @@ mirrors cannot drift. Per-route rate-limit classes come from
 ## See also
 
 [websocket.md](websocket.md), [infrastructure.md](infrastructure.md), [../data-models.md](../data-models.md), `../docs/api.md`, `../docs/delta-transfer.md`.
+- Refusals of the admin and membership endpoints carry a stable `details.reason` slug next to the English message (`hsync_server/exceptions.py::ConflictError`, `hsync_server/api/responses.py::conflict_error_response`): the console translates the slug, so a new refusal the console should explain needs a slug and a console text (`webui/src/lib/errors.ts`).
+- Self-targeted account changes (disable, delete, role) are refused in `hsync_server/api/admin.py`; the store refuses removing or demoting the built-in admin and leaving no usable admin (`hsync_server/auth_store/accounts.py::AccountsMixin._assert_not_last_active_admin`: active **and** unexpired), for the CLI as well.

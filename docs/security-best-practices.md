@@ -121,7 +121,14 @@ header:
 HSYNC_TRUSTED_PROXIES=10.0.0.5,10.0.0.6
 ```
 
-Keep every proxy in the chain in the list.
+Keep every proxy in the chain in the list. The default, `127.0.0.1,::1`, trusts
+a proxy on the same host; listing another proxy replaces it, so keep the
+loopback addresses too if a local proxy also forwards. The proxy must append the
+client address (nginx `$proxy_add_x_forwarded_for`, as in
+[Reverse proxy](reverse-proxy.md)): a proxy that sends no `X-Forwarded-For`
+makes every client look like the proxy itself, and one that forwards the
+client's header unchanged lets it choose its address. Without any proxy on the
+host, set `HSYNC_TRUSTED_PROXIES=` (empty) so the header is never read.
 
 ### Restrict the admin token to your network
 
@@ -135,6 +142,20 @@ HSYNC_ADMIN_ALLOWED_NETWORKS=10.0.0.0/8,192.168.1.0/24
 From any other address, an admin token gets `403` on the REST API and close
 code `4003` on the WebSocket. `client` tokens are unaffected. Behind a reverse
 proxy, the address checked is the one resolved through `HSYNC_TRUSTED_PROXIES`.
+
+### Keep the web admin console on your admin networks
+
+The web admin console (`/admin/`) answers only to the networks in
+`HSYNC_ADMIN_ALLOWED_NETWORKS`, and **only to loopback when that list is
+empty**. List your administration networks to reach it from another machine.
+In a container, the browser arrives from the container bridge network, so list
+that network too.
+
+The console keeps the admin token out of the browser: the login exchanges it for
+an `HttpOnly`, `Secure`, `SameSite=Strict` session cookie, and every
+state-changing request must also carry a per-session CSRF token. Because the
+cookie is `Secure`, open the console over HTTPS, or over `http://localhost` on
+the server itself. Set `HSYNC_WEBUI_ENABLED=false` to turn it off.
 
 ---
 
@@ -161,6 +182,16 @@ for anyone who reaches them.
 The server does not send `Server: uvicorn`, and unknown paths or methods answer
 a bare `{"error": "Not Found"}` / `{"error": "Method Not Allowed"}`.
 Validation details go to the log only.
+
+### Stored files never render in the server's origin
+
+Every `/api/v1/`, `/health` and `/metrics` answer carries
+`X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`.
+A peer can store any file, HTML and SVG included; opened in a browser, the
+download is never sniffed into a page, runs no script and cannot be framed.
+The web console keeps its own policy for its pages. A reverse proxy
+needs no extra header for this.
 
 ### Hide the proxy's own banner too
 
@@ -254,6 +285,7 @@ The defaults suit most deployments; adjust them to your workload:
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | 1000/min | High-traffic read-heavy workloads |
 | `HSYNC_RATE_LIMIT_WS_MESSAGES` | 10/sec | High-frequency file change events |
 | `HSYNC_RATE_LIMIT_AUTH` | 30/min | Many clients behind one public address (NAT) reconnecting at the same moment |
+| `HSYNC_RATE_LIMIT_BUCKET_PROBE` | 10/hour | Users who often pick bucket names another account already holds |
 
 Limits are counted per client network: an IPv4 address, or a whole IPv6 `/64`.
 The `/64`s of one IPv6 `/48` share an aggregate token-verification budget of 16
@@ -264,6 +296,13 @@ an unknown account or a wrong secret. A valid token costs nothing, so connected
 clients are unaffected, even behind a shared NAT or IPv6 `/64`. Past the budget,
 further failures get `429` over REST and a `1013` close over WebSocket until it
 refills; a valid token is still accepted.
+
+`HSYNC_RATE_LIMIT_BUCKET_PROBE` is counted per account. Bucket names are
+global, so creating a bucket tells the caller whether a name is taken; a free
+name costs a bucket of the caller's quota, a taken one nothing. Each refusal
+for a name another account holds is charged, and past the budget every bucket
+creation from the account gets `429` until it refills, so an account cannot
+map the names of other tenants' buckets.
 
 The `/health?size=` throughput probe is limited to 10 per minute per client
 network; a client sends it only at start-up and after a reconnect.
@@ -314,7 +353,14 @@ is the exception: it keeps the large cap and its own 50 MB bound.
 export HSYNC_MAX_METADATA_REQUEST_BODY_SIZE=65536   # 64 KiB
 ```
 
-Concurrent transfer bodies are budgeted process-wide and per client IP;
+Each request line and its headers must arrive within 30 seconds of the
+connection opening (after the TLS handshake) or of the previous response;
+trickling bytes does not extend it, so a client cannot hold sockets open by
+sending a header a byte at a time. A late connection is closed without an
+answer.
+
+Concurrent transfer bodies (uploads, delta applies and delta signature
+batches) are budgeted process-wide and per client IP;
 requests over the budget get `503` with `Retry-After`. The tunables are
 `HSYNC_MAX_IN_FLIGHT_BODIES` (`64`), `HSYNC_MAX_IN_FLIGHT_BODIES_PER_IP`
 (`32`) and `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`120`).
@@ -409,6 +455,7 @@ your log aggregation platform.
 - [ ] File permissions: `prod.env` is 600, the data directory is owned by the configured user
 - [ ] Rate limits are configured (not set to 0)
 - [ ] `HSYNC_ADMIN_ALLOWED_NETWORKS` lists only your administration networks
+- [ ] The web admin console is reached over HTTPS, or `HSYNC_WEBUI_ENABLED=false`
 - [ ] `HSYNC_MAX_STORAGE_PER_ACCOUNT` is set on a multi-tenant server
 - [ ] WebSocket connection limits are set
 - [ ] Structured JSON logging is enabled for production

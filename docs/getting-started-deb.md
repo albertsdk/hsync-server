@@ -148,6 +148,49 @@ default and skip the pin.
 
 > Full command reference: [Roles and Permissions](roles-and-permissions.md).
 
+## Open the web admin console
+
+The console is part of the package and on by default. Open it at
+`https://localhost:9753/admin/` on the server (`http://localhost:9753/admin/`
+while TLS is off) and sign in with the value of `HSYNC_ADMIN_KEY`:
+
+```bash
+sudo grep '^HSYNC_ADMIN_KEY=' /etc/hsync-server/hsync-server.conf
+```
+
+The form also takes the full token of the built-in admin,
+`hs_HsyncAdminBuiltinId01_<HSYNC_ADMIN_KEY>`, or of any other admin account. If
+the service was started with `HSYNC_ADMIN_KEY` empty, the server generated a
+one-time token instead:
+
+```bash
+sudo cat /var/lib/hsync-server/state/builtin_admin_token
+```
+
+After a fresh install the console answers only from the server itself. From
+another machine, either forward the port over SSH and open
+`https://localhost:9753/admin/` there (`http://` while TLS is off):
+
+```bash
+ssh -L 9753:127.0.0.1:9753 user@server
+```
+
+or list that machine's network in the conffile and restart the service (the
+list also limits where admin tokens are accepted):
+
+```bash
+sudo sed -i \
+  's|^#HSYNC_ADMIN_ALLOWED_NETWORKS=.*|HSYNC_ADMIN_ALLOWED_NETWORKS=192.168.1.0/24|' \
+  /etc/hsync-server/hsync-server.conf
+sudo systemctl restart hsync-server.service
+```
+
+With the self-signed certificate the browser warns before the first visit:
+compare the fingerprint it shows with `sudo hsync-server admin tls fingerprint`
+before you continue. The session cookie is `Secure`, so over a network the
+console needs HTTPS; plain HTTP works only on `localhost`. See
+[Web admin console](web-console.md).
+
 ## Manage and update
 
 ```bash

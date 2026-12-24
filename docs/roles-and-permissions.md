@@ -77,10 +77,14 @@ and views the global inventory (`GET /admin/buckets`) with orphans and "ghost"
 entries.
 
 **Cannot:**
-- Disable or delete the **last active admin** via the API (409). Only the
-  local CLI can force it (`--force`).
-- Disable themselves via the API (409): another admin is required.
-- Rename an account or change its role. Recreate the account instead.
+- Disable, delete or make a client of the **last active admin** via the API
+  (409): an admin counts only while it is active and its key has not expired.
+  Only the local CLI can force it (`--force`).
+- Disable, delete or change the role of their own account via the API (409):
+  another admin is required.
+- Delete the built-in admin or make it a client (409, CLI included): it can
+  only be disabled.
+- Rename an account. Recreate it instead.
 
 ### Owner (`owner`)
 
@@ -133,7 +137,11 @@ disconnects every device that holds it.
   deleted, but the request fails (500) naming the buckets left behind; delete
   them with `admin bucket delete`.
 - **Last active admin:** the API refuses (409) any operation that would leave
-  zero active admins.
+  no active admin with an unexpired key.
+- **Expiry in the future:** an explicit expiry (`expires_at`) must be later than
+  now, for the API and the CLI alike.
+- **Key rotation:** the new key gets the expiry given with the rotation, or
+  none; it never inherits the previous key's expiry.
 - **Disabled account:** membership is kept and access returns on re-enable. A
   disabled owner cannot manage the bucket until re-enabled or until an admin
   transfers ownership.
@@ -259,6 +267,9 @@ sudo hsync-server admin client set-expiry --name CLIENT_NAME --valid-days 30
 sudo hsync-server admin client set-expiry --name CLIENT_NAME --expires-at 2026-12-31T00:00:00Z
 sudo hsync-server admin client set-expiry --name CLIENT_NAME --none
 
+# Make an account an admin or a client (--force demotes the last admin)
+sudo hsync-server admin client set-role --name CLIENT_NAME --role admin
+
 # Disable / re-enable an account
 sudo hsync-server admin client disable --name CLIENT_NAME
 sudo hsync-server admin client enable --name CLIENT_NAME
@@ -267,8 +278,8 @@ sudo hsync-server admin client enable --name CLIENT_NAME
 sudo hsync-server admin client remove --name CLIENT_NAME
 sudo hsync-server admin client remove --name CLIENT_NAME --cascade
 
-# Force deletion of the last admin (recovery)
-sudo hsync-server admin client remove --name admin --force
+# Force deletion of the last admin other than the built-in one (recovery)
+sudo hsync-server admin client remove --name ops --force
 ```
 
 ### Bucket and membership management (`admin bucket`)
@@ -277,11 +288,9 @@ sudo hsync-server admin client remove --name admin --force
 # Create a bucket (the built-in admin becomes its owner)
 sudo hsync-server admin bucket create --bucket BUCKET
 
-# Delete a bucket and all its contents
+# Delete a bucket: files, memberships, sync state and preserved versions.
+# A ghost (memberships but no directory on disk) is deleted the same way.
 sudo hsync-server admin bucket delete --bucket BUCKET
-
-# Cleanup only the DB rows of a ghost bucket (directory no longer on disk)
-sudo hsync-server admin bucket delete --bucket BUCKET --db-only
 
 # List all buckets (FS ∪ membership), including orphans and ghosts
 sudo hsync-server admin bucket list
@@ -318,8 +327,10 @@ administrative endpoints map to the roles above:
 
 | Group | Endpoints | Role required | Details |
 | --- | --- | --- | --- |
-| Account management | `GET|POST /api/v1/admin/clients`, `rotate-key`, `expiry`, `disable`, `enable`, `DELETE /clients/{id}` | `admin` | [api.md → Admin](api.md#admin) |
+| Account management | `GET|POST /api/v1/admin/clients`, `rotate-key`, `expiry`, `role`, `disable`, `enable`, `DELETE /clients/{id}` | `admin` | [api.md → Admin](api.md#admin) |
 | Bucket inventory | `GET|POST /api/v1/admin/buckets` | `admin` | [api.md → Admin](api.md#admin) |
+| Server operations | `GET /api/v1/admin/overview`, `config`, `connections`, `audit`, `activity`; `maintenance/prune-*` | `admin` | [api.md → Operator views and maintenance](api.md#operator-views-and-maintenance) |
+| Web console session | `POST|GET|DELETE /api/v1/admin/session` | `admin` | [api.md → Admin console session](api.md#admin-console-session) |
 | Bucket ops (create/list/delete) | `/api/v1/buckets…` | creator becomes owner; delete `admin` | [api.md → Buckets](api.md#buckets) |
 | Membership & ownership | `GET|POST /api/v1/buckets/{bucket}/members`, `POST …/owner` | `owner`/`admin` | [api.md → Membership and Ownership](api.md#membership-and-ownership) |
 

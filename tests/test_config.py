@@ -71,7 +71,7 @@ class TestSettings:
         assert settings.rate_limit_upload == "200/minute"
         assert settings.rate_limit_download == "1000/minute"
         assert settings.rate_limit_ws_messages == "10/second"
-        assert settings.trusted_proxies_set == frozenset()
+        assert settings.trusted_proxies_set == frozenset({"127.0.0.1", "::1"})
 
     def test_custom_values(self):
         """Test that custom values are applied."""
@@ -226,12 +226,17 @@ class TestFrozenStorageDefaults:
 
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "frozen", True, raising=False)
+        # Restore the original objects afterwards, not a second reload: modules
+        # that imported get_settings by name would keep clearing a cache the
+        # reloaded accessors no longer read.
+        original = dict(vars(config))
         try:
             frozen = importlib.reload(config)
             settings = frozen.Settings()
         finally:
             monkeypatch.delattr(sys, "frozen", raising=False)
-            importlib.reload(config)
+            vars(config).clear()
+            vars(config).update(original)
 
         assert settings.buckets == str((tmp_path / "buckets").resolve())
         assert settings.state_dir == str((tmp_path / "state").resolve())

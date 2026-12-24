@@ -65,7 +65,9 @@ def test_prune_conflicts_restricts_to_a_bucket(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_prune_backups_dry_run_lists_removals(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _patch(monkeypatch, "prune_orphaned_backups", [Path("/b/photos/a.txt.backup")])
+    calls = _patch(
+        monkeypatch, "prune_orphaned_backups", [Path("/b/photos/a.txt.backup.part.part")]
+    )
 
     result = runner.invoke(
         cli.app,
@@ -73,7 +75,7 @@ def test_prune_backups_dry_run_lists_removals(monkeypatch: pytest.MonkeyPatch) -
     )
 
     assert result.exit_code == 0, result.output
-    assert "/b/photos/a.txt.backup" in result.stdout
+    assert "/b/photos/a.txt.backup.part.part" in result.stdout
     assert "Would delete 1 overwrite snapshot(s)" in result.stdout
     assert calls["older_than_s"] == 0.0
 

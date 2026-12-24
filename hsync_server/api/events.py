@@ -26,6 +26,7 @@ Close codes:
 """
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from json import JSONDecodeError, loads
 from pathlib import Path
@@ -225,6 +226,7 @@ def _register_client(
     cid: str,
     websocket: WebSocket,
     ctx: AuthContext,
+    address: str,
 ) -> bool:
     """Register *websocket* under *cid* with auth metadata, evicting the same account's stale socket.
 
@@ -241,7 +243,13 @@ def _register_client(
         log.warning(f"{ActionLabel.WS} cid {cid} reconnected: evicting stale registration")
         fire_and_forget(close_quietly(stale.websocket, 4000, "Replaced by a newer connection"))
         manager._drop_if_current(cid, stale.websocket)
-    manager.active_connections[cid] = ConnectionEntry(websocket=websocket, ctx=ctx, bucket=bucket)
+    manager.active_connections[cid] = ConnectionEntry(
+        websocket=websocket,
+        ctx=ctx,
+        bucket=bucket,
+        address=address,
+        connected_at=time.time(),
+    )
     log.info(f"{ActionLabel.WS} Client connected: {cid} (bucket: {bucket}, account: {ctx.name})")
     return True
 
@@ -500,7 +508,7 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
         slot_acquired = True
 
         manager = bucket_manager.get_manager(bucket)
-        if not _register_client(manager, bucket, cid, websocket, ctx):
+        if not _register_client(manager, bucket, cid, websocket, ctx, client_address):
             log.warning(f"{ActionLabel.WS} Rejecting cid {cid}: already in use by another account")
             await websocket.close(code=4000, reason="Client ID already in use")
             return

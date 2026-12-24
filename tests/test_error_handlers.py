@@ -2,7 +2,9 @@
 Tests for hsync_server.error_handlers module.
 """
 
+import errno
 import json
+import sqlite3
 
 import pytest
 from fastapi import FastAPI, status
@@ -21,6 +23,7 @@ from hsync_server.error_handlers import (
 )
 from hsync_server.exceptions import (
     AuthenticationError,
+    ConflictError,
     FileOperationError,
     HSyncError,
     InvalidApiKeyError,
@@ -225,6 +228,74 @@ class TestGlobalExceptionHandler:
         response = await global_exception_handler(request, exc)
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+def _raised_from(outer: Exception, inner: BaseException) -> Exception:
+    """*outer* as an ``except`` block raises it while handling *inner*."""
+    try:
+        try:
+            raise inner
+        except BaseException:
+            raise outer from None
+    except Exception as caught:
+        return caught
+
+
+class TestDiskFullIsInsufficientStorage:
+    """A write that fills the disk answers 507 HSYNC-4004, not a generic 500."""
+
+    @pytest.mark.asyncio
+    async def test_wrapped_full_disk_error_is_507(self, mocker):
+        exc = _raised_from(
+            FileOperationError(message="Upload failed", details={"error": "OSError"}),
+            OSError(errno.ENOSPC, "No space left on device"),
+        )
+
+        response = await hsync_exception_handler(mocker.MagicMock(), exc)
+
+        assert response.status_code == status.HTTP_507_INSUFFICIENT_STORAGE
+        content = json.loads(response.body)
+        assert content["error"] == "HSYNC-4004"
+        assert content["details"] == {"error": "OSError"}
+
+    @pytest.mark.asyncio
+    async def test_unhandled_quota_error_is_507_with_request_id(self, mocker):
+        request = mocker.MagicMock()
+        request.state.request_id = "req-1"
+
+        response = await global_exception_handler(
+            request, OSError(errno.EDQUOT, "Disk quota exceeded")
+        )
+
+        assert response.status_code == status.HTTP_507_INSUFFICIENT_STORAGE
+        assert json.loads(response.body)["error"] == "HSYNC-4004"
+        assert response.headers["X-Request-ID"] == "req-1"
+
+    @pytest.mark.asyncio
+    async def test_unhandled_full_database_is_507(self, mocker):
+        exc = sqlite3.OperationalError("database or disk is full")
+        exc.sqlite_errorcode = sqlite3.SQLITE_FULL
+
+        response = await global_exception_handler(mocker.MagicMock(), exc)
+
+        assert response.status_code == status.HTTP_507_INSUFFICIENT_STORAGE
+
+    @pytest.mark.asyncio
+    async def test_other_os_errors_stay_500(self, mocker):
+        exc = _raised_from(FileOperationError(message="x"), OSError(errno.EACCES, "denied"))
+
+        assert (await hsync_exception_handler(mocker.MagicMock(), exc)).status_code == 500
+        assert (
+            await global_exception_handler(mocker.MagicMock(), OSError(errno.EIO, "I/O"))
+        ).status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_with_its_own_status_keeps_it(self, mocker):
+        exc = _raised_from(ConflictError(message="taken"), OSError(errno.ENOSPC, "full"))
+
+        response = await hsync_exception_handler(mocker.MagicMock(), exc)
+
+        assert response.status_code == status.HTTP_409_CONFLICT
 
 
 class TestRegisterExceptionHandlers:

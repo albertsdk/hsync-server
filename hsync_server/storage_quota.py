@@ -54,8 +54,9 @@ def _walk_size(directory: Path) -> int:
     skipped: a write's own staging is the growth being checked, so counting it
     would charge the write twice. The skip is by reserved name
     (``is_internal_name``), which no client can upload, so a tenant cannot hide
-    stored bytes behind it. A hard-linked inode (the pre-publish ``.backup``
-    snapshot) is counted once.
+    stored bytes behind it; the pre-publish overwrite snapshot
+    (``constants.BACKUP_SUFFIX``) carries the same reserved suffix. A hard-linked
+    inode is counted once.
     """
     total = 0
     seen_inodes: set[tuple[int, int]] = set()

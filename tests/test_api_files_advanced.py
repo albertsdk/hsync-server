@@ -2,6 +2,7 @@
 Integration tests for file operations API.
 """
 
+import errno
 import hashlib
 import io
 import os
@@ -341,6 +342,46 @@ class TestResumableUpload:
         assert response.status_code == 400, response.text
         leftovers = [f for f in os.listdir(bucket_path) if f.startswith(".hsync-upload-")]
         assert leftovers == []
+
+    @pytest.mark.asyncio
+    async def test_disk_filling_during_upload_is_507(
+        self, client: AsyncClient, temp_buckets_dir, monkeypatch
+    ):
+        """Regression: ENOSPC while writing the body answered 500 HSYNC-4001.
+
+        The free-space guard only foresees a write; a disk that fills midway
+        is the same storage condition and must get the same 507 HSYNC-4004,
+        with the existing file left as it was.
+        """
+        from hsync_server.api.files import upload as upload_mod
+
+        bucket_path = os.path.join(temp_buckets_dir, "fullbucket")
+        os.makedirs(bucket_path)
+        with open(os.path.join(bucket_path, "f.txt"), "wb") as existing:
+            existing.write(b"previous")
+
+        async def _disk_full(_handle):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(upload_mod, "_flush_to_disk", _disk_full)
+        content = b"new content"
+        response = await client.post(
+            "/api/v1/buckets/fullbucket/files",
+            files={"file": ("f.txt", io.BytesIO(content), "text/plain")},
+            data={
+                "cid": "TestClientXY1k4567890",
+                "path": "",
+                "permissions": "644",
+                "size": str(len(content)),
+                "sha256sum": hashlib.sha256(content).hexdigest(),
+            },
+        )
+
+        assert response.status_code == 507, response.text
+        assert response.json()["error"] == "HSYNC-4004"
+        assert sorted(os.listdir(bucket_path)) == ["f.txt"]
+        with open(os.path.join(bucket_path, "f.txt"), "rb") as kept:
+            assert kept.read() == b"previous"
 
     @pytest.mark.asyncio
     async def test_successful_upload_preserves_a_concurrent_part_file(

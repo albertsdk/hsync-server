@@ -281,6 +281,10 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
 
     # Patch get_state_dir and get_buckets_path everywhere they're imported.
     _isolate_config_accessors(monkeypatch, state, buckets)
+    import hsync_server.config as _config
+
+    monkeypatch.setattr(_config, "overrides_path", lambda: Path(state) / "settings.json")
+    monkeypatch.setattr(_config, "_running", None)
 
     # --- Clear caches ---
     auth_store.reset_auth_cache()
@@ -293,6 +297,20 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
     from hsync_server import storage_quota as _storage_quota
 
     _storage_quota.reset_cache()
+    from hsync_server.admin_sessions import admin_sessions as _admin_sessions
+
+    _admin_sessions.clear()
+    from hsync_server.activity import activity as _activity
+
+    _activity.clear()
+    # Request-rate counters are process-wide too: a test must not inherit the
+    # budget earlier tests spent from the same test-client address.
+    from hsync_server.rate_limiter import limiter as _request_limiter
+
+    _request_limiter.reset()
+    from hsync_server.rate_limiter import bucket_probe_limiter as _bucket_probe_limiter
+
+    _bucket_probe_limiter.reset()
     from hsync_common.models.sqlstore import reset_state_db_cache as _reset_state_db
 
     _reset_state_db()
@@ -343,15 +361,14 @@ def test_app() -> Generator[FastAPI]:
     autouse fixture; this fixture only assembles the router/handler stack.
     """
     from slowapi.errors import RateLimitExceeded
-    from slowapi.middleware import SlowAPIMiddleware
 
     from hsync_server.error_handlers import register_exception_handlers
+    from hsync_server.middleware import DefaultRateLimitMiddleware
     from hsync_server.rate_limiter import limiter, rate_limit_exceeded_handler
 
     app = FastAPI(title="HSYNC Test")
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-    app.add_middleware(SlowAPIMiddleware)
 
     register_exception_handlers(app)
 
@@ -438,6 +455,17 @@ def test_app() -> Generator[FastAPI]:
 
     app.include_router(test_public_router)
     app.include_router(test_auth_router)
+    app.add_middleware(
+        DefaultRateLimitMiddleware,
+        routes=[
+            route
+            for router in (
+                test_public_router,
+                test_auth_router,
+            )
+            for route in router.routes
+        ],
+    )
 
     yield app
 

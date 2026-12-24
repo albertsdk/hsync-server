@@ -148,10 +148,28 @@ class ForbiddenError(HSyncError):
 
 
 class ConflictError(HSyncError):
-    """The operation conflicts with existing state."""
+    """The operation conflicts with existing state.
+
+    *reason* is a stable slug put in ``details["reason"]``: the web console
+    translates the refusal from it, the English message stays for the CLI.
+    """
 
     error_code = "HSYNC-3004"
     default_message = "Conflict"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        details: dict[str, Any] | None = None,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message, {**(details or {}), **({"reason": reason} if reason else {})})
+
+    @property
+    def reason(self) -> str | None:
+        """The refusal's slug, when the raiser gave one."""
+        return self.details.get("reason")
 
 
 class BucketQuotaExceededError(HSyncError):
@@ -284,3 +302,19 @@ class AuthRateLimitedError(_RetryableAdmissionError):
 
     error_code = "HSYNC-1011"
     default_message = "Too many authentication attempts"
+
+
+class BucketProbeLimitedError(_RetryableAdmissionError):
+    """The account spent its budget of refused bucket names.
+
+    A bucket name is global, so creating one tells the caller whether another
+    account holds it; every other route answers 404 for both cases. Each name
+    refused because it belongs to someone else is charged, and past the budget
+    every creation from the account is refused (a free name included), so the
+    answer no longer says which names exist. Raised by
+    ``hsync_server.api.authz.refuse_bucket_probe`` from
+    ``hsync_server.rate_limiter.bucket_probe_limiter``.
+    """
+
+    error_code = "HSYNC-1012"
+    default_message = "Too many unavailable bucket names"

@@ -33,6 +33,12 @@ from .models import AccountRow, TargetNotFoundError
 __all__ = ["AccountsMixin"]
 
 
+def _refuse_builtin_admin(account_id: str, action: str) -> None:
+    """The built-in admin is what a store is recognised by: it can be disabled, not removed."""
+    if account_id == BUILTIN_ADMIN_ID:
+        raise ConflictError(f"Cannot {action} the built-in admin account.", reason="builtin_admin")
+
+
 class AccountsMixin(AuthStoreBase):
     """Account-related operations (see ``DbMixin`` for the connection)."""
 
@@ -187,7 +193,9 @@ class AccountsMixin(AuthStoreBase):
                         created_at=now,
                     )
             except sqlite3.IntegrityError:
-                raise ConflictError(f"Account name '{name}' already exists.") from None
+                raise ConflictError(
+                    f"Account name '{name}' already exists.", reason="name_taken"
+                ) from None
 
         token = f"{TOKEN_PREFIX}{account_id}_{secret}"
         return account_id, token
@@ -359,17 +367,48 @@ class AccountsMixin(AuthStoreBase):
         """Set status=active (idempotent)."""
         self._set_status(account_id, "active")
 
-    def _assert_not_last_active_admin(self, action: str) -> None:
-        """Raise ConflictError if *action* would leave zero active admins.
+    def set_role(self, account_id: str, role: str, *, force: bool = False) -> None:
+        """Make the account an ``admin`` or a ``client`` (idempotent).
 
-        Must run inside :func:`sqlite_transaction` (race-safe re-check); the
-        raise rolls the transaction back.
+        Demoting refuses to leave no usable admin (unless ``force``). The key
+        is unchanged: the account's sessions follow the new role at once,
+        because every request re-reads it.
         """
-        active_admins = self.conn.execute(
-            "SELECT COUNT(*) FROM clients WHERE role = 'admin' AND status = 'active'"
+        if role not in ("admin", "client"):
+            raise ValueError(f"Invalid role '{role}', must be 'admin' or 'client'.")
+        with self._lock, sqlite_transaction(self.conn):
+            row = self.conn.execute(
+                "SELECT role, status FROM clients WHERE id = ?", (account_id,)
+            ).fetchone()
+            if row is None:
+                raise TargetNotFoundError("Account not found.")
+            if row["role"] == role:
+                return
+            _refuse_builtin_admin(account_id, "demote")
+            if role == "client" and row["status"] == "active" and not force:
+                self._assert_not_last_active_admin("demote", account_id)
+            self.conn.execute("UPDATE clients SET role = ? WHERE id = ?", (role, account_id))
+
+    def _assert_not_last_active_admin(self, action: str, account_id: str) -> None:
+        """Raise ConflictError if *action* on *account_id* would leave no usable admin.
+
+        An admin is usable when it is active and its key has not expired: an
+        expired admin key cannot sign in, so it does not count. Must run inside
+        :func:`sqlite_transaction` (race-safe re-check); the raise rolls the
+        transaction back.
+        """
+        others = self.conn.execute(
+            """
+            SELECT COUNT(*) FROM clients
+            WHERE role = 'admin' AND status = 'active' AND id != ?
+              AND (key_expires_at IS NULL OR key_expires_at > ?)
+            """,
+            (account_id, int(time.time())),
         ).fetchone()[0]
-        if active_admins <= 1:
-            raise ConflictError(f"Cannot {action} the last active admin account.")
+        if others == 0:
+            raise ConflictError(
+                f"Cannot {action} the last active admin account.", reason="last_admin"
+            )
 
     def _set_status(self, account_id: str, status: str, *, force: bool = False) -> None:
         # Read, last-admin check and write share one ``BEGIN IMMEDIATE`` (race-safe
@@ -383,7 +422,7 @@ class AccountsMixin(AuthStoreBase):
             if row["status"] == status:
                 return  # idempotent
             if status == "disabled" and row["role"] == "admin" and not force:
-                self._assert_not_last_active_admin("disable")
+                self._assert_not_last_active_admin("disable", account_id)
             self.conn.execute(
                 "UPDATE clients SET status = ? WHERE id = ?",
                 (status, account_id),
@@ -412,6 +451,7 @@ class AccountsMixin(AuthStoreBase):
             ).fetchone()
             if row is None:
                 raise TargetNotFoundError("Account not found.")
+            _refuse_builtin_admin(account_id, "delete")
 
             owned = self.conn.execute(
                 "SELECT bucket FROM bucket_members WHERE client_id = ? AND role = 'owner'",
@@ -420,11 +460,13 @@ class AccountsMixin(AuthStoreBase):
 
             if owned and not cascade:
                 raise ConflictError(
-                    f"Account owns {len(owned)} bucket(s). Transfer ownership or use cascade=true."
+                    f"Account owns {len(owned)} bucket(s). Transfer ownership or use cascade=true.",
+                    {"owned": len(owned)},
+                    reason="owns_buckets",
                 )
 
             if row["role"] == "admin" and row["status"] == "active" and not force:
-                self._assert_not_last_active_admin("delete")
+                self._assert_not_last_active_admin("delete", account_id)
 
             if cascade:
                 for r in owned:

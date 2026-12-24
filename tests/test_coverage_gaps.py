@@ -204,7 +204,7 @@ class TestDeleteCoverageGaps:
         bucket_path = os.path.join(temp_buckets_dir, "delbackup")
         os.makedirs(bucket_path)
         f = os.path.join(bucket_path, "file.txt")
-        b = os.path.join(bucket_path, "file.txt.backup")
+        b = os.path.join(bucket_path, "file.txt.backup.part.part")
         with open(f, "w") as fh:
             fh.write("content")
         with open(b, "w") as fh:
@@ -281,7 +281,7 @@ class TestDownloadCoverageGaps:
         os.makedirs(bucket_path)
         with open(os.path.join(bucket_path, "f.txt"), "w") as f:
             f.write("current content")
-        with open(os.path.join(bucket_path, "f.txt.backup"), "w") as f:
+        with open(os.path.join(bucket_path, "f.txt.backup.part.part"), "w") as f:
             f.write("backup content")
 
         response = await client.get(
@@ -323,7 +323,7 @@ class TestListCoverageGaps:
         os.makedirs(bucket_path)
         with open(os.path.join(bucket_path, "real.txt"), "w") as f:
             f.write("real")
-        with open(os.path.join(bucket_path, "real.txt.backup"), "w") as f:
+        with open(os.path.join(bucket_path, "real.txt.backup.part.part"), "w") as f:
             f.write("backup")
 
         response = await client.get("/api/v1/buckets/listbackup/files")
@@ -331,7 +331,7 @@ class TestListCoverageGaps:
         data = response.json()
         filenames = [f["filepath"] for f in data]
         assert any("real.txt" in f for f in filenames)
-        assert not any(".backup" in f for f in filenames)
+        assert not any(".backup.part.part" in f for f in filenames)
 
 
 # ---------------------------------------------------------------------------

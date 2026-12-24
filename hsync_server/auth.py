@@ -7,7 +7,9 @@ Authentication and authorization for HSYNC Server.
 Provides:
 - ``AuthContext``: the identity populated on ``request.state`` after verify.
 - ``verify_token``: shared token verification (REST + WS).
-- ``verify_api_key``: FastAPI dependency (Bearer → ``AuthContext``).
+- ``verify_api_key``: FastAPI dependency (Bearer, or the console session
+  cookie when no Bearer is sent → ``AuthContext``).
+- ``verify_session``: web admin console session verification (ADR-0067).
 - ``require_admin``: FastAPI dependency for admin-only endpoints.
 
 Consumers: ``hsync_server.routers`` (auth_router), ``hsync_server.api``
@@ -16,6 +18,7 @@ Consumers: ``hsync_server.routers`` (auth_router), ``hsync_server.api``
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import time
 from collections.abc import Iterable
@@ -25,15 +28,21 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.security.utils import get_authorization_scheme_param
+from hsync_common.protocol.rest import (
+    ADMIN_SESSION_COOKIE,
+    HEADER_ADMIN_BACKGROUND,
+    HEADER_ADMIN_CSRF,
+)
 from loguru import logger as log
 
+from hsync_server.admin_sessions import admin_sessions
 from hsync_server.auth_store import (
     AccountRow,
     AuthStore,
     get_auth_store,
     parse_token,
 )
-from hsync_server.config import get_admin_networks
+from hsync_server.config import get_admin_networks, get_webui_enabled
 from hsync_server.exceptions import (
     AuthRateLimitedError,
     ForbiddenError,
@@ -47,9 +56,11 @@ __all__ = [
     "account_is_live",
     "admin_network_allowed",
     "bearer_credentials",
+    "console_network_allowed",
     "require_admin",
     "session_is_live",
     "verify_api_key",
+    "verify_session",
     "verify_token",
 ]
 
@@ -223,6 +234,32 @@ def admin_network_allowed(address: str) -> bool:
     networks = get_admin_networks()
     if not networks:
         return True
+    return _address_in(address, networks)
+
+
+def console_network_allowed(address: str) -> bool:
+    """True when the web admin console may answer *address* (ADR-0067).
+
+    The console is a page any browser on the network can load, so it is
+    narrower than the token rule: ``HSYNC_ADMIN_ALLOWED_NETWORKS``, or loopback
+    only when that list is empty.
+
+    Consumers: :func:`verify_session`, ``hsync_server.api.admin_session`` (login)
+    and ``hsync_server.webui`` (static assets).
+    """
+    return _address_in(address, get_admin_networks() or _LOOPBACK_NETWORKS)
+
+
+_LOOPBACK_NETWORKS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("::1/128"),
+)
+
+
+def _address_in(
+    address: str, networks: Iterable[ipaddress.IPv4Network | ipaddress.IPv6Network]
+) -> bool:
+    """True when *address* parses and falls inside one of *networks*."""
     try:
         parsed = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
@@ -269,11 +306,9 @@ def verify_api_key(
     defence if the dependency is ever overridden. An invalid token answers 401.
     """
     if token is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        if request.cookies.get(ADMIN_SESSION_COOKIE) is not None:
+            return verify_session(request)
+        raise _not_authenticated()
 
     credentials = token.credentials
     if not credentials:
@@ -293,6 +328,69 @@ def verify_api_key(
     store.touch_last_used(ctx.id)
 
     return ctx
+
+
+def _not_authenticated() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def verify_session(request: Request) -> AuthContext:
+    """FastAPI dependency: console session cookie → ``AuthContext`` (ADR-0067).
+
+    The session only proves the browser logged in; the account behind it is
+    re-read on every request, so a disabled, rotated, expired or demoted admin
+    loses its sessions at once, as it loses its tokens. A state-changing method
+    must echo the session's CSRF token, and a request carrying
+    ``HEADER_ADMIN_BACKGROUND`` leaves the idle deadline where it was. A
+    missing, expired or orphaned session
+    answers 401; the wrong network or a bad CSRF token answers 403.
+
+    Consumers: :func:`verify_api_key` (cookie fallback) and
+    ``hsync_server.api.admin_session``.
+    """
+    session_id = request.cookies.get(ADMIN_SESSION_COOKIE)
+    if not get_webui_enabled() or not session_id:
+        raise _not_authenticated()
+    address = get_request_address(request)
+    if not console_network_allowed(address):
+        log.warning(f"[SECURITY] Console session refused from {address}")
+        raise ForbiddenError
+    # A refresh the page sent on its own is not the operator's activity.
+    background = request.headers.get(HEADER_ADMIN_BACKGROUND) == "1"
+    session = admin_sessions.lookup(session_id, touch=not background)
+    if session is None:
+        raise _not_authenticated()
+    store = get_auth_store()
+    account = store.get_account(session.account_id)
+    if (
+        account is None
+        or account.role != "admin"
+        or not account_is_live(account, session.key_generation)
+    ):
+        admin_sessions.revoke(session_id)
+        raise _not_authenticated()
+    if request.method not in _SAFE_METHODS and not hmac.compare_digest(
+        request.headers.get(HEADER_ADMIN_CSRF, ""), session.csrf_token
+    ):
+        log.warning(f"[SECURITY] Console request without a valid CSRF token from {address}")
+        raise ForbiddenError
+    ctx = AuthContext(
+        id=account.id,
+        name=account.name,
+        role=account.role,
+        key_generation=account.key_generation,
+    )
+    request.state.auth = ctx
+    request.state.admin_session = session
+    store.touch_last_used(ctx.id)
+    return ctx
+
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def require_admin(

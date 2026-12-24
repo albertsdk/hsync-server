@@ -90,10 +90,12 @@ class BucketsMixin(AuthStoreBase):
 
     @staticmethod
     def _purge_bucket_state(bucket: str) -> None:
-        """Drop *bucket*'s versions, tombstones and rename journal."""
+        """Drop *bucket*'s versions, tombstones, rename journal and preserved history."""
+        from hsync_server import history
         from hsync_server.bucket_state import purge_bucket_state
 
         purge_bucket_state(bucket)
+        history.purge_bucket(bucket)
 
     @staticmethod
     def _delete_bucket_fs(bucket: str) -> None:
@@ -106,17 +108,24 @@ class BucketsMixin(AuthStoreBase):
         if bucket_dir.exists():
             rmtree(bucket_dir)
 
-    def delete_bucket_db(self, bucket: str) -> None:
-        """Delete *bucket*'s membership and sync state, not its directory.
+    def delete_bucket(self, bucket: str) -> bool:
+        """Delete everything the server keeps for *bucket* (admin only, checked by caller).
 
-        Used to clean up "ghost" buckets: membership/versions rows that remain
-        while the bucket directory no longer exists on disk.
+        Membership rows, sync state, preserved history and the directory go
+        together, so a bucket missing on disk (a "ghost") is deleted like any
+        other. Returns ``False`` when the server knows nothing of *bucket*: no
+        membership row and no directory.
         """
-        with self._lock, sqlite_transaction(self.conn):
-            self._delete_bucket_db(bucket)
-        self._purge_bucket_state(bucket)
+        from hsync_server.config import get_buckets_path
 
-    def delete_bucket(self, bucket: str) -> None:
-        """Delete a bucket: DB rows + FS directory (admin only, checked by caller)."""
-        self.delete_bucket_db(bucket)
+        on_disk = (Path(get_buckets_path()) / bucket).is_dir()
+        with self._lock, sqlite_transaction(self.conn):
+            known = self.conn.execute(
+                "SELECT 1 FROM bucket_members WHERE bucket = ? LIMIT 1", (bucket,)
+            ).fetchone()
+            self._delete_bucket_db(bucket)
+        if known is None and not on_disk:
+            return False
+        self._purge_bucket_state(bucket)
         self._delete_bucket_fs(bucket)
+        return True

@@ -54,13 +54,18 @@ from server_process import (
 _PRECOMPRESSED_SUFFIX = ".zip"  # skips the server's zstd path (should_compress)
 
 
-def _upload(client: httpx.Client, bucket: str, name: str, content: bytes, cid: str) -> None:
-    """Upload one file through the public multipart endpoint."""
+def _upload(client: httpx.Client, bucket: str, rel: str, content: bytes, cid: str) -> None:
+    """Upload one file through the public multipart endpoint.
+
+    The wire carries the directory in ``path`` and a bare filename in the part:
+    a filename containing ``/`` is refused.
+    """
+    path, _, name = rel.rpartition("/")
     response = client.post(
         f"/api/v1/buckets/{bucket}/files",
         data={
             "cid": cid,
-            "path": "",
+            "path": path,
             "sha256sum": hashlib.sha256(content).hexdigest(),
             "permissions": "644",
             "offset": "0",

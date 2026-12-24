@@ -104,6 +104,25 @@ Compose and `./docker.sh shell`, then `python -m hsync_server admin …` inside,
 started by `docker.sh` — see
 [Roles and Permissions](roles-and-permissions.md).
 
+## Open the web admin console
+
+The image ships the [web admin console](web-console.md) under `/admin/`. It
+answers only to the networks in `HSYNC_ADMIN_ALLOWED_NETWORKS`, or to loopback
+when that list is empty, and inside the container your browser is not
+loopback: a request to the published port reaches the server from the Docker
+network's gateway. List that gateway, and any LAN you administer from:
+
+```bash
+GATEWAY="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q server)")"
+echo "HSYNC_ADMIN_ALLOWED_NETWORKS=${GATEWAY}/32" >> .env
+docker compose up -d --wait
+```
+
+Then open `https://localhost:9753/admin/` on the Docker host and sign in with
+the admin token. From another machine, add its network to the same list
+(comma-separated), or forward the port over SSH. The list bounds admin tokens
+too: an admin token sent from any other address is refused.
+
 ## Manage and update
 
 ```bash
