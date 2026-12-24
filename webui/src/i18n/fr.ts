@@ -291,6 +291,8 @@ export const fr: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Taille totale des buckets d'un compte (0 = illimité).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Conservation des marqueurs de suppression",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Jours pendant lesquels le marqueur d'un fichier supprimé est conservé, pour que chaque client apprenne la suppression (0 = toujours).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Durée des versions conservées",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Jours pendant lesquels le contenu des fichiers écrasés et supprimés est conservé, afin de pouvoir le restaurer (0 = ne rien conserver et supprimer l’existant).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Fichier le plus gros",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Plus gros fichier qu'un client peut envoyer (0 = illimité).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Requête la plus grosse",

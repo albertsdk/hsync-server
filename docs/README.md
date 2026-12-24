@@ -121,6 +121,7 @@ always wins over it.
 | `HSYNC_WS_MAX_CONNECTIONS` | `1000` | Maximum total WebSocket connections |
 | `HSYNC_WS_MAX_CONNECTIONS_PER_IP` | `10` | Maximum WebSocket connections per client network (IPv4 address or IPv6 `/64`). The same two caps also bound handshakes still authenticating (close `1013`) |
 | `HSYNC_TOMBSTONE_TTL_DAYS` | `90` | Deletion marker retention (days; `0` = forever). Markers only; not a recycle bin |
+| `HSYNC_HISTORY_RETENTION_DAYS` | `7` | Days the content of replaced and deleted files is kept for a restore (`0` = keep none, and remove what is stored). See [Preserved versions](operations.md#preserved-versions-history) |
 | `HSYNC_SSL_ENABLED` | `false` (app default) | Enable HTTPS/WSS with auto-generated self-signed certs. The shipped `dev.env.example` and `prod.env.example` set it to `true` |
 | `HSYNC_SSL_CERTFILE` | — | Custom SSL certificate path (auto-generated if not set) |
 | `HSYNC_SSL_KEYFILE` | — | Custom SSL private key path (auto-generated if not set) |

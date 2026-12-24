@@ -291,6 +291,8 @@ export const nl: Dictionary = {
   "setting.HSYNC_MAX_STORAGE_PER_ACCOUNT.help": "Totale grootte van de buckets van één account (0 = onbeperkt).",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS": "Bewaartermijn van verwijdermarkeringen",
   "setting.HSYNC_TOMBSTONE_TTL_DAYS.help": "Dagen dat de markering van een verwijderd bestand wordt bewaard, zodat elke client van de verwijdering hoort (0 = altijd).",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS": "Bewaartermijn van versies",
+  "setting.HSYNC_HISTORY_RETENTION_DAYS.help": "Dagen dat de inhoud van overschreven en verwijderde bestanden wordt bewaard, zodat die kan worden hersteld (0 = niets bewaren en het opgeslagene verwijderen).",
   "setting.HSYNC_MAX_UPLOAD_SIZE": "Grootste bestand",
   "setting.HSYNC_MAX_UPLOAD_SIZE.help": "Grootste bestand dat een client mag uploaden (0 = onbeperkt).",
   "setting.HSYNC_MAX_REQUEST_BODY_SIZE": "Grootste verzoek",

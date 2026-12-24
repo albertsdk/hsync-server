@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from hsync_common.constants import DELTA_TOKEN_TTL, SERVER_DEFAULT_PORT
-from hsync_common.defaults import MIN_FREE_DISK_SPACE_DEFAULT
+from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT, MIN_FREE_DISK_SPACE_DEFAULT
 from hsync_common.env import load_env_file as _load_env_file
 from hsync_common.format import parse_size
 from hsync_common.models.folder import (
@@ -428,6 +428,13 @@ class Settings(BaseSettings):
         default=TOMBSTONE_TTL_DAYS_DEFAULT,
         ge=0,
         description="Days to retain deletion markers before garbage collection (0 = forever)",
+    )
+
+    # History store (ADR-0057)
+    history_retention_days: int = Field(
+        default=HISTORY_RETENTION_DAYS_DEFAULT,
+        ge=0,
+        description="Days to keep replaced and deleted file contents (0 = keep none)",
     )
 
     # API Documentation
@@ -987,3 +994,8 @@ def get_update_check() -> bool:
 def get_tombstone_ttl_days() -> int:
     """Get tombstone retention window in days from environment (late binding)."""
     return get_settings().tombstone_ttl_days
+
+
+def get_history_retention_days() -> int:
+    """Get the preserved-versions window in days; ``0`` disables the store (late binding)."""
+    return get_settings().history_retention_days
