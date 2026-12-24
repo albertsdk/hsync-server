@@ -40,12 +40,23 @@ hub, from a NAS on a small LAN to a VPS serving several offices.
 | 🔄 | **Real-time by default** | Connected clients get a WebSocket event as soon as a bucket changes. |
 | 📂 | **Plain storage** | A bucket is a directory: files keep their format and your usual backup tools work unchanged. |
 | 👥 | **Accounts and roles** | `admin` server-wide, `owner` and `member` per bucket, with per-account tokens you can rotate, expire, or disable. |
+| 🖥️ | **Web admin console** | Manage accounts, buckets, versions, connections and settings from a browser, in eleven languages. |
 | 🕰️ | **Version history** | Overwritten and deleted files are kept as snapshots you can inspect, restore, or prune with `hsync-server admin history`. |
 | 🪦 | **No resurrected files** | Deletion tombstones stop a device that was offline from bringing a deleted file back. |
 | 🚀 | **Efficient transfers** | rsync-style delta transfer, zstd compression, and resumable uploads. |
 | 🛡️ | **Guard rails** | SHA-256 verification, upload size limits, per-account storage quotas, and per-IP rate limiting. |
 | 🔐 | **HTTPS you control** | Built-in TLS with a certificate clients pin by fingerprint, or TLS at your reverse proxy. The server binds to loopback until you choose to expose it. |
 | 📊 | **Observable** | Prometheus metrics and structured logs. No telemetry. |
+
+## Web admin console
+
+The server includes an [admin console](docs/web-console.md) at `/admin/`, on by
+default and reachable only from the server itself until you list your admin
+networks.
+
+<p align="center">
+  <a href="docs/web-console.md"><img src="docs/assets/screens/01-console-dashboard.png" alt="Web admin console dashboard: alerts, counters for accounts, buckets, connections and free disk, and charts of the last hour" width="800"></a>
+</p>
 
 ## Getting started
 
@@ -139,6 +150,7 @@ complete list with defaults. Clients authenticate with per-account tokens
 | -------- | -------------- |
 | [Documentation Index](docs/README.md) | System requirements, environment variables |
 | [Getting Started](docs/getting-started.md) | Chooser for the install methods and first connection |
+| [Web Admin Console](docs/web-console.md) | Administer the server from a browser |
 | [Roles and Permissions](docs/roles-and-permissions.md) | Accounts, roles, keys and the admin CLI |
 | [Deployment Guide](docs/deployment.md) | Production setup on the Internet |
 | [Reverse Proxy](docs/reverse-proxy.md) | nginx and Traefik examples |

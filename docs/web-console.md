@@ -5,6 +5,8 @@ their members, version history, live connections, maintenance and the audit
 log, with a dashboard of what needs attention. The console is part of
 the server and is on by default; it uses the same admin API as the CLI.
 
+<img src="assets/screens/01-console-dashboard.png" alt="Console dashboard: an alert for a key about to expire, counters for accounts, buckets, connections and free disk, charts of the last hour, the TLS certificate and the Updates panel" width="800">
+
 ## Open the console
 
 The console lives under `/admin/` on the server's own address. It answers only
@@ -60,6 +62,31 @@ answers with a session cookie that JavaScript cannot read.
 | **Audit log** | Every change made through the admin API, by whom, from where and with what result, with what the request asked (a preview or a deletion, the settings changed, the target account), never a secret. |
 | **Settings** | Every server setting, one section per page (network, security, TLS, storage, transfers, rate limits, WebSocket, logging, development; also reachable from the search, Ctrl K). Each setting shows a label and help in your language, with its `HSYNC_*` variable underneath. The filter and "only changed" search every section. Change the editable settings and save them together; see [Change settings](#change-settings). The TLS section also shows the certificate clients pin (fingerprint and expiry). Secrets are never shown. |
 
+### Find your way
+
+To jump anywhere, press **Ctrl+K** (**⌘K** on a Mac) or click **Search** at the
+top of the sidebar, then type part of a page, account or bucket name: arrows
+move through the results, Enter opens one, Escape closes the search. An account
+opens the account list filtered to its name, a bucket opens its detail page.
+
+The theme (system, light, dark) and the language are under the sidebar and are
+kept in the browser. The console speaks the languages of the whole platform:
+Chinese (Simplified), Dutch, English, French, German, Italian, Japanese, Polish,
+Portuguese (Brazil), Russian and Spanish; on the first visit it follows the
+browser's language, or English.
+
+Destructive actions ask for confirmation, and deleting a bucket or an account
+asks you to type its name. Every change made through the console is recorded in
+the server's admin audit trail, attributed to your account
+([API Reference → Operator views](api.md#operator-views-and-maintenance)).
+
+Refusals appear in your language; one the console has no text for shows the
+server's English message.
+
+### Accounts and keys
+
+<img src="assets/screens/02-console-accounts.png" alt="Accounts page: name, role, status, key prefix, expiry and last use of each account, with buttons to rotate the key, change the role, set the expiry, disable and delete" width="800">
+
 The account you are signed in with cannot rotate its own key, change its role,
 be disabled or be deleted from the console, since each would end the session:
 use another admin account or the CLI. The built-in admin can be disabled, not
@@ -76,29 +103,37 @@ key the expiry you choose in the dialog, which starts from keeping the current
 one; when the current key has already expired, the dialog asks you to choose,
 so a rotation never lifts an expiry unless you pick **never**.
 
-A bucket **missing on disk** (its directory is gone but the server still holds
-its memberships or versions) can only be deleted: its members and preserved
-versions are listed, but a version cannot be restored without the directory.
-Deleting any bucket removes its files, memberships, sync state and preserved
-versions.
+### Buckets and preserved versions
 
-Refusals appear in your language; one the console has no text for shows the
-server's English message.
+<img src="assets/screens/03-console-bucket.png" alt="Page of the documents bucket: its owner and members, and the version history with a Restore button for each overwritten or deleted file" width="800">
 
-A maintenance preview belongs to the criteria it ran with: changing the age, the
-size budget or the bucket discards it, so a deletion always runs with the
-criteria you saw. It selects again when it runs: an item that has aged past the
-limit since the preview is deleted too, and the result reports the final count.
 Restoring a version puts it back at its path as a new change that clients sync;
 if a file is there now, the restore is refused unless you choose to replace it,
 and the replaced content is preserved first. For a version that was overwritten,
 replacing is preselected, since its path holds the newer file; after a refusal
 because the path is taken, it is selected for the next attempt.
 
+A bucket **missing on disk** (its directory is gone but the server still holds
+its memberships or versions) can only be deleted: its members and preserved
+versions are listed, but a version cannot be restored without the directory.
+Deleting any bucket removes its files, memberships, sync state and preserved
+versions.
+
+### Maintenance
+
+<img src="assets/screens/04-console-maintenance.png" alt="Maintenance page: the preview of the conflict copies older than 30 days lists two files, above the button that deletes them" width="800">
+
+A maintenance preview belongs to the criteria it ran with: changing the age, the
+size budget or the bucket discards it, so a deletion always runs with the
+criteria you saw. It selects again when it runs: an item that has aged past the
+limit since the preview is deleted too, and the result reports the final count.
+
 The console does not rotate the TLS certificate: use
 `hsync-server admin tls rotate`.
 
 ## Change settings
+
+<img src="assets/screens/05-console-settings.png" alt="Settings page, Logging section: a setting set in the environment, one with an unsaved change, one that only the environment can change, and the bar with Discard and Save changes" width="800">
 
 Edit a setting, then choose **Save changes** in the bar that appears: all the
 edits are saved together, or none if one is not valid (its message appears next
@@ -110,6 +145,7 @@ asks before leaving or reloading the console, from whichever page.
 
 | Badge | Meaning |
 | --- | --- |
+| **Unsaved** | Edited here and not saved yet; **Undo** drops the edit. |
 | **Changed** | Saved from the console. |
 | **Set in the environment** (variable icon) | Where the value comes from: the environment or the env-file sets it, and wins over the console. Change it there and restart the server. |
 | **Environment only** (lock icon) | What the setting is: critical (admin key and networks, the admin and failed-sign-in rate limits, trusted proxies, bind address and port, cleartext, paths, TLS, the console itself, log file), so the console never changes it. Change it in the env-file and restart. A critical setting the environment sets shows both badges. |
@@ -123,22 +159,6 @@ The changes are stored in `<state_dir>/settings.json`
 (`/var/lib/hsync-server/state/settings.json` for a package install), readable by
 the server's user only. Delete the file and restart to return every setting to
 the env-file and the defaults.
-
-Destructive actions ask for confirmation, and deleting a bucket or an account
-asks you to type its name. Every change made through the console is recorded in
-the server's admin audit trail, attributed to your account
-([API Reference → Operator views](api.md#operator-views-and-maintenance)).
-
-To jump anywhere, press **Ctrl+K** (**⌘K** on a Mac) or click **Search** at the
-top of the sidebar, then type part of a page, account or bucket name: arrows
-move through the results, Enter opens one, Escape closes the search. An account
-opens the account list filtered to its name, a bucket opens its detail page.
-
-The theme (system, light, dark) and the language are under the sidebar and are
-kept in the browser. The console speaks the languages of the whole platform:
-Chinese (Simplified), Dutch, English, French, German, Italian, Japanese, Polish,
-Portuguese (Brazil), Russian and Spanish; on the first visit it follows the
-browser's language, or English.
 
 ## Release check
 
