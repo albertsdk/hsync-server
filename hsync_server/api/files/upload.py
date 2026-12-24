@@ -483,7 +483,7 @@ async def _arbitrate_publish_upload(
     """Arbitrate the incoming upload against the stored version and publish it.
 
     Runs the whole critical section under the per-path lock (read store → decide →
-    write file → record, ADR-0022 §3.4.6), so two concurrent uploads for one path
+    write file → record, ADR-0022 §4), so two concurrent uploads for one path
     are ordered. Returns ``(src, resolution, result, early_response)``;
     ``early_response`` is a 409 when the destination changed under the upload. A
     lost arbitration raises. The storage quota is checked here, once the outcome
