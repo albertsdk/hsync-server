@@ -25,7 +25,6 @@ from hsync_common.models.arbitration import (
     ArbitrationResult,
     conflicted_copy_name,
 )
-from hsync_common.time_utils import conflict_timestamp
 
 from hsync_server.exceptions import ConflictLostError, SupersededError
 from hsync_server.storage_quota import existing_size
@@ -67,7 +66,7 @@ def plan_conflict_rejection(
             discard_backup=has_backup,
         )
     if result.outcome is ArbitrationOutcome.conflict_lost:
-        conflicted = conflicted_copy_name(final_path, result.loser_cid, conflict_timestamp())
+        conflicted = conflicted_copy_name(final_path, result.loser_cid)
         return ConflictRejection(
             error=ConflictLostError(
                 message=f"{kind} lost a conflict tie-break; content preserved as conflicted copy",

@@ -13,7 +13,6 @@ from hsync_server.rate_limiter import (
     RATE_LIMIT_DOWNLOAD,
     RATE_LIMIT_UPLOAD,
     AuthAttemptLimiter,
-    client_budget_key,
     get_client_ip,
     limiter,
     rate_limit_exceeded_handler,
@@ -156,34 +155,11 @@ class TestResolveClientIp:
 
 
 class TestClientBudgetKey:
-    """IPv6 budgets are charged per /64: one subscriber holds 2**64 addresses."""
-
-    def test_ipv4_is_keyed_per_address(self):
-        assert client_budget_key("203.0.113.7") == "203.0.113.7"
-
-    def test_ipv6_addresses_of_one_slash64_share_a_key(self):
-        a = client_budget_key("2001:db8:1:2::1")
-        b = client_budget_key("2001:db8:1:2:ffff:ffff:ffff:ffff")
-        assert a == b == "2001:db8:1:2::/64"
-        assert client_budget_key("2001:db8:1:3::1") != a
+    """IPv6 budgets are charged per /64 (``hsync_common.net.source_budget_key``)."""
 
     def test_resolved_ipv6_peer_uses_the_network_key(self, monkeypatch):
         monkeypatch.setattr(TRUSTED_PROXIES_ATTR, frozenset())
         assert resolve_client_ip("2001:db8::abcd", None) == "2001:db8::/64"
-
-    def test_non_ip_passes_through(self):
-        assert client_budget_key("unknown") == "unknown"
-
-    def test_the_memoized_keys_are_bounded(self):
-        """Many distinct addresses only evict: the cache cannot grow without bound."""
-        client_budget_key.cache_clear()
-        for i in range(5000):
-            client_budget_key(f"10.{i // 65536}.{(i // 256) % 256}.{i % 256}")
-
-        info = client_budget_key.cache_info()
-        assert info.maxsize == 4096
-        assert info.currsize == 4096
-        assert client_budget_key("2001:db8:1:2::9") == "2001:db8:1:2::/64"
 
 
 class TestAuthAttemptLimiter:

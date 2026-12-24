@@ -119,7 +119,7 @@ def verify_token(
 
     Raises ``InvalidApiKeyError`` on any failure. The account row is read on
     every call, so status, generation and expiry are always current.
-    ``client_key`` (``rate_limiter.client_budget_key``) is charged for every
+    ``client_key`` (``hsync_common.net.source_budget_key``) is charged for every
     malformed token, unknown account or wrong secret; once it has spent that
     budget its failures raise ``AuthRateLimitedError`` instead. A valid token is
     never charged and never refused, so a client sharing its network with a

@@ -28,8 +28,9 @@ from hsync_common.models.folder import (
     state_db_override,
 )
 from hsync_common.models.tombstone import TOMBSTONE_TTL_DAYS_DEFAULT
+from hsync_common.text import split_csv
 from limits import parse_many
-from pydantic import Field, SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -163,6 +164,8 @@ class Settings(BaseSettings):
         env_prefix=ENV_PREFIX,
         env_file_encoding="utf-8",
         populate_by_name=True,
+        # The input of a rejected admin key is the key itself.
+        hide_input_in_errors=True,
     )
 
     @classmethod
@@ -525,7 +528,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_admin_allowed_networks(cls, v: str) -> str:
         """Every entry must be an IP network, so a typo never opens the API."""
-        for item in _csv(v):
+        for item in split_csv(v):
             try:
                 ipaddress.ip_network(item, strict=False)
             except ValueError as exc:
@@ -614,27 +617,23 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a list."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return split_csv(self.cors_origins)
 
     @property
     def trusted_proxies_set(self) -> frozenset[str]:
         """Parse comma-separated trusted reverse-proxy IPs into a set."""
-        return frozenset(_csv(self.trusted_proxies))
+        return frozenset(split_csv(self.trusted_proxies))
 
     @property
     def admin_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
         """Parsed ``admin_allowed_networks`` (empty tuple = no restriction)."""
         return tuple(
-            ipaddress.ip_network(item, strict=False) for item in _csv(self.admin_allowed_networks)
+            ipaddress.ip_network(item, strict=False)
+            for item in split_csv(self.admin_allowed_networks)
         )
 
 
 _RATE_RE = re.compile(r"^\d+/(second|minute|hour|day)$")
-
-
-def _csv(value: str) -> list[str]:
-    """Non-empty, stripped items of a comma-separated setting."""
-    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def _size_setting(name: str, v: object, empty_default: int) -> int:
@@ -686,6 +685,23 @@ def get_settings() -> Settings:
     # variables by pydantic-settings; the static checker cannot see this,
     # hence the explicit ignore for the "missing argument" false positive.
     return Settings()  # type: ignore[call-arg]
+
+
+def describe_settings_error(exc: ValidationError) -> str | None:
+    """Describe invalid ``HSYNC_*`` variables for the operator, without their values.
+
+    Returns:
+        One ``;``-separated reason per invalid setting, or ``None`` when *exc*
+        comes from another model.
+    """
+    if exc.title != Settings.__name__:
+        return None
+    reasons = []
+    for error in exc.errors(include_url=False, include_context=False, include_input=False):
+        reason = error["msg"].removeprefix("Value error, ")
+        variable = f"HSYNC_{'_'.join(map(str, error['loc'])).upper()}"
+        reasons.append(reason if variable in reason else f"{variable}: {reason}")
+    return "; ".join(reasons)
 
 
 # =============================================================================

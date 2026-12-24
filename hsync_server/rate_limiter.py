@@ -30,12 +30,12 @@ Examples: "100/minute", "1000/hour", "10/second"
 import ipaddress
 import re
 import threading
-from functools import lru_cache
 
 from fastapi import Request
-from hsync_common.net import normalize_peer_ip
+from hsync_common.net import normalize_peer_ip, source_budget_key
 from hsync_common.ratelimit import TokenBucket as _SharedTokenBucket
 from hsync_common.ratelimit import TokenBucketLimiter
+from hsync_common.text import split_csv
 from loguru import logger as log
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -87,7 +87,7 @@ def _rightmost_untrusted_hop(forwarded_for: str, trusted: frozenset[str]) -> str
     verbatim by ``$proxy_add_x_forwarded_for``). A malformed chain is ignored
     entirely rather than used as a rate-limit key.
     """
-    hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
+    hops = split_csv(forwarded_for)
     for hop in reversed(hops):
         if hop in trusted:
             continue
@@ -97,37 +97,6 @@ def _rightmost_untrusted_hop(forwarded_for: str, trusted: frozenset[str]) -> str
             return None
         return hop
     return None
-
-
-# An IPv6 end site is normally delegated at least a /64, so one subscriber can
-# rotate through 2**64 source addresses. Per-address budgets would then never
-# bind; the /64 is the smallest unit an attacker cannot multiply for free.
-IPV6_BUDGET_PREFIX = 64
-
-
-# Distinct client addresses whose budget key is remembered. The key is a pure
-# function of the address, and parsing it with ``ipaddress`` was the dearest
-# step of the per-request gate (~5 µs IPv4, ~30 µs IPv6); a scan from more
-# addresses than this only evicts, it cannot grow the cache.
-_BUDGET_KEY_CACHE_SIZE = 4096
-
-
-@lru_cache(maxsize=_BUDGET_KEY_CACHE_SIZE)
-def client_budget_key(address: str) -> str:
-    """The key per-client budgets are charged to: the address, or its IPv6 /64.
-
-    IPv4 (including an IPv4-mapped IPv6 peer, normalized first) is keyed per
-    address; IPv6 per /64 network. A value that is not an IP (``"unknown"``, a
-    test hostname) passes through unchanged.
-    """
-    normalized = normalize_peer_ip(address)
-    try:
-        parsed = ipaddress.ip_address(normalized.split("%", 1)[0])
-    except ValueError:
-        return normalized
-    if parsed.version == 6:
-        return str(ipaddress.ip_network(f"{parsed}/{IPV6_BUDGET_PREFIX}", strict=False))
-    return normalized
 
 
 def resolve_client_address(peer: str | None, forwarded_for: str | None) -> str:
@@ -149,11 +118,11 @@ def resolve_client_address(peer: str | None, forwarded_for: str | None) -> str:
 def resolve_client_ip(peer: str | None, forwarded_for: str | None) -> str:
     """The budget key of a client when there is no Starlette ``Request`` (WebSocket).
 
-    :func:`resolve_client_address` mapped through :func:`client_budget_key`, so
+    :func:`resolve_client_address` mapped through :func:`hsync_common.net.source_budget_key`, so
     every per-client budget (rate limits, WebSocket and in-flight slots, token
     verifications) charges an IPv6 /64 as one client.
     """
-    return client_budget_key(resolve_client_address(peer, forwarded_for))
+    return source_budget_key(resolve_client_address(peer, forwarded_for))
 
 
 def get_request_address(request: Request) -> str:
@@ -177,10 +146,10 @@ def get_client_ip(request: Request) -> str:
         request: The incoming FastAPI request.
 
     Returns:
-        The client's budget key (:func:`client_budget_key`): the IPv4 address
+        The client's budget key (:func:`hsync_common.net.source_budget_key`): the IPv4 address
         or the IPv6 /64 network.
     """
-    return client_budget_key(get_request_address(request))
+    return source_budget_key(get_request_address(request))
 
 
 limiter = Limiter(
@@ -401,7 +370,7 @@ class AuthAttemptLimiter:
 
 
 def _ipv6_aggregate_key(key: str) -> str | None:
-    """The IPv6 /48 a ``client_budget_key`` belongs to (None for IPv4 or non-IP keys)."""
+    """The IPv6 /48 a ``source_budget_key`` belongs to (None for IPv4 or non-IP keys)."""
     try:
         network = ipaddress.ip_network(key, strict=False)
     except ValueError:
