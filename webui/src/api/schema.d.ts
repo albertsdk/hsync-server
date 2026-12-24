@@ -494,7 +494,12 @@ export interface paths {
          * Create Bucket
          * @description Create a new bucket. The creator becomes the owner.
          *
-         *     Returns 409 if the bucket name is already taken (directory exists).
+         *     Returns 409 if the bucket name is already taken: ``bucket_exists`` when the
+         *     caller may use the bucket, ``bucket_unavailable`` when another account
+         *     holds it. The latter is charged to the account's
+         *     ``HSYNC_RATE_LIMIT_BUCKET_PROBE`` budget; once it is spent every creation
+         *     answers 429 until it refills, so the answers stop telling taken names from
+         *     free ones.
          *     Returns 403 if the caller already owns ``max_buckets_per_account`` buckets
          *     (per-account bucket quota; the upload that would create a bucket enforces
          *     the same cap).
