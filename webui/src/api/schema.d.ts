@@ -1366,7 +1366,10 @@ export interface components {
         };
         /** Body_delta_apply_api_v1_buckets__bucket__files_delta_apply_post */
         Body_delta_apply_api_v1_buckets__bucket__files_delta_apply_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Metadata */
             metadata: string;
@@ -1392,7 +1395,10 @@ export interface components {
              * @default
              */
             ctime?: string;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Mtime

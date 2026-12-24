@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The request-id, version and rate-limit middlewares are pure ASGI: light requests are 7–25% faster.
 - `POST /buckets` answers `409` with `reason` `bucket_exists` for a bucket the caller may use and `bucket_unavailable` for one another account holds.
 - The client budget key is memoized: the per-request rate-limit gate no longer parses the address each time.
+- Dependencies: fastapi 0.168, uvicorn 0.58 and python-multipart 0.0.37, which parses hostile multipart bodies faster and refuses malformed ones. The access log shows the request path as the client sent it (`%2F` stays encoded).
 
 ### Removed
 
