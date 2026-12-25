@@ -322,6 +322,8 @@ export const ru: Dictionary = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "Запросы на скачивание с одного адреса клиента.",
   "setting.HSYNC_RATE_LIMIT_DELTA": "Дельта-передача",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "Запросы дельта-передачи с одного адреса клиента.",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "Ранняя передача",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "Запросы, отправляющие файл ещё во время записи, с одного адреса клиента.",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "Запросы администрирования",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "Запросы с одного адреса клиента к каждой конечной точке администрирования, включая эту консоль.",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "Сообщения WebSocket",

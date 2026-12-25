@@ -135,6 +135,7 @@ always wins over it.
 | `HSYNC_DELTA_ENABLED` | `true` | Enable rsync-style delta transfer endpoints |
 | `HSYNC_DELTA_TOKEN_TTL` | `300` | Seconds a literal-payload download token stays valid |
 | `HSYNC_RATE_LIMIT_DELTA` | `100/minute` | Rate limit for delta transfer endpoints |
+| `HSYNC_RATE_LIMIT_STREAM` | `1200/minute` | Rate limit for early-transfer session endpoints (each request carries up to 16 MiB) |
 | `HSYNC_RELOAD` | `false` | Enable uvicorn auto-reload (development only) |
 | `HSYNC_ENABLE_DOCS` | `false` (app default) | Expose `/docs` (Swagger UI) and `/redoc`. Set it to `true` in your env-file to browse the API interactively (`prod.env.example` leaves it off) |
 | `HSYNC_WEBUI_ENABLED` | `true` | Serve the web admin console under `/admin/` and its session endpoints. It answers only to `HSYNC_ADMIN_ALLOWED_NETWORKS`, or to loopback when that list is empty |

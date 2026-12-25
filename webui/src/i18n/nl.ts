@@ -322,6 +322,8 @@ export const nl: Dictionary = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "Downloadverzoeken per clientadres.",
   "setting.HSYNC_RATE_LIMIT_DELTA": "Delta-overdrachten",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "Delta-overdrachtsverzoeken per clientadres.",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "Vroege overdracht",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "Verzoeken die een bestand verzenden terwijl het nog wordt geschreven, per clientadres.",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "Beheerverzoeken",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "Verzoeken per clientadres aan elk beheer-endpoint, deze console inbegrepen.",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "WebSocket-berichten",

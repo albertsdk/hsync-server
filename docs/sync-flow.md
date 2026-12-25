@@ -165,12 +165,14 @@ sequenceDiagram
    `status` field is `"resumable"` (with the byte `offset` already received),
    `"new"` when no usable partial exists (`offset`: 0), or `"complete"` when the
    file already exists with the same checksum.
-2. **During upload**, the server writes incoming bytes to a partial file
-   (`.part` suffix) next to the target path, so a dropped connection keeps the
-   received bytes.
+2. **During upload**, the server writes the incoming bytes to a hidden staging
+   file in the bucket. When the connection drops, what arrived becomes the
+   partial file (`.part` suffix) next to the target path. Uploads below 1 MiB and
+   compressed ones are not kept: they are sent again.
 3. **On completion**, the partial file is atomically renamed to the target
    filename.
-4. **Cleanup**: a partial file survives a server restart. One at or beyond the
+4. **Cleanup**: a partial file survives a server restart; an upload still running
+   when the server process is killed does not. One at or beyond the
    expected size is discarded when the client probes the upload status.
 
 ### Resumable vs. restart

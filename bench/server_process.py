@@ -86,6 +86,7 @@ def start_server(
             "HSYNC_RATE_LIMIT_UPLOAD": "1000000/minute",
             "HSYNC_RATE_LIMIT_DOWNLOAD": "1000000/minute",
             "HSYNC_RATE_LIMIT_DELTA": "1000000/minute",
+            "HSYNC_RATE_LIMIT_STREAM": "1000000/minute",
             "HSYNC_RATE_LIMIT_WEBSOCKET": "1000000/minute",
             "HSYNC_RATE_LIMIT_WS_MESSAGES": "1000000/second",
             "HSYNC_MIN_FREE_DISK_SPACE": "0",

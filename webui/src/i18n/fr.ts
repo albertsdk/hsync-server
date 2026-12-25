@@ -322,6 +322,8 @@ export const fr: Dictionary = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "Requêtes de téléchargement par adresse client.",
   "setting.HSYNC_RATE_LIMIT_DELTA": "Transferts delta",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "Requêtes de transfert delta par adresse client.",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "Transfert anticipé",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "Requêtes qui envoient un fichier pendant son écriture, par adresse client.",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "Requêtes d'administration",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "Requêtes par adresse client vers chaque point d'accès d'administration, cette console comprise.",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "Messages WebSocket",

@@ -878,6 +878,133 @@ export interface paths {
         patch: operations["patch_file_permissions_api_v1_buckets__bucket__files_permissions_patch"];
         trace?: never;
     };
+    "/api/v1/buckets/{bucket}/files/stream-reads/{read_id}/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Stream Blocks
+         * @description Return the available whole blocks from *offset*, up to a bounded size.
+         */
+        get: operations["read_stream_blocks_api_v1_buckets__bucket__files_stream_reads__read_id__blocks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/buckets/{bucket}/files/stream-reads/{read_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Stream Manifest
+         * @description Describe the committed file block by block; 409 while the session is open.
+         */
+        get: operations["read_stream_manifest_api_v1_buckets__bucket__files_stream_reads__read_id__manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/buckets/{bucket}/files/streams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Stream
+         * @description Open a session for a new file; 409 when the path already exists.
+         */
+        post: operations["open_stream_api_v1_buckets__bucket__files_streams_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/buckets/{bucket}/files/streams/{stream_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stream
+         * @description Report the received length and renew the lease.
+         */
+        get: operations["get_stream_api_v1_buckets__bucket__files_streams__stream_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Discard Stream
+         * @description Drop the session and everything it staged.
+         */
+        delete: operations["discard_stream_api_v1_buckets__bucket__files_streams__stream_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/buckets/{bucket}/files/streams/{stream_id}/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write Stream Blocks
+         * @description Store consecutive blocks; the body is raw or one zstd frame of *size* bytes.
+         */
+        put: operations["write_stream_blocks_api_v1_buckets__bucket__files_streams__stream_id__blocks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/buckets/{bucket}/files/streams/{stream_id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Stream
+         * @description Verify the staged file and publish it like an upload.
+         *
+         *     A refused commit ends the session: the sender repeats the file as an ordinary
+         *     upload, which is the only path that replaces a file or resolves a conflict.
+         */
+        post: operations["commit_stream_api_v1_buckets__bucket__files_streams__stream_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/buckets/{bucket}/files/upload-status": {
         parameters: {
             query?: never;
@@ -1979,6 +2106,94 @@ export interface components {
              * @enum {string}
              */
             role: "admin" | "client";
+        };
+        /**
+         * StreamCommitRequest
+         * @description Body of ``POST /files/streams/{stream_id}/commit``.
+         *
+         *     The metadata and version fields have the names and formats of the ordinary
+         *     upload form; ``path`` is the final one, which a local rename may have changed
+         *     since the open.
+         */
+        StreamCommitRequest: {
+            /**
+             * Corrected Mtime
+             * @default 0
+             */
+            corrected_mtime?: number;
+            /**
+             * Mtime
+             * @default 0
+             */
+            mtime?: number;
+            /** Path */
+            path: string;
+            /**
+             * Permissions
+             * @default 644
+             */
+            permissions?: string;
+            /** Sha256Sum */
+            sha256sum: string;
+            /** Size */
+            size: number;
+            /**
+             * Vclock
+             * @default
+             */
+            vclock?: string;
+            /**
+             * Version Id
+             * @default
+             */
+            version_id?: string;
+        };
+        /**
+         * StreamManifest
+         * @description ``200`` answer to a manifest request: what was committed, block by block.
+         */
+        StreamManifest: {
+            /** Block Size */
+            block_size: number;
+            /** Blocks */
+            blocks: string[];
+            /** Path */
+            path: string;
+            /** Sha256Sum */
+            sha256sum: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * StreamOpenRequest
+         * @description Body of ``POST /files/streams``.
+         */
+        StreamOpenRequest: {
+            /** Path */
+            path: string;
+        };
+        /**
+         * StreamOpenResponse
+         * @description ``201`` answer to an accepted open.
+         */
+        StreamOpenResponse: {
+            /** Block Size */
+            block_size: number;
+            /** Lease S */
+            lease_s: number;
+            /** Stream Id */
+            stream_id: string;
+        };
+        /**
+         * StreamProgressResponse
+         * @description ``200`` answer to a block write and to a status request.
+         *
+         *     ``received`` counts complete blocks only, so a write that was interrupted, or
+         *     a short last block, is sent again from there.
+         */
+        StreamProgressResponse: {
+            /** Received */
+            received: number;
         };
         /** TlsInfo */
         TlsInfo: {
@@ -3282,6 +3497,257 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_stream_blocks_api_v1_buckets__bucket__files_stream_reads__read_id__blocks_get: {
+        parameters: {
+            query: {
+                offset: number;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+                read_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No further whole block is available yet */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_stream_manifest_api_v1_buckets__bucket__files_stream_reads__read_id__manifest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bucket: string;
+                read_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_stream_api_v1_buckets__bucket__files_streams_post: {
+        parameters: {
+            query: {
+                cid: string;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamOpenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stream_api_v1_buckets__bucket__files_streams__stream_id__get: {
+        parameters: {
+            query: {
+                cid: string;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamProgressResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_stream_api_v1_buckets__bucket__files_streams__stream_id__delete: {
+        parameters: {
+            query: {
+                cid: string;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_stream_blocks_api_v1_buckets__bucket__files_streams__stream_id__blocks_put: {
+        parameters: {
+            query: {
+                cid: string;
+                offset: number;
+                size: number;
+                compressed?: boolean;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamProgressResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_stream_api_v1_buckets__bucket__files_streams__stream_id__commit_post: {
+        parameters: {
+            query: {
+                cid: string;
+            };
+            header?: never;
+            path: {
+                bucket: string;
+                stream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StreamCommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

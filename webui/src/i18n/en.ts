@@ -328,6 +328,8 @@ export const en = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "Download requests per client address.",
   "setting.HSYNC_RATE_LIMIT_DELTA": "Delta transfers",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "Delta transfer requests per client address.",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "Early transfer",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "Requests that send a file while it is still being written, per client address.",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "Admin requests",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "Requests per client address to each admin endpoint, this console included.",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "WebSocket messages",

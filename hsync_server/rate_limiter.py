@@ -49,6 +49,7 @@ from hsync_server.config import (
     get_rate_limit_default,
     get_rate_limit_delta,
     get_rate_limit_download,
+    get_rate_limit_stream,
     get_rate_limit_upload,
     get_rate_limit_ws_messages,
     get_trusted_proxies,
@@ -72,6 +73,10 @@ RATE_LIMIT_ADMIN: str = get_rate_limit_admin()
 
 # Rate limit for delta transfer endpoints (signature/matching is CPU-bound)
 RATE_LIMIT_DELTA: str = get_rate_limit_delta()
+
+# Rate limit for early-transfer sessions: one file is many small requests, which
+# the upload limit would cap to a low throughput (ADR-0070)
+RATE_LIMIT_STREAM: str = get_rate_limit_stream()
 
 # Trusted reverse-proxy IPs allowed to set X-Forwarded-For. Empty by default so
 # the header is ignored unless the deployment explicitly opts in.

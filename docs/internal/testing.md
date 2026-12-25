@@ -120,6 +120,7 @@ tests/
 ├── test_state_maintenance.py               # State-DB maintenance (ADR-0025)
 ├── test_store_registry_concurrency.py      # Per-bucket store registry: memoization + lock under threads
 ├── test_token_bucket.py                    # Token bucket algorithm unit tests
+├── test_stream_sessions.py                 # Early-transfer sessions: open, blocks, commit, limits
 ├── test_tree_delete_window.py              # A recursive delete is authoritative for its subtree
 ├── test_upload_backup.py                   # Overwrite backup helper (hard link, copy fallback)
 ├── test_versions.py                        # SQLite version store (ADR-0025)

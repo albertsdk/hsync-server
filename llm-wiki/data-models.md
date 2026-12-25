@@ -30,6 +30,7 @@ SQLite stores and the history store.
 <state_dir>/.hsyncnodeid             reserved server node cid
 <state_dir>/history/<bucket>/<id>/   preserved bytes (ADR-0057)
 <name>.part                          in-progress resumable upload
+<bucket>/.hsync-stream-<random>.part staging of an open transfer session (ADR-0070) or a running upload
 ```
 
 No `.hsyncfolder` marker is written into served buckets; the `buckets` table maps

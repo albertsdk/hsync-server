@@ -325,7 +325,8 @@ HSYNC_MAX_STORAGE_PER_ACCOUNT=50GB
 The cap covers all buckets an account owns, and a write by any member counts
 against the owner. An upload or delta that would cross it is refused with `403`
 (`HSYNC-3006`) and is not retried. A conflict that keeps both versions is
-charged for both. Unfinished resumable uploads are not counted, and buckets
+charged for both. Unfinished resumable uploads are not counted, while the bytes
+of an open early-transfer session are, and buckets
 owned by an admin are exempt. The total is cached for up to 30 seconds, so
 concurrent uploads can go slightly past the cap.
 

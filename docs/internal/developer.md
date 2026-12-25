@@ -118,6 +118,7 @@ graph LR
 | Connection mgr | `api/connection_manager.py` | Per-bucket WebSocket connection tracking |
 | File listing | `api/files/list.py` | File listing + tombstone endpoints |
 | File upload | `api/files/upload.py` | Upload with resumable support |
+| Early transfer | `api/files/streams.py`, `stream_sessions.py` | Sessions that receive a file while it is still written |
 | File download | `api/files/download.py` | File download with range support |
 | File deletion | `api/files/delete.py` | File deletion + tombstone creation |
 | Delta transfer | `api/files/delta/` | Rsync-style block-level delta transfer endpoints |

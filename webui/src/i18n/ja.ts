@@ -322,6 +322,8 @@ export const ja: Dictionary = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "クライアントアドレスごとのダウンロードリクエスト数。",
   "setting.HSYNC_RATE_LIMIT_DELTA": "差分転送",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "クライアントアドレスごとの差分転送リクエスト数。",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "早期転送",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "書き込み中のファイルを送信するリクエスト数(クライアントアドレスごと)。",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "管理リクエスト",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "各管理エンドポイント (このコンソールを含む) へのクライアントアドレスごとのリクエスト数。",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "WebSocket メッセージ",

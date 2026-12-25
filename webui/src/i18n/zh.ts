@@ -323,6 +323,8 @@ export const zh: Dictionary = {
   "setting.HSYNC_RATE_LIMIT_DOWNLOAD.help": "每个客户端地址的下载请求数。",
   "setting.HSYNC_RATE_LIMIT_DELTA": "增量传输",
   "setting.HSYNC_RATE_LIMIT_DELTA.help": "每个客户端地址的增量传输请求数。",
+  "setting.HSYNC_RATE_LIMIT_STREAM": "提前传输",
+  "setting.HSYNC_RATE_LIMIT_STREAM.help": "每个客户端地址在文件仍在写入时发送文件的请求数。",
   "setting.HSYNC_RATE_LIMIT_ADMIN": "管理请求",
   "setting.HSYNC_RATE_LIMIT_ADMIN.help": "每个客户端地址对每个管理端点（包括本控制台）的请求数。",
   "setting.HSYNC_RATE_LIMIT_WS_MESSAGES": "WebSocket 消息",

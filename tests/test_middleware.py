@@ -405,6 +405,10 @@ def _gzip_app() -> FastAPI:
     async def delta_data():
         return StreamingResponse(_payload_stream())
 
+    @app.get("/api/v1/buckets/{bucket}/files/stream-reads/{read_id}/blocks")
+    async def early_blocks():
+        return StreamingResponse(_payload_stream())
+
     @app.get("/api/v1/buckets/{bucket}/files")
     async def list_files():
         return JSONResponse({"entries": [f"entry-{i:04d}" for i in range(200)]})
@@ -440,6 +444,16 @@ class TestTransferAwareGZipMiddleware:
         response = client.get(
             "/api/v1/buckets/b/files/delta/data/tok-123",
             headers={"Accept-Encoding": "gzip"},
+        )
+
+        assert response.status_code == 200
+        assert "Content-Encoding" not in response.headers
+        assert response.content == _TRANSFER_PAYLOAD
+
+    def test_early_read_blocks_are_not_gzipped(self):
+        """Blocks of a file still arriving are transfer payload as well."""
+        response = TestClient(_gzip_app()).get(
+            "/api/v1/buckets/b/files/stream-reads/0f/blocks", headers={"Accept-Encoding": "gzip"}
         )
 
         assert response.status_code == 200
@@ -635,7 +649,7 @@ class TestRequestBodyTiering:
             MaxRequestSizeMiddleware,
             max_size=10_000,
             metadata_max_size=64,
-            large_json_suffixes=("/files/delta/signatures",),
+            large_body_suffixes=("/files/delta/signatures",),
         )
 
         response = TestClient(app).post(
@@ -722,7 +736,7 @@ class TestInFlightBodyBudget:
             self._blocking_app(entered, release),
             max_size=1024,
             metadata_max_size=16,
-            large_json_suffixes=(suffix,),
+            large_body_suffixes=(suffix,),
             max_in_flight=1,
             max_in_flight_per_ip=0,
         )
@@ -856,7 +870,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = PreAuthBodyMiddleware(app, large_body_suffixes=())
         await self._call(
             middleware,
             self._scope([(b"content-type", b"multipart/form-data; boundary=x")]),
@@ -889,7 +903,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = PreAuthBodyMiddleware(app, large_body_suffixes=())
         await self._call(middleware, self._scope(headers), receive, sent)
 
         assert sent[0]["status"] == 401
@@ -919,7 +933,7 @@ class TestPreAuthBodyMiddleware:
             return next(chunks)
 
         sent: list[dict] = []
-        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = mw.PreAuthBodyMiddleware(app, large_body_suffixes=())
         await self._call(
             middleware,
             self._scope(
@@ -953,7 +967,7 @@ class TestPreAuthBodyMiddleware:
             raise AssertionError("the gate must not read the body")
 
         sent: list[dict] = []
-        middleware = mw.PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = mw.PreAuthBodyMiddleware(app, large_body_suffixes=())
         await self._call(
             middleware,
             self._scope(
@@ -986,7 +1000,7 @@ class TestPreAuthBodyMiddleware:
             return {"type": "http.request", "body": b"{}", "more_body": False}
 
         sent: list[dict] = []
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = PreAuthBodyMiddleware(app, large_body_suffixes=())
         await self._call(
             middleware,
             self._scope([(b"content-type", b"application/json")], path="/api/v1/buckets/b/members"),
@@ -1013,7 +1027,7 @@ class TestPreAuthBodyMiddleware:
         async def send(message):  # pragma: no cover - not called
             raise AssertionError
 
-        middleware = PreAuthBodyMiddleware(app, large_json_suffixes=())
+        middleware = PreAuthBodyMiddleware(app, large_body_suffixes=())
         await middleware({"type": "websocket", "path": "/ws"}, receive, send)
 
         assert reached is True
@@ -1072,7 +1086,7 @@ class TestGateOrdering:
     def _app() -> FastAPI:
         app = FastAPI()
         app.add_middleware(MaxRequestSizeMiddleware, max_size=10)
-        app.add_middleware(PreAuthBodyMiddleware, large_json_suffixes=())
+        app.add_middleware(PreAuthBodyMiddleware, large_body_suffixes=())
 
         @app.post("/upload")
         async def _upload() -> dict[str, bool]:

@@ -373,7 +373,7 @@ def _is_multipart(scope: Scope) -> bool:
     return False
 
 
-def carries_transfer_payload(scope: Scope, large_json_suffixes: tuple[str, ...]) -> bool:
+def carries_transfer_payload(scope: Scope, large_body_suffixes: tuple[str, ...]) -> bool:
     """True when the body may legitimately reach the large cap.
 
     Shared by the size middleware and the pre-body gate so the two cannot drift
@@ -382,7 +382,7 @@ def carries_transfer_payload(scope: Scope, large_json_suffixes: tuple[str, ...])
     if _is_multipart(scope):
         return True
     path = scope.get("path", "")
-    return any(path.endswith(suffix) for suffix in large_json_suffixes)
+    return any(path.endswith(suffix) for suffix in large_body_suffixes)
 
 
 class PreAuthBodyMiddleware:
@@ -403,7 +403,7 @@ class PreAuthBodyMiddleware:
     Usage:
         app.add_middleware(
             PreAuthBodyMiddleware,
-            large_json_suffixes=(...),
+            large_body_suffixes=(...),
         )
     """
 
@@ -411,10 +411,10 @@ class PreAuthBodyMiddleware:
         self,
         app: ASGIApp,
         *,
-        large_json_suffixes: tuple[str, ...],
+        large_body_suffixes: tuple[str, ...],
     ) -> None:
         self._app = app
-        self._large_json_suffixes = large_json_suffixes
+        self._large_body_suffixes = large_body_suffixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -423,7 +423,7 @@ class PreAuthBodyMiddleware:
         if scope.get("method", "") not in _BODY_METHODS:
             await self._app(scope, receive, send)
             return
-        if not carries_transfer_payload(scope, self._large_json_suffixes):
+        if not carries_transfer_payload(scope, self._large_body_suffixes):
             await self._app(scope, receive, send)
             return
 
@@ -459,8 +459,9 @@ class MaxRequestSizeMiddleware:
     server store in memory or in a spool file.
 
     Two caps apply, chosen from the request shape: only a
-    ``multipart/form-data`` body (or a JSON body on a path listed in
-    ``large_json_suffixes``, such as the delta signature batch) carries a
+    ``multipart/form-data`` body (or any body on a path listed in
+    ``large_body_suffixes``: the delta signature batch, the blocks of a transfer
+    session) carries a
     transfer payload and earns the large cap, while every other body (JSON
     metadata, form fields) is held to ``metadata_max_size``. A body that is
     never read is never spooled, so a caller cannot dodge the small cap by
@@ -491,7 +492,7 @@ class MaxRequestSizeMiddleware:
         max_size: int,
         *,
         metadata_max_size: int = 0,
-        large_json_suffixes: tuple[str, ...] = (),
+        large_body_suffixes: tuple[str, ...] = (),
         max_in_flight: int = 0,
         max_in_flight_per_ip: int = 0,
         stall_timeout_s: float = 0,
@@ -500,8 +501,8 @@ class MaxRequestSizeMiddleware:
         self._max_size = max_size
         self._metadata_max_size = metadata_max_size
         # Endpoints that carry a large payload in a *non-multipart* body (the
-        # delta signature batches are JSON) keep the large cap.
-        self._large_json_suffixes = large_json_suffixes
+        # delta signature batches, session blocks) keep the large cap.
+        self._large_body_suffixes = large_body_suffixes
         self._max_in_flight = max_in_flight
         self._max_in_flight_per_ip = max_in_flight_per_ip
         # Seconds without progress before a body receive is abandoned; 0 keeps
@@ -571,7 +572,7 @@ class MaxRequestSizeMiddleware:
             await self._app(scope, receive, send)
             return
 
-        large = carries_transfer_payload(scope, self._large_json_suffixes)
+        large = carries_transfer_payload(scope, self._large_body_suffixes)
         max_size = self._effective_limit(large)
         if max_size <= 0:
             await self._app(scope, receive, send)
@@ -753,7 +754,9 @@ async def _send_request_too_large(send: Send) -> None:
 # hsync-common/docs/internal/adr/0010-zstandard-compression.md), and the client
 # aborts a download on any other coding (hsync_client/transfer/download.py). A generic
 # HTTP compressor must therefore never re-encode them.
-_TRANSFER_PAYLOAD_PATH = re.compile(r"^/api/v1/buckets/[^/]+/files/(?:download|delta/data/[^/]+)$")
+_TRANSFER_PAYLOAD_PATH = re.compile(
+    r"^/api/v1/buckets/[^/]+/files/(?:download|delta/data/[^/]+|stream-reads/[^/]+/blocks)$"
+)
 
 
 GZIP_COMPRESS_LEVEL = 6
@@ -765,7 +768,7 @@ class TransferAwareGZipMiddleware:
     Compress API responses with gzip but never hsync transfer payloads.
 
     Thin wrapper around Starlette's ``GZipMiddleware``: responses to the
-    transfer endpoints (``…/files/download`` and
+    transfer endpoints (``…/files/download``, ``…/files/stream-reads/{id}/blocks`` and
     ``…/files/delta/data/{token}``) bypass the compressor and reach the client
     byte-identical, while every other response keeps the size-based gzip
     behaviour.

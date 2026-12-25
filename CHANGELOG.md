@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Admin audit records say what the request asked (a dry run or a deletion, the settings changed, the target), never a secret.
 - `HSYNC_RATE_LIMIT_BUCKET_PROBE` (default `10/hour`, environment only) budgets, per account, the bucket names refused because another account holds them; past it every bucket creation from the account answers `429` `HSYNC-1012`.
 - `HSYNC_HISTORY_RETENTION_DAYS` (default `7`, also in the web console) sets how long the content of replaced and deleted files is kept; `0` keeps none and removes what is stored.
+- Early transfer of large files: clients that enable it send a new file while it is still being written, and receive one while it is still arriving. The file appears in the bucket only when complete. `HSYNC_RATE_LIMIT_STREAM` (default `1200/minute`) limits the requests.
 
 ### Changed
 
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dependencies: fastapi 0.168, uvicorn 0.58 and python-multipart 0.0.37, which parses hostile multipart bodies faster and refuses malformed ones. The access log shows the request path as the client sent it (`%2F` stays encoded).
 - Dependencies: cryptography 51 (OpenSSL 4.1 in the prebuilt wheels) and zstandard 0.26 (zstd 1.6); the compressed format stays compatible.
 - Building cryptography from source needs Rust 1.85, which the package builders install.
+- An uncompressed upload from 1 MiB is received directly into the bucket's file system and renamed into place, instead of being written twice.
 
 ### Removed
 
@@ -72,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dev.env.example` and `prod.env.example` no longer set `HSYNC_TRUSTED_PROXIES` empty, which overrode the same-host proxy default.
 - A rename accepts an uppercase `expected_sha256` instead of answering `409`.
 - The periodic state database cleanup reclaims up to 1000 free pages per pass instead of one.
+- An interrupted upload continues from the bytes already received; before, a lost connection discarded them. This applies to uncompressed uploads from 1 MiB.
 
 ## [1.2.0] - 2026-12-05
 

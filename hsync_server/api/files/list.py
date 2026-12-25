@@ -36,6 +36,7 @@ from hsync_common.protocol.rest import (
 from hsync_common.upload_status import probe_resumable_upload
 
 from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.files.staged_upload import release_stalled_upload
 from hsync_server.api.http_utils import read_request_body_capped
 from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
@@ -91,6 +92,7 @@ async def get_upload_status(
     """
     check_bucket_access(bucket, ctx)
     file_path = require_within_bucket(bucket, filename)
+    release_stalled_upload(file_path)
 
     return JSONResponse(
         status_code=200,

@@ -132,6 +132,7 @@ CATALOGUE: Final[dict[str, SettingSpec]] = {
     "rate_limit_upload": SettingSpec("rate_limits", "restart"),
     "rate_limit_download": SettingSpec("rate_limits", "restart"),
     "rate_limit_delta": SettingSpec("rate_limits", "restart"),
+    "rate_limit_stream": SettingSpec("rate_limits", "restart"),
     "rate_limit_admin": _fixed("rate_limits"),
     "rate_limit_ws_messages": SettingSpec("rate_limits", "restart"),
     # WebSocket

@@ -297,6 +297,11 @@ def isolated_server_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> 
     from hsync_server import storage_quota as _storage_quota
 
     _storage_quota.reset_cache()
+    from hsync_server.stream_sessions import stream_reads as _stream_reads
+    from hsync_server.stream_sessions import stream_sessions as _stream_sessions
+
+    _stream_sessions().reset()
+    _stream_reads().reset()
     from hsync_server.admin_sessions import admin_sessions as _admin_sessions
 
     _admin_sessions.clear()
@@ -389,21 +394,29 @@ def test_app() -> Generator[FastAPI]:
 
     # Import file endpoints from files module
     from hsync_server.api.files import (
+        commit_stream,
         create_symlink,
         delete_file,
         delta_apply,
+        discard_stream,
         download_file,
         get_delta_data,
         get_delta_signatures,
         get_dirs,
         get_files,
+        get_stream,
         get_tombstones,
         get_upload_status,
+        open_stream,
         patch_file_permissions,
         post_delta_signatures,
+        read_stream_blocks,
+        read_stream_manifest,
         rename_file,
         upload_file,
+        write_stream_blocks,
     )
+    from hsync_server.api.files.staged_upload import StagedUploadRoute
 
     # Import presence endpoint from presence module
     from hsync_server.api.presence import get_presence
@@ -414,7 +427,12 @@ def test_app() -> Generator[FastAPI]:
     test_auth_router.add_api_route(
         "/api/v1/buckets/{bucket}/presence", get_presence, methods=["GET"]
     )
-    test_auth_router.add_api_route("/api/v1/buckets/{bucket}/files", upload_file, methods=["POST"])
+    test_auth_router.add_api_route(
+        "/api/v1/buckets/{bucket}/files",
+        upload_file,
+        methods=["POST"],
+        route_class_override=StagedUploadRoute,
+    )
     test_auth_router.add_api_route(
         "/api/v1/buckets/{bucket}/files/download", download_file, methods=["GET"]
     )
@@ -452,6 +470,17 @@ def test_app() -> Generator[FastAPI]:
     test_auth_router.add_api_route(
         "/api/v1/buckets/{bucket}/files/delta/data/{token}", get_delta_data, methods=["GET"]
     )
+    streams = "/api/v1/buckets/{bucket}/files/streams"
+    test_auth_router.add_api_route(streams, open_stream, methods=["POST"], status_code=201)
+    test_auth_router.add_api_route(
+        streams + "/{stream_id}/blocks", write_stream_blocks, methods=["PUT"]
+    )
+    test_auth_router.add_api_route(streams + "/{stream_id}", get_stream, methods=["GET"])
+    test_auth_router.add_api_route(streams + "/{stream_id}", discard_stream, methods=["DELETE"])
+    test_auth_router.add_api_route(streams + "/{stream_id}/commit", commit_stream, methods=["POST"])
+    reads = "/api/v1/buckets/{bucket}/files/stream-reads/{read_id}"
+    test_auth_router.add_api_route(reads + "/blocks", read_stream_blocks, methods=["GET"])
+    test_auth_router.add_api_route(reads + "/manifest", read_stream_manifest, methods=["GET"])
 
     app.include_router(test_public_router)
     app.include_router(test_auth_router)
@@ -716,6 +745,7 @@ def _start_live_server(
             "HSYNC_RATE_LIMIT_UPLOAD": "1000000/minute",
             "HSYNC_RATE_LIMIT_DOWNLOAD": "1000000/minute",
             "HSYNC_RATE_LIMIT_DELTA": "1000000/minute",
+            "HSYNC_RATE_LIMIT_STREAM": "1000000/minute",
             "HSYNC_RATE_LIMIT_WS_MESSAGES": "1000000/second",
             "HSYNC_WS_AUTH_TIMEOUT": "5",
             "HSYNC_WS_HEARTBEAT_INTERVAL": "5",

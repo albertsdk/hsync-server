@@ -402,6 +402,47 @@ files during a full reconciliation.
 | `GET` | `/api/v1/buckets/{bucket}/tombstones` | List deletion markers for a bucket | 500/min |
 | `POST` | `/api/v1/buckets/{bucket}/tombstones` | Merge deletion markers pushed by a peer | 500/min |
 
+### Early-Transfer Sessions
+
+A client sends a new file while an application is still writing it, then asks
+the server to verify and publish it. The client needs the `early_transfer`
+capability from the WebSocket handshake; request and response bodies are in the
+[protocol reference](https://github.com/albertsdk/hsync-common/blob/main/docs/protocol.md).
+
+| Method | Endpoint | Description | Rate Limit |
+|--------|----------|-------------|------------|
+| `POST` | `/api/v1/buckets/{bucket}/files/streams?cid={cid}` | Open a session for a path that does not exist | 1200/min |
+| `PUT` | `/api/v1/buckets/{bucket}/files/streams/{stream_id}/blocks?cid={cid}&offset={offset}&size={size}&compressed={bool}` | Store consecutive 4 MiB blocks (at most 16 MiB), raw or as one zstd frame | 1200/min |
+| `GET` | `/api/v1/buckets/{bucket}/files/streams/{stream_id}?cid={cid}` | Received length; renews the lease | 1200/min |
+| `POST` | `/api/v1/buckets/{bucket}/files/streams/{stream_id}/commit?cid={cid}` | Verify the SHA-256 and publish; answers like an upload | 1200/min |
+| `DELETE` | `/api/v1/buckets/{bucket}/files/streams/{stream_id}?cid={cid}` | Discard the session | 1200/min |
+
+Until the commit the file is not listed, announced or downloadable. A commit
+only creates: when the path exists by then, or its version loses the
+arbitration, the answer is `409` and the client uploads the file in the ordinary
+way. A session ends after 120 seconds without requests, after a commit (accepted
+or refused) and when the server restarts; an ended or foreign session answers
+`404`. Received bytes count towards the owner's storage quota, and the size
+limit, the quota and the free space are checked on every write.
+
+Other devices can copy the blocks before the commit. The server announces the
+open sessions of a bucket on the WebSocket of every client that advertises
+`early_download`, except the one that sends the file (`stream_open`,
+`stream_progress`, `stream_closed` frames). The announced `read_id` gives read
+access only:
+
+| Method | Endpoint | Description | Rate Limit |
+|--------|----------|-------------|------------|
+| `GET` | `/api/v1/buckets/{bucket}/files/stream-reads/{read_id}/blocks?offset={offset}` | Received whole blocks from `offset` (at most 16 MiB); `204` when there are none yet | 1200/min |
+| `GET` | `/api/v1/buckets/{bucket}/files/stream-reads/{read_id}/manifest` | After the commit, for 15 minutes: size, SHA-256 and the SHA-256 of every block; `409` while the session is open | 1200/min |
+
+An ordinary upload is announced in the same way while it arrives, when it is a new
+file of at least 64 MiB, sent uncompressed with its `size` before the
+file part, and another connected device reads early.
+
+Both need read permission on the bucket. Above four reads at the same time the
+answer is `503` with `Retry-After`.
+
 ### Delta Transfer
 
 Rsync-style block-level transfer: only the changed blocks of a file are sent.
@@ -729,12 +770,12 @@ vector_clocks); both sides use the intersection.
 | Status | Description |
 |--------|-------------|
 | 400 | Bad Request - Invalid parameters or validation error |
-| 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated before the body is read |
+| 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data`, the delta signature batch and the blocks of a transfer session) are authenticated before the body is read |
 | 403 | Forbidden - Insufficient permissions (non-admin on `/admin` or `/metrics`, an admin token from outside `HSYNC_ADMIN_ALLOWED_NETWORKS`, member on an administrative operation), or the owner's storage quota `HSYNC_MAX_STORAGE_PER_ACCOUNT` would be exceeded (`HSYNC-3006`) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
 | 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), a `cid` in use by another account's session, or an auth conflict (name taken, last admin, self-target) |
 | 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
-| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body) |
+| 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a body that carries no transfer) |
 | 503 | Service Unavailable - The transfer or download budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`) is exhausted; retry after the `Retry-After` delay |
 | 426 | Upgrade Required - The request sent an `X-Protocol-Version` the server does not speak |
 | 422 | Unprocessable Entity - Request body validation failed |
@@ -829,6 +870,9 @@ Admission refusals, returned before the request is processed:
 | `HSYNC-1009` | 408 | A body receive made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` |
 | `HSYNC-1011` | 429 | The client network spent its `HSYNC_RATE_LIMIT_AUTH` failed token verifications; retry after `Retry-After` |
 | `HSYNC-1012` | 429 | The account spent its `HSYNC_RATE_LIMIT_BUCKET_PROBE` budget of bucket names held by other accounts; bucket creation waits for `Retry-After` |
+| `HSYNC-1013` | 429 | The account or the bucket holds too many open transfer sessions; retry after `Retry-After` |
+| `HSYNC-1014` | 409 | Another request is using the transfer session; retry after `Retry-After` |
+| `HSYNC-1015` | 503 | Too many devices read uncommitted blocks at the same time; retry after `Retry-After` |
 
 The body-cap and in-flight-budget middleware answers reuse `HSYNC-1006` and
 `HSYNC-1007` respectively.

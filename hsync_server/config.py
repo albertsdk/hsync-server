@@ -325,6 +325,10 @@ class Settings(BaseSettings):
         default="100/minute",
         description="Rate limit for delta transfer endpoints",
     )
+    rate_limit_stream: str = Field(
+        default="1200/minute",
+        description="Rate limit for early-transfer session endpoints",
+    )
 
     # SSL/TLS Configuration
     ssl_enabled: bool = Field(default=False, description="Enable HTTPS/WSS")
@@ -512,6 +516,7 @@ class Settings(BaseSettings):
         "rate_limit_upload",
         "rate_limit_download",
         "rate_limit_delta",
+        "rate_limit_stream",
         "rate_limit_admin",
         mode="after",
     )
@@ -933,6 +938,11 @@ def get_delta_token_ttl() -> int:
 def get_rate_limit_delta() -> str:
     """Get delta endpoint rate limit from environment (late binding)."""
     return get_settings().rate_limit_delta
+
+
+def get_rate_limit_stream() -> str:
+    """Get the early-transfer session rate limit from environment (late binding)."""
+    return get_settings().rate_limit_stream
 
 
 def get_ws_heartbeat_interval() -> int:

@@ -318,3 +318,24 @@ class BucketProbeLimitedError(_RetryableAdmissionError):
 
     error_code = "HSYNC-1012"
     default_message = "Too many unavailable bucket names"
+
+
+class TransferSessionLimitError(_RetryableAdmissionError):
+    """The account or the bucket holds too many open transfer sessions (ADR-0070)."""
+
+    error_code = "HSYNC-1013"
+    default_message = "Too many open transfer sessions"
+
+
+class TransferSessionBusyError(_RetryableAdmissionError):
+    """Another request is still using the transfer session (ADR-0070)."""
+
+    error_code = "HSYNC-1014"
+    default_message = "The transfer session is in use"
+
+
+class EarlyReadLimitError(_RetryableAdmissionError):
+    """Too many devices copy uncommitted blocks at the same time (ADR-0071)."""
+
+    error_code = "HSYNC-1015"
+    default_message = "Too many early reads"

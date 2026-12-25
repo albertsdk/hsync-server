@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from hsync_common.protocol.rest import (
     REST_DELTA_SIGNATURES_SUFFIX,
+    REST_FILES_STREAM_BLOCKS_SUFFIX,
     REST_HEALTH_PATH,
     REST_METRICS_PATH,
     WEBUI_PATH_PREFIX,
@@ -88,6 +89,7 @@ from .state_maintenance import (
     vacuum_on_shutdown,
     vacuum_on_startup,
 )
+from .stream_sessions import remove_leftover_staging, stream_sessions
 from .update_check import run_periodic_check
 from .webui import webui_available, webui_router
 
@@ -154,6 +156,7 @@ async def _serve() -> AsyncIterator[None]:
     # Settle interrupted moves before the preload scans the buckets, so the
     # hash cache is built from the recovered layout.
     recover_pending_renames(buckets_path)
+    remove_leftover_staging(buckets_path)
     log.info(f"Loading SHA-256 file hashes from: {buckets_path}")
     sha256_files = set_sha256_hashes(buckets_path)
     log.info(f"{sha256_files} files stored.")
@@ -193,6 +196,7 @@ async def _serve() -> AsyncIterator[None]:
         await history_task
         await activity_task
         await update_task
+        await asyncio.to_thread(stream_sessions().reset)
         try:
             vacuum_on_shutdown()
         finally:
@@ -276,6 +280,12 @@ app.add_middleware(TransferAwareGZipMiddleware, minimum_size=1000)
 # only layer that bounds what an unauthenticated client can make the server
 # buffer on disk/in memory: metadata bodies get the small cap, transfer bodies
 # the large one, and the number of concurrent transfers is budgeted.
+# Bodies that are not multipart but carry a transfer: the delta signature batch
+# and the blocks of a transfer session.
+_LARGE_BODY_SUFFIXES = (
+    REST_DELTA_SIGNATURES_SUFFIX,
+    REST_FILES_STREAM_BLOCKS_SUFFIX.rpartition("}")[2],
+)
 _max_body_size = get_max_request_body_size()
 if _max_body_size <= 0:
     log.warning(
@@ -286,7 +296,7 @@ app.add_middleware(
     MaxRequestSizeMiddleware,
     max_size=_max_body_size,
     metadata_max_size=get_max_metadata_request_body_size(),
-    large_json_suffixes=(REST_DELTA_SIGNATURES_SUFFIX,),
+    large_body_suffixes=_LARGE_BODY_SUFFIXES,
     max_in_flight=get_max_in_flight_bodies(),
     max_in_flight_per_ip=get_max_in_flight_bodies_per_ip(),
     stall_timeout_s=get_body_stall_timeout_seconds(),
@@ -298,7 +308,7 @@ app.add_middleware(
 # The endpoint still verifies the token afterwards.
 app.add_middleware(
     PreAuthBodyMiddleware,
-    large_json_suffixes=(REST_DELTA_SIGNATURES_SUFFIX,),
+    large_body_suffixes=_LARGE_BODY_SUFFIXES,
 )
 
 # Add CORS middleware only for an explicit origin allow-list (see helper).

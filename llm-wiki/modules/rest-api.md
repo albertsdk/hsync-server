@@ -15,6 +15,8 @@ diagrams are in `../docs/internal/architecture.md`.
 | Download | `hsync_server/api/files/download.py::download_file` | descriptor-served stream, ranges, optional zstd |
 | Listings | `hsync_server/api/files/list.py::get_files`, `::get_dirs`, `::get_upload_status`, `::get_tombstones`, `::post_tombstones` | streamed listings, resume probe, tombstone exchange |
 | Rename / delete / metadata | `hsync_server/api/files/rename.py::rename_file`, `hsync_server/api/files/delete.py::delete_file`, `hsync_server/api/files/permissions.py::patch_file_permissions`, `hsync_server/api/files/symlinks.py::create_symlink` | zero-byte move, delete, chmod/touch, structural symlinks |
+| Early transfer | `hsync_server/api/files/streams.py::open_stream`, `::write_stream_blocks`, `::commit_stream` | receive a file while it is still written (ADR-0070) |
+| Staged uploads | `hsync_server/api/files/staged_upload.py::StagedUploadRoute` | receive a large upload straight into the bucket: resume (ADR-0011), one write, early readers (ADR-0071) |
 | Delta | `hsync_server/api/files/delta/signatures.py::get_delta_signatures`, `hsync_server/api/files/delta/apply.py::delta_apply`, `hsync_server/api/files/delta/data.py::get_delta_data` | rsync-style block sync (`../docs/delta-transfer.md`) |
 | Members / presence | `hsync_server/api/members.py::grant_member`, `hsync_server/api/presence.py::get_presence` | membership, owner transfer, connected/total counts |
 | Admin | `hsync_server/api/admin.py::admin_router` | accounts (role included), buckets, history (paged by a position cursor, filtered by path); admin role only; bodies are the models in `hsync_server/api/admin_models.py` |
@@ -61,6 +63,20 @@ mirrors cannot drift. Per-route rate-limit classes come from
 - Wire permissions are applied through the **confined-descriptor** helper `hsync_server/api/paths.py::chmod_within` (`O_NOFOLLOW` walk from the bucket root: a swapped parent cannot retarget the chmod), special bits stripped by `hsync-common/hsync_common/permissions.py::sanitize_remote_permissions`. The path-based setters in `hsync_server/api/fs_metadata.py` are for **server-owned** destinations only.
 - Wire mtimes are clamped by the shared `hsync-common/hsync_common/clock.py::clamp_incoming_raw_mtime` on both apply paths (`hsync_server/api/file_utils.py::update_file_timestamp` and `hsync_server/api/files/permissions.py::_apply_mtime`), so they cannot diverge.
 - Post-publish bookkeeping is shared with delta apply (`record_published_version`): invalidate **then** set the hash cache, clear the deletion marker, record the version, capture the broadcast model.
+
+**Staged uploads (`hsync_server/api/files/staged_upload.py`, ADR-0011, ADR-0071)**
+- FastAPI receives the whole form before the endpoint runs, into a spool file a lost connection deletes. So the route parses the form itself and swaps the spool of an uncompressed part of 1 MiB or more for a `.hsync-stream-*` staging file in the bucket root. `_StagingRequest._destination` repeats the access, size and path checks first; whatever fails there keeps the ordinary spool, and the endpoint reports it.
+- With an `offset`, the matching `.part` is **renamed** into the staging file, so it can have one writer only; `StagedUpload` then holds the complete file and the endpoint treats it as a fresh upload. The earlier bytes are hashed at the end: hashing them first would stall the sender past its timeout.
+- A lost connection (or a `429`, counted only after the body) renames the staging file to `.part` (`StagedUpload.keep_for_resume`), under the storage quota. A complete one loses its last byte, because `upload-status` discards a partial file with nothing left to send.
+- `_adopt_staged_upload` publishes the staging file itself, with no second write. A killed process leaves staging files, which startup removes.
+- A new file is announced to the early readers. `StagedUpload.publish` runs after the rename and before the file event. Leaving the route discards what was not published, or suspends it when the body never completed.
+
+**Early-transfer sessions (`hsync_server/api/files/streams.py`, ADR-0070)**
+- Addressing, lease and staging belong to `hsync-common/hsync_common/stream_store.py::StreamStore`, shared with the p2p master; the server's instance is `hsync_server/stream_sessions.py::stream_sessions`. The final size is unknown, so size cap, quota and free space are checked on **every write**.
+- Staging lives in the bucket root under a random name unrelated to the session id: whoever learns the name cannot write to the session. Sessions are in memory; `::remove_leftover_staging` clears their files at startup.
+- A commit publishes through the upload's `hsync_server/api/files/upload.py::arbitrate_publish_upload` with `create_only`: an existing destination or any outcome other than `accepted` is a 409 without a conflicted copy, because the sender repeats the file as an ordinary upload. Parent directories are created only right before the rename, so an unfinished session never propagates a folder.
+- Early reads (ADR-0071) go through `hsync_server/stream_sessions.py::stream_reads`, a separate id and a separate concurrency limit, so they never take a download slot. The manifest is stored **before** the file event is broadcast: a reader that reacts to the event must find it.
+- The block body is raw, so `hsync_server/main.py::_LARGE_BODY_SUFFIXES` must list the route or the metadata cap refuses it.
 
 **Download**
 - Readers always get a **complete** file: the primary is served (atomic `replace` means old or new inode, never partial). `<path>.backup.part.part` is used only when the primary is absent; preferring it is a TOCTOU (the uploader can remove it mid-request → 500).

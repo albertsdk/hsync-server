@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 from dataclasses import dataclass
 from os import fsync, link, remove, replace
-from os.path import samefile
+from os.path import lexists, samefile
 from pathlib import Path
 from shutil import copy2
 from time import monotonic
@@ -103,6 +103,7 @@ from hsync_server.tombstones import (
 )
 
 from .permissions import apply_metadata_to_existing_file
+from .staged_upload import StagedUpload, StagedUploadRoute
 from .version_publish import record_published_version
 
 # Chunk size for copying the spooled upload body to its destination file.
@@ -196,6 +197,35 @@ def _resync_upload_response(offset: int, size: int) -> JSONResponse:
     )
 
 
+def require_storable_filename(filename: str) -> None:
+    """Refuse a file name that must not enter the shared namespace (400).
+
+    Consumers: the upload and the transfer-session endpoints.
+    """
+    # A name that any supported device cannot store identically must not enter
+    # the shared namespace: renaming it here would make this copy disagree with
+    # the sender's (and with every other peer), so the request is refused and
+    # the sender reports the item instead.
+    if not is_valid_filename(filename):
+        raise InvalidFilenameError(
+            message=(
+                "The file name cannot be stored identically on every device "
+                '(remove < > : " / \\ | ? *, trailing dots/spaces, and reserved '
+                "names such as CON)"
+            ),
+            details={"filename": filename},
+        )
+
+    # Internal sync-engine artifacts must never enter the storage via the
+    # wire: a peer that could (re)write them would alter every other
+    # peer's sync behaviour through the sync channel itself.
+    if is_internal_name(filename):
+        raise InvalidFilenameError(
+            message="Internal sync-engine filenames are not allowed",
+            details={"filename": filename},
+        )
+
+
 def _validate_upload_request(
     *,
     cid: str,
@@ -251,29 +281,8 @@ def _validate_upload_request(
     if permissions and not is_valid_octal_permissions(permissions):
         raise InvalidPermissionFormatError(details={"permissions": permissions})
 
-    # A name that any supported device cannot store identically must not enter
-    # the shared namespace: renaming it here would make this copy disagree with
-    # the sender's (and with every other peer), so the request is refused and
-    # the sender reports the item instead.
     original_filename = file.filename or ""
-    if not is_valid_filename(original_filename):
-        raise InvalidFilenameError(
-            message=(
-                "The file name cannot be stored identically on every device "
-                '(remove < > : " / \\ | ? *, trailing dots/spaces, and reserved '
-                "names such as CON)"
-            ),
-            details={"filename": original_filename},
-        )
-
-    # Internal sync-engine artifacts must never enter the storage via the
-    # wire: a peer that could (re)write them would alter every other
-    # peer's sync behaviour through the sync channel itself.
-    if is_internal_name(original_filename):
-        raise InvalidFilenameError(
-            message="Internal sync-engine filenames are not allowed",
-            details={"filename": original_filename},
-        )
+    require_storable_filename(original_filename)
     return original_filename
 
 
@@ -447,11 +456,11 @@ async def _append_resumable_upload(
         return total_bytes, None
 
 
-async def _arbitrate_publish_upload(
+async def arbitrate_publish_upload(
     *,
     bucket: str,
     path: str,
-    file: UploadFile,
+    filename: str | None,
     cid: str,
     mtime: str,
     permissions: str,
@@ -467,6 +476,7 @@ async def _arbitrate_publish_upload(
     bucket_root: str,
     dest_existed: bool,
     dest_marker: MarkerSnapshot | None,
+    create_only: bool = False,
 ) -> tuple[LocalFile | None, str, ArbitrationResult | None, JSONResponse | None]:
     """Arbitrate the incoming upload against the stored version and publish it.
 
@@ -476,9 +486,15 @@ async def _arbitrate_publish_upload(
     ``early_response`` is a 409 when the destination changed under the upload. A
     lost arbitration raises. The storage quota is checked here, once the outcome
     tells how many versions stay on disk, and before any of them is written.
+
+    With *create_only* (a session commit, ADR-0070) an existing destination or a
+    lost arbitration is refused and the incoming bytes stay with the caller: only
+    the ordinary upload replaces a file or resolves a conflict.
     """
     lock_manager = get_file_lock_manager()
     async with lock_manager.acquire(file_location):
+        if create_only and lexists(file_location):
+            raise ConflictError(message="destination_changed", details={"path": path})
         relpath = relpath_in_bucket(file_location, local_bucket) or ""
         disk_hash = get_sha256_hash(file_location) if Path(file_location).exists() else None
         # ADR-0023 receiver-side guard: a far-future peer value cannot win every
@@ -494,6 +510,8 @@ async def _arbitrate_publish_upload(
             disk_hash=disk_hash,
             incoming_corrected_mtime=incoming_corrected,
         )
+        if create_only and result.outcome is not ArbitrationOutcome.accepted:
+            raise ConflictError(message=result.outcome.value, details={"path": path})
         rejection = plan_conflict_rejection(
             result,
             kind="Upload",
@@ -533,7 +551,7 @@ async def _arbitrate_publish_upload(
             conflicted = conflicted_copy_name(file_location, result.loser_cid)
             replace(backup_path, conflicted)
             log.warning(
-                f'{ActionLabel.UPLOAD} Conflict detected on "{bucket}/{path}/{file.filename}" '
+                f'{ActionLabel.UPLOAD} Conflict detected on "{bucket}/{path}/{filename}" '
                 f"(prev SHA {(disk_hash or '')[:12]}…, new SHA {sha256sum_tmp[:12]}…): "
                 f'previous version preserved as "{Path(conflicted).name}"'
             )
@@ -543,7 +561,7 @@ async def _arbitrate_publish_upload(
             bucket, bucket_root, file_location, dest_existed, dest_marker
         ):
             log.info(
-                f'Upload rejected (destination changed): "{_wire_relpath(bucket, path, file.filename)}"'
+                f'Upload rejected (destination changed): "{_wire_relpath(bucket, path, filename)}"'
             )
             return (
                 None,
@@ -551,6 +569,9 @@ async def _arbitrate_publish_upload(
                 None,
                 JSONResponse(status_code=409, content={"detail": "destination_changed"}),
             )
+        if create_only:
+            # A session stages in the bucket root: its parents may not exist yet.
+            Path(file_location).parent.mkdir(parents=True, exist_ok=True)
         # Atomically move file to final destination (same-filesystem rename).
         replace(file_location_tmp, file_location)
         record_growth(bucket, growth)
@@ -563,14 +584,14 @@ async def _arbitrate_publish_upload(
             applied = await asyncio.to_thread(
                 chmod_within,
                 bucket,
-                _bucket_relpath(path, file.filename),
+                _bucket_relpath(path, filename),
                 int(sanitize_remote_permissions(permissions), 8),
             )
             if not applied:
                 # The bytes are published, so the upload is not refused; but a
                 # mode the peer asked for and did not get must be visible.
                 log.warning(
-                    f'Could not apply permissions to "{_wire_relpath(bucket, path, file.filename)}": '
+                    f'Could not apply permissions to "{_wire_relpath(bucket, path, filename)}": '
                     "the path is no longer reachable inside the bucket"
                 )
         # Captured while STILL holding the lock: the model must describe exactly
@@ -652,7 +673,26 @@ async def _receive_new_upload_body(
         raise
 
 
-async def _verify_upload_checksum(
+async def _adopt_staged_upload(
+    file: StagedUpload, partial_file_path: str, *, size: int, max_upload_size: int
+) -> tuple[str | None, int, JSONResponse | None]:
+    """Take over a body already received into the bucket, without copying it.
+
+    Same result as :func:`_receive_new_upload_body`. The staging file is in the
+    bucket root and holds the bytes of the earlier attempts too.
+    """
+    enforce_size_cap(file.size or 0, max_upload_size)
+    enforce_declared_size_cap(file.size or 0, size)
+    total_bytes = await file.complete()
+    if Path(partial_file_path).exists():
+        remove(partial_file_path)
+    if total_bytes < size:
+        replace(file.staging, partial_file_path)
+        return None, total_bytes, _partial_upload_response(total_bytes, size)
+    return file.staging, total_bytes, None
+
+
+async def verify_upload_checksum(
     file_location_tmp: str, *, declared: str, fused_sha: _DigestLike | None
 ) -> str:
     """Return the received digest, raising when it does not match *declared*."""
@@ -664,6 +704,11 @@ async def _verify_upload_checksum(
         # Compressed uploads: the fused hasher would cover the raw compressed
         # bytes — hash the finalized decompressed file.
         actual = await compute_sha256_async(file_location_tmp)
+    return require_checksum(declared, actual)
+
+
+def require_checksum(declared: str, actual: str) -> str:
+    """Return *actual*, raising when it is not the *declared* digest."""
     if not verify_sha256_digest(declared, actual):
         raise ChecksumMismatchError(
             message=f"Checksum mismatch: expected {declared}, got {actual}",
@@ -672,7 +717,7 @@ async def _verify_upload_checksum(
     return actual
 
 
-async def _broadcast_and_respond(
+async def broadcast_and_respond(
     *,
     src: LocalFile | None,
     cid: str,
@@ -683,21 +728,21 @@ async def _broadcast_and_respond(
     resolution: str,
     result: ArbitrationResult,
     path: str,
-    file: UploadFile,
+    filename: str | None,
 ) -> JSONResponse:
     """Broadcast the pre-captured metadata (outside the lock) and build the 201."""
     if src:
         manager = bucket_manager.get_manager(bucket)
         await manager.send_message(Event(cid, local_bucket, bucket, EventName.added, src))
     log.info(
-        f'{ActionLabel.UPLOAD} "{_wire_relpath(bucket, path, file.filename)}" (CID: {cid}) '
+        f'{ActionLabel.UPLOAD} "{_wire_relpath(bucket, path, filename)}" (CID: {cid}) '
         f"{format_bytes(total_bytes)} {format_duration(monotonic() - t0, subsecond=True)}"
     )
     return JSONResponse(
         status_code=201,
         content={
             "info": "File uploaded successfully",
-            "file": _wire_relpath(bucket, path, file.filename),
+            "file": _wire_relpath(bucket, path, filename),
             "resolution": resolution,
             # ADR-0023: the recorded causal version (merged clock + corrected mtime)
             # so the uploader can mirror the agreed base exactly.
@@ -709,7 +754,7 @@ async def _broadcast_and_respond(
     )
 
 
-def _reject_covered_by_tree_delete(file_location: str, path: str, file: UploadFile) -> None:
+def reject_covered_by_tree_delete(file_location: str, path: str, filename: str | None) -> None:
     """Refuse an upload landing inside a subtree another client is removing.
 
     Such a file recreates what the deleting peer removed, the rmtree fails with
@@ -721,7 +766,7 @@ def _reject_covered_by_tree_delete(file_location: str, path: str, file: UploadFi
     log.debug(f"[TREE-DELETE] Refused an upload inside an in-flight delete: {file_location}")
     raise ConflictError(
         message="Path is being deleted",
-        details={"path": path, "filename": file.filename},
+        details={"path": path, "filename": filename},
     )
 
 
@@ -802,7 +847,7 @@ def _prepare_upload_targets(
 
     file_location = f"{file_directory}/{file.filename}"
     # A subtree another client is removing right now is closed to writes.
-    _reject_covered_by_tree_delete(file_location, path, file)
+    reject_covered_by_tree_delete(file_location, path, file.filename)
     # The destination is snapshotted before the body streams: if it is
     # deleted, renamed away or recreated while the upload runs, the final
     # move must not commit over it (same contract as the P2P master gate).
@@ -860,6 +905,10 @@ async def _receive_upload_body(
     Returns ``(temp_path, total_bytes, early_response)``; an early response is
     a 202 (partial chunk) or 416 (resync) the caller must return immediately.
     """
+    if isinstance(file, StagedUpload):
+        return await _adopt_staged_upload(
+            file, targets.partial_file_path, size=size, max_upload_size=max_upload_size
+        )
     if is_resumable:
         # A compressed body cannot be resumed (validation rejects it), so the
         # fused hasher is always present on this path.
@@ -907,7 +956,6 @@ def _cleanup_upload_artifacts(
                     log.debug(f"Cleaned up stale partial file: {artifact}")
 
 
-@auth_router.post(rest_bucket_template(REST_FILES_SUFFIX))
 @limiter.limit(RATE_LIMIT_UPLOAD)
 async def upload_file(
     request: Request,  # Required by rate limiter
@@ -1028,7 +1076,9 @@ async def upload_file(
         # after the copy). Excluded for compressed uploads — the verified
         # hash is of the DECOMPRESSED content, which only exists after the
         # raw copy is expanded below.
-        fused_sha = None if is_compressed else hashlib.sha256()
+        fused_sha: _DigestLike | None = None if is_compressed else hashlib.sha256()
+        if isinstance(file, StagedUpload):
+            fused_sha = file.digest
 
         received_tmp, total_bytes, early = await _receive_upload_body(
             file,
@@ -1051,7 +1101,7 @@ async def upload_file(
         # *before* touching any file metadata so rejected uploads never alter
         # existing on-disk state.
         assert file_location_tmp is not None  # a completed/partial upload holds a temp
-        sha256sum_tmp = await _verify_upload_checksum(
+        sha256sum_tmp = await verify_upload_checksum(
             file_location_tmp, declared=sha256sum, fused_sha=fused_sha
         )
 
@@ -1061,10 +1111,10 @@ async def upload_file(
 
         local_bucket = f"{buckets_path}/{bucket}"
         try:
-            src, resolution, result, early = await _arbitrate_publish_upload(
+            src, resolution, result, early = await arbitrate_publish_upload(
                 bucket=bucket,
                 path=path,
-                file=file,
+                filename=file.filename,
                 cid=cid,
                 mtime=mtime,
                 permissions=permissions,
@@ -1089,12 +1139,14 @@ async def upload_file(
             raise
         if early is not None:
             return early
+        if isinstance(file, StagedUpload):
+            await file.publish(sha256sum_tmp)
         # The temp was atomically published to its final path; clear it so the
         # ``finally`` cleanup leaves the (preserved) partial/backup alone.
         file_location_tmp = None
         assert result is not None  # a published upload always has an arbitration result
 
-        return await _broadcast_and_respond(
+        return await broadcast_and_respond(
             src=src,
             cid=cid,
             local_bucket=local_bucket,
@@ -1104,7 +1156,7 @@ async def upload_file(
             resolution=resolution,
             result=result,
             path=path,
-            file=file,
+            filename=file.filename,
         )
     except OSError as e:
         log.error(f"Upload failed for file {file.filename}: {e}", exc_info=True)
@@ -1119,3 +1171,12 @@ async def upload_file(
         )
     finally:
         _cleanup_upload_artifacts(file_location_tmp, partial_file_path, backup_path)
+
+
+# Not the decorator: only this form names its route class.
+auth_router.add_api_route(
+    rest_bucket_template(REST_FILES_SUFFIX),
+    upload_file,
+    methods=["POST"],
+    route_class_override=StagedUploadRoute,
+)

@@ -14,7 +14,7 @@ a burst of uploads inside the window is still counted. The quota is a policy
 cap, not a hard invariant: writes already admitted concurrently can land it a
 few files over, the same window the bucket-count quota has.
 
-Consumers: ``hsync_server.api.files.upload`` and
+Consumers: ``hsync_server.api.files.upload``, ``hsync_server.api.files.streams`` and
 ``hsync_server.api.files.delta.apply``.
 """
 
@@ -31,6 +31,7 @@ from hsync_common.path_validation import is_internal_name
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import get_buckets_path, get_max_storage_per_account
 from hsync_server.exceptions import StorageQuotaExceededError
+from hsync_server.stream_sessions import stream_sessions
 
 __all__ = [
     "BUCKET_SIZE_TTL_S",
@@ -118,7 +119,13 @@ def enforce_storage_quota(bucket: str, growth: int) -> None:
     owner = store.get_owner(bucket)
     if owner is None or owner.role == "admin":
         return
-    used = sum(_bucket_size(name) for name in store.get_owned_buckets(owner.id))
+    # Transfer sessions grow for hours before their commit: what they staged is
+    # skipped by the walk but already occupies the volume.
+    sessions = stream_sessions()
+    used = sum(
+        _bucket_size(name) + sessions.staged_bytes(name)
+        for name in store.get_owned_buckets(owner.id)
+    )
     if used + growth > quota:
         raise StorageQuotaExceededError(
             details={"quota": quota, "used": used, "requested": growth},

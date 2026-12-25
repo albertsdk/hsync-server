@@ -90,6 +90,8 @@ class ConnectionEntry:
     device_name: str
     address: str
     connected_at: float
+    # Copies transfer sessions before their commit (``Capability.early_download``).
+    reads_early: bool = False
 
     @property
     def account_id(self) -> str:
@@ -142,17 +144,26 @@ class ConnectionManager:
         ):
             self.active_connections.pop(cid, None)
 
-    async def _send_to_all(self, payload: dict[str, Any], skip_cid: str | None = None) -> None:
+    async def _send_to_all(
+        self,
+        payload: dict[str, Any],
+        skip_cid: str | None = None,
+        *,
+        early_readers_only: bool = False,
+    ) -> None:
         """Send *payload* to every connected client, re-checking authz per recipient.
 
         ``skip_cid`` excludes one sender (file events must not be echoed back
         to the connection that produced them; broadcast frames use ``None``).
+        ``early_readers_only`` leaves out the devices without ``early_download``.
         Dead sockets and revoked accounts are dropped silently — the same
         re-checks ``send_message`` has always applied.
         """
         store = get_auth_store()
         for cid, entry in tuple(self.active_connections.items()):
             if skip_cid is not None and cid == skip_cid:
+                continue
+            if early_readers_only and not entry.reads_early:
                 continue
             # Re-check recipient access before delivering: status, key expiry,
             # generation and (for a prior-key session) the grace deadline — a
@@ -187,6 +198,10 @@ class ConnectionManager:
         Dead sockets and revoked accounts are dropped silently.
         """
         await self._send_to_all(dict(event.to_dict()), skip_cid=event.cid)
+
+    async def send_stream_frame(self, frame: dict[str, Any], origin_cid: str) -> None:
+        """Send a session frame (ADR-0071) to the devices that read early."""
+        await self._send_to_all(frame, skip_cid=origin_cid, early_readers_only=True)
 
     async def send_presence(self, payload: dict[str, Any]) -> None:
         """Broadcast a presence frame to every connected client.

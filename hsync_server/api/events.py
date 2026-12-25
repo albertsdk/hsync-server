@@ -85,6 +85,7 @@ from hsync_server.rate_limiter import (
     resolve_client_address,
 )
 from hsync_server.routers import public_router
+from hsync_server.stream_sessions import bind_event_loop, stream_reads
 
 _VALID_EVENT_NAMES = frozenset(e.value for e in EventName)
 
@@ -147,12 +148,12 @@ async def _dispatching_authenticate(
     websocket: WebSocket,
     cid: str,
     client_ip: str,
-) -> tuple[AuthContext, str] | None:
+) -> tuple[AuthContext, str, set[Capability]] | None:
     """Authenticate a WebSocket client via the shared account token.
 
-    Returns the :class:`AuthContext` and the device name on success, or
-    ``None`` on failure (the connection is closed inside this function before
-    returning).
+    Returns the :class:`AuthContext`, the device name and the capabilities the
+    device advertised on success, or ``None`` on failure (the connection is
+    closed inside this function before returning).
     """
     try:
         auth_data = await asyncio.wait_for(websocket.receive_text(), timeout=get_ws_auth_timeout())
@@ -209,7 +210,11 @@ async def _dispatching_authenticate(
             f"(account={ctx.name}, capabilities: {sorted(c.value for c in client_caps) or 'none'})"
         )
 
-        server_caps: set[Capability] = {Capability.tombstones, Capability.vector_clocks}
+        server_caps: set[Capability] = {
+            Capability.tombstones,
+            Capability.vector_clocks,
+            Capability.early_transfer,
+        }
         if get_compression_enabled():
             server_caps.add(Capability.compression)
         if get_delta_enabled():
@@ -221,7 +226,7 @@ async def _dispatching_authenticate(
         # Throttled last_used_at update.
         store.touch_last_used(ctx.id)
 
-        return ctx, device_name
+        return ctx, device_name, client_caps
 
     except TimeoutError:
         log.warning(f"{ActionLabel.WS} Auth timeout for {cid} from {client_ip}")
@@ -241,6 +246,8 @@ def _register_client(
     ctx: AuthContext,
     address: str,
     device_name: str,
+    *,
+    reads_early: bool = False,
 ) -> bool:
     """Register *websocket* under *cid* with auth metadata, evicting the same account's stale socket.
 
@@ -267,6 +274,7 @@ def _register_client(
         device_name=device_name,
         address=address,
         connected_at=time.time(),
+        reads_early=reads_early,
     )
     log.info(
         f"{ActionLabel.WS} Client connected: {manager.describe(cid)} "
@@ -288,6 +296,17 @@ async def _broadcast_presence(
     """
     connected, total = registry.presence_counts(bucket)
     await manager.send_presence(dict(build_ws_presence(connected=connected, total=total)))
+
+
+async def _announce_open_sessions(
+    websocket: WebSocket, bucket: str, cid: str, *, reads_early: bool
+) -> None:
+    """Tell a device that has just connected which sessions it can read (ADR-0071)."""
+    if not reads_early:
+        return
+    bind_event_loop(asyncio.get_running_loop())
+    for frame in stream_reads().open_frames(bucket, cid):
+        await websocket.send_json(frame)
 
 
 async def _process_one_message(
@@ -522,7 +541,7 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
             bucket_manager.release_handshake(client_ip)
         if admitted is None:
             return
-        ctx, device_name = admitted
+        ctx, device_name, client_caps = admitted
         if ctx.role == "admin" and not admin_network_allowed(client_address):
             log.warning(f"{ActionLabel.WS} Admin token refused from {client_address} ({cid})")
             await websocket.close(code=4003, reason="Invalid API key")
@@ -543,12 +562,23 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
         slot_acquired = True
 
         manager = bucket_manager.get_manager(bucket)
-        if not _register_client(manager, bucket, cid, websocket, ctx, client_address, device_name):
+        reads_early = Capability.early_download in client_caps
+        if not _register_client(
+            manager,
+            bucket,
+            cid,
+            websocket,
+            ctx,
+            client_address,
+            device_name,
+            reads_early=reads_early,
+        ):
             log.warning(f"{ActionLabel.WS} Rejecting cid {cid}: already in use by another account")
             await websocket.close(code=4000, reason="Client ID already in use")
             return
         registered = manager
         await _broadcast_presence(bucket, manager, bucket_manager)
+        await _announce_open_sessions(websocket, bucket, cid, reads_early=reads_early)
 
         # Per-connection rate limiter and heartbeat setup.
         ws_bucket = create_ws_message_bucket()

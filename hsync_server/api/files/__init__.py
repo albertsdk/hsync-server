@@ -31,24 +31,40 @@ from hsync_server.api.files.permissions import (
     patch_file_permissions,
 )
 from hsync_server.api.files.rename import rename_file
+from hsync_server.api.files.streams import (
+    commit_stream,
+    discard_stream,
+    get_stream,
+    open_stream,
+    read_stream_blocks,
+    read_stream_manifest,
+    write_stream_blocks,
+)
 from hsync_server.api.files.symlinks import create_symlink
 from hsync_server.api.files.upload import upload_file
 
 __all__ = [
     "apply_metadata_to_existing_file",
+    "commit_stream",
     "create_symlink",
     "delete_file",
     "delta_apply",
+    "discard_stream",
     "download_file",
     "get_delta_data",
     "get_delta_signatures",
     "get_dirs",
     "get_files",
+    "get_stream",
     "get_tombstones",
     "get_upload_status",
+    "open_stream",
     "patch_file_permissions",
     "post_delta_signatures",
     "post_tombstones",
+    "read_stream_blocks",
+    "read_stream_manifest",
     "rename_file",
     "upload_file",
+    "write_stream_blocks",
 ]

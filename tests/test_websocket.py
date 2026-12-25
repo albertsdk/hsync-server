@@ -92,7 +92,7 @@ def _auth_frame(token: str) -> str:
 
 def _expected_server_caps() -> set[Capability]:
     """The capability set the server advertises on auth success (ADR-0024)."""
-    caps = {Capability.tombstones, Capability.vector_clocks}
+    caps = {Capability.tombstones, Capability.vector_clocks, Capability.early_transfer}
     if get_compression_enabled():
         caps.add(Capability.compression)
     if get_delta_enabled():

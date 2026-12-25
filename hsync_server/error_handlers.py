@@ -27,6 +27,7 @@ from .exceptions import (
     BucketQuotaExceededError,
     ConflictError,
     ConflictLostError,
+    EarlyReadLimitError,
     FileOperationError,
     ForbiddenError,
     HSyncError,
@@ -36,6 +37,8 @@ from .exceptions import (
     ResourceNotFoundError,
     StorageQuotaExceededError,
     SupersededError,
+    TransferSessionBusyError,
+    TransferSessionLimitError,
     ValidationError,
 )
 
@@ -55,6 +58,9 @@ EXCEPTION_STATUS_CODES: dict[type, int] = {
     InsufficientStorageError: status.HTTP_507_INSUFFICIENT_STORAGE,
     AuthRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
     BucketProbeLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    TransferSessionLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
+    TransferSessionBusyError: status.HTTP_409_CONFLICT,
+    EarlyReadLimitError: status.HTTP_503_SERVICE_UNAVAILABLE,
     FileOperationError: status.HTTP_500_INTERNAL_SERVER_ERROR,
     HSyncError: status.HTTP_500_INTERNAL_SERVER_ERROR,
 }
