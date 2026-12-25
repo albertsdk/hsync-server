@@ -9,24 +9,40 @@ import { json } from "../test/fetch";
 import { renderAt, sent, serve } from "../test/harness";
 
 describe("connections", () => {
-  it("disconnects one session by bucket and id", async () => {
+  const connection = (cid: string, device_name: string) => ({
+    cid,
+    bucket: "photos",
+    account_id: "a1",
+    account_name: "alice",
+    device_name,
+    address: "10.0.0.5",
+    connected_at: 1_700_000_000,
+  });
+
+  it("filters by device name and shows the id under equal names", async () => {
     serve({
       "GET /api/v1/admin/connections": () =>
-        json([
-          {
-            cid: "c/1",
-            bucket: "photos",
-            account_id: "a1",
-            account_name: "laptop",
-            address: "10.0.0.5",
-            connected_at: 1_700_000_000,
-          },
-        ]),
+        json([connection("cid-1", "NAS"), connection("cid-2", "NAS"), connection("cid-3", "Phone")]),
+    });
+    const user = userEvent.setup();
+    renderAt("/connections");
+    expect(await screen.findByRole("columnheader", { name: "Device" })).toBeInTheDocument();
+    expect(screen.getByText("Phone")).toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox"), "nas");
+    expect(screen.queryByText("Phone")).not.toBeInTheDocument();
+    expect(screen.getAllByText("NAS")).toHaveLength(2);
+    expect(screen.getByText("cid-1")).toBeInTheDocument();
+    expect(screen.getByText("cid-2")).toBeInTheDocument();
+  });
+
+  it("disconnects one session by bucket and id", async () => {
+    serve({
+      "GET /api/v1/admin/connections": () => json([connection("c/1", "Laptop")]),
       "DELETE /api/v1/admin/connections/photos/c%2F1": () => new Response(null, { status: 204 }),
     });
     const user = userEvent.setup();
     renderAt("/connections");
-    await user.click(await screen.findByRole("button", { name: "Disconnect: laptop, photos" }));
+    await user.click(await screen.findByRole("button", { name: "Disconnect: alice, Laptop, photos" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     expect(await screen.findByText("Connection closed.")).toBeInTheDocument();

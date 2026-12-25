@@ -18,6 +18,7 @@ applied to disk and rebroadcast to the other subscribers of the same bucket.
 
 **Handshake and admission**
 - Token verify (`hsync_server/auth.py::verify_token`) runs on a worker thread so the account-store read never blocks the loop; a `protocol_version` mismatch against `PROTOCOL_VERSION_WS` is a hard fail.
+- The auth frame's `label` (device name, `hsync-common/hsync_common/device_name.py::is_valid_device_name`) is checked last, so an unauthenticated peer learns nothing from it; a refused one answers `invalid_label`, closes `4000` and is never logged. It lives on `hsync_server/api/connection_manager.py::ConnectionEntry` for log lines (`::describe_client`) and the admin list only: it is not unique, never keys a lookup and is not sent to other clients.
 - Bucket missing and no membership both close `4009` (indistinguishable). An admin token from outside the admin networks closes `4003`; a cid owned by another account closes `4000`.
 - The reply advertises the server's **honest** capability set (ADR-0024): `tombstones` + `vector_clocks` always, `compression`/`delta` only when enabled.
 - The token is verified **before** the per-IP slot is reserved (`hsync_server/api/connection_manager.py::BucketConnectionManager.try_acquire_slot`), so unauthenticated sockets cannot exhaust the allowance of the addresses behind a proxy. Handshakes still authenticating hold a slot from a separate pool (`::try_acquire_handshake`), released in `finally`; past it the socket closes `1013`.

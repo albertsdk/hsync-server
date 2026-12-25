@@ -172,9 +172,10 @@ export const ru: Dictionary = {
 
   "connections.title": "Активные подключения",
   "connections.subtitle": "Клиенты, подключённые по WebSocket прямо сейчас. Список обновляется каждые несколько секунд.",
-  "connections.filter": "Фильтр по учётной записи, бакету или адресу",
+  "connections.filter": "Фильтр по учётной записи, устройству, бакету или адресу",
   "connections.empty": "Нет подключённых клиентов.",
   "connections.account": "Учётная запись",
+  "connections.device": "Устройство",
   "connections.bucket": "Бакет",
   "connections.address": "Адрес",
   "connections.since": "Подключён",

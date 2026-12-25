@@ -315,7 +315,8 @@ sudo ufw allow 9753/tcp
 **WebSocket connection fails:**
 - The client must send an `auth` frame as the first message. The URL is
   `wss://host:9753/api/v1/buckets/{bucket}/events/{cid}`.
-- Check the close code: `4001` first frame was not a valid `auth` message;
+- Check the close code: `4000` invalid client ID, bucket name or device name;
+  `4001` first frame was not a valid `auth` message;
   `4002` protocol version mismatch; `4003` invalid API key; `4008`
   authentication timeout.
 - See [API → WebSocket Authentication Flow](api.md#authentication-flow).

@@ -28,7 +28,12 @@ def _entry(ws, account_id="acct1", gen=1, bucket="bucket1", key_kind="active", p
         prior_expires_at=prior_expires,
     )
     return ConnectionEntry(
-        websocket=ws, ctx=ctx, bucket=bucket, address="127.0.0.1", connected_at=0.0
+        websocket=ws,
+        ctx=ctx,
+        bucket=bucket,
+        device_name="test-device",
+        address="127.0.0.1",
+        connected_at=0.0,
     )
 
 
@@ -334,15 +339,34 @@ class TestCidOwnership:
         attacker_socket = MagicMock()
 
         assert _register_client(
-            manager, "b", "shared-cid", owner_socket, self._ctx("acct1"), "127.0.0.1"
+            manager, "b", "shared-cid", owner_socket, self._ctx("acct1"), "127.0.0.1", "test-device"
         )
         assert not _register_client(
-            manager, "b", "shared-cid", attacker_socket, self._ctx("acct2"), "127.0.0.1"
+            manager,
+            "b",
+            "shared-cid",
+            attacker_socket,
+            self._ctx("acct2"),
+            "127.0.0.1",
+            "test-device",
         )
 
         entry = manager.active_connections["shared-cid"]
         assert entry.account_id == "acct1"
         assert entry.websocket is owner_socket
+
+    async def test_a_registered_session_is_described_with_its_device_name(self):
+        from hsync_server.api.events import _register_client
+
+        manager = ConnectionManager()
+        socket = MagicMock()
+        assert manager.describe("cid") == "cid"
+        assert _register_client(manager, "b", "cid", socket, self._ctx("a"), "127.0.0.1", "NAS")
+        assert manager.active_connections["cid"].device_name == "NAS"
+        assert manager.describe("cid") == 'cid, "NAS"'
+
+        manager.disconnect("cid", socket)
+        assert manager.describe("cid") == "cid"
 
     async def test_the_same_account_may_reclaim_its_cid(self):
         from hsync_server.api.events import _register_client
@@ -350,8 +374,12 @@ class TestCidOwnership:
         manager = ConnectionManager()
         first, second = MagicMock(), MagicMock()
 
-        assert _register_client(manager, "b", "cid", first, self._ctx("acct1"), "127.0.0.1")
-        assert _register_client(manager, "b", "cid", second, self._ctx("acct1"), "127.0.0.1")
+        assert _register_client(
+            manager, "b", "cid", first, self._ctx("acct1"), "127.0.0.1", "test-device"
+        )
+        assert _register_client(
+            manager, "b", "cid", second, self._ctx("acct1"), "127.0.0.1", "test-device"
+        )
         await asyncio.sleep(0)
 
         assert manager.active_connections["cid"].websocket is second

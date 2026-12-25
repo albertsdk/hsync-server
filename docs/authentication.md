@@ -45,12 +45,13 @@ Client                              HSYNC Server
   │                                       │
   │── {"type": "auth",                    │
   │    "token": "hs_<id>_<secret>",       │
+  │    "label": "Office NAS",             │
   │    "app_version": "1.2.3",            │
   │    "protocol_version": "ws/1",        │
   │    "capabilities": ["compression",    │
   │                     "delta"]} ───────▶│
-  │                                       │── check protocol_version, CID
   │                                       │── verify account token
+  │                                       │── check protocol_version, label
   │                                       │── check bucket access
   │                                       │   ├── ❌ no access → close 4009
   │                                       │   └── ✅ → register connection

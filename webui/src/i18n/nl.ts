@@ -172,9 +172,10 @@ export const nl: Dictionary = {
 
   "connections.title": "Actieve verbindingen",
   "connections.subtitle": "Clients die nu via WebSocket verbonden zijn. De lijst wordt om de paar seconden vernieuwd.",
-  "connections.filter": "Filteren op account, bucket of adres",
+  "connections.filter": "Filteren op account, apparaat, bucket of adres",
   "connections.empty": "Er is geen client verbonden.",
   "connections.account": "Account",
+  "connections.device": "Apparaat",
   "connections.bucket": "Bucket",
   "connections.address": "Adres",
   "connections.since": "Verbonden",

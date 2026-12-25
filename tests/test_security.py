@@ -390,7 +390,11 @@ class TestWebSocketEventSecurity:
 
         from hsync_server.constants import HSYNC_VERSION
 
-        return dumps(build_ws_auth_request(token=token, app_version=HSYNC_VERSION, capabilities=[]))
+        return dumps(
+            build_ws_auth_request(
+                token=token, label="test-device", app_version=HSYNC_VERSION, capabilities=[]
+            )
+        )
 
     @pytest.mark.asyncio
     async def test_traversal_event_not_applied(self, mock_websocket, tmp_path):

@@ -241,7 +241,9 @@ not counted. The samples live in memory, so a restart starts a new hour; for
 long-term monitoring scrape `/metrics`.
 
 `GET /api/v1/admin/connections` lists the live WebSocket sessions (`cid`,
-`bucket`, `account_id`, `account_name`, `address`, `connected_at`).
+`bucket`, `account_id`, `account_name`, `device_name`, `address`,
+`connected_at`). `device_name` is the name the device declares for itself: two
+devices may share one, so identify a session by its `cid`.
 `DELETE /api/v1/admin/connections/{bucket}/{cid}` closes one with code `1012`,
 so the client reconnects; to keep an account out, disable it instead. An
 unknown session answers `404`.
@@ -652,7 +654,7 @@ sequenceDiagram
 
     C->>S: ① WebSocket Connect
     S->>C: ② Connection Accepted
-    C->>S: ③ {"type": "auth", "token", "app_version", "protocol_version", "capabilities"}
+    C->>S: ③ {"type": "auth", "token", "label", "app_version", "protocol_version", "capabilities"}
     alt ④a Valid token + matching protocol
         S->>C: ⑤ {"type": "auth", "status": "ok", "protocol_version", "app_version", "capabilities"}
         Note over C,S: ⑥ Client is now authenticated
@@ -660,13 +662,18 @@ sequenceDiagram
         S->>C: Close (4003: Invalid API key)
     else ④c Protocol mismatch
         S->>C: {"type": "auth", "status": "error", "error": "protocol_incompatible", ...} + Close (4002)
+    else ④d Missing or malformed device name
+        S->>C: {"type": "auth", "status": "error", "error": "invalid_label", ...} + Close (4000)
     end
 ```
 
 The first frame must be `{"type": "auth", "token": "<account_token>",
-"app_version": "...", "protocol_version": "<peer protocol>", "capabilities":
-[...]}`. On a `protocol_version` mismatch the server sends an `auth`/`error`
-reply and closes. Otherwise it answers with its own `protocol_version`,
+"label": "<device name>", "app_version": "...", "protocol_version":
+"<peer protocol>", "capabilities": [...]}`. `label` is required: 1 to 64
+characters, without surrounding whitespace, control or invisible characters.
+Administrators see it next to the session; other clients do not. On a
+`protocol_version` mismatch or an invalid `label` the server sends an
+`auth`/`error` reply and closes. Otherwise it answers with its own `protocol_version`,
 `app_version` and `capabilities` (compression, delta, tombstones,
 vector_clocks); both sides use the intersection.
 
@@ -674,7 +681,7 @@ vector_clocks); both sides use the intersection.
 
 | Code | Meaning |
 |------|---------|
-| `4000` | Invalid client ID or bucket name; connection replaced by a newer one |
+| `4000` | Invalid client ID, bucket name or device name; connection replaced by a newer one |
 | `4001` | Invalid auth message (first frame was not a valid `auth` message) |
 | `4002` | Version incompatible (client/server protocol mismatch) |
 | `4003` | Invalid token / authentication failed (invalid, disabled, expired, revoked) |

@@ -52,6 +52,7 @@ async def open_ws(
     ws = await websockets.connect(uri, max_size=None)
     frame = build_ws_auth_request(
         token=token if token is not None else api_key,
+        label="test-device",
         app_version="bb-test",
         capabilities=[],
     )

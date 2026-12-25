@@ -127,14 +127,20 @@ class TestPresenceWithMember:
             )
             try:
                 frame = build_ws_auth_request(
-                    token=member_token, app_version="bb-test", capabilities=[]
+                    token=member_token, label="test-device", app_version="bb-test", capabilities=[]
                 )
                 await ws.send(json.dumps(frame))
                 reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
                 assert reply["type"] == "auth"
                 assert reply["status"] == "ok"
 
-                # Then presence reports the connected member (admins excluded)
+                # Then the administrator sees the session with its device name
+                sessions = bb_http.get("/api/v1/admin/connections").json()
+                assert [s["device_name"] for s in sessions if s["account_id"] == client_id] == [
+                    "test-device"
+                ]
+
+                # And presence reports the connected member (admins excluded)
                 async with httpx.AsyncClient(
                     base_url=base_url,
                     headers={"Authorization": f"Bearer {api_key}"},

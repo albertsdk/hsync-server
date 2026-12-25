@@ -1607,6 +1607,11 @@ export interface components {
             cid: string;
             /** Connected At */
             connected_at: number;
+            /**
+             * Device Name
+             * @description Name the device declares for itself; not unique
+             */
+            device_name: string;
         };
         /** CreateBucketRequest */
         CreateBucketRequest: {

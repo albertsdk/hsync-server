@@ -178,9 +178,10 @@ export const en = {
 
   "connections.title": "Live connections",
   "connections.subtitle": "Clients connected over WebSocket right now. The list refreshes every few seconds.",
-  "connections.filter": "Filter by account, bucket or address",
+  "connections.filter": "Filter by account, device, bucket or address",
   "connections.empty": "No client is connected.",
   "connections.account": "Account",
+  "connections.device": "Device",
   "connections.bucket": "Bucket",
   "connections.address": "Address",
   "connections.since": "Connected",

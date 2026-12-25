@@ -173,9 +173,10 @@ export const zh: Dictionary = {
 
   "connections.title": "活动连接",
   "connections.subtitle": "当前通过 WebSocket 连接的客户端。列表每隔几秒刷新一次。",
-  "connections.filter": "按账户、存储桶或地址筛选",
+  "connections.filter": "按账户、设备、存储桶或地址筛选",
   "connections.empty": "当前没有客户端连接。",
   "connections.account": "账户",
+  "connections.device": "设备",
   "connections.bucket": "存储桶",
   "connections.address": "地址",
   "connections.since": "连接时间",

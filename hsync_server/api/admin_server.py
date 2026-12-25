@@ -173,6 +173,7 @@ class ConnectionInfo(BaseModel):
     bucket: str
     account_id: str
     account_name: str
+    device_name: str = Field(description="Name the device declares for itself; not unique")
     address: str
     connected_at: int
 
@@ -542,6 +543,7 @@ async def list_connections(request: Request, response: Response) -> list[Connect
             bucket=entry.bucket,
             account_id=entry.account_id,
             account_name=entry.ctx.name,
+            device_name=entry.device_name,
             address=entry.address,
             connected_at=int(entry.connected_at),
         )

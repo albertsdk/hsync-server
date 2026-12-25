@@ -247,7 +247,12 @@ class TestWsNegative:
             try:
                 await ws.send(
                     json.dumps(
-                        build_ws_auth_request(token=api_key, app_version="bb-test", capabilities=[])
+                        build_ws_auth_request(
+                            token=api_key,
+                            label="test-device",
+                            app_version="bb-test",
+                            capabilities=[],
+                        )
                     )
                 )
             except ConnectionClosed:

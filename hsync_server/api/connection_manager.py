@@ -75,6 +75,11 @@ async def close_quietly(websocket: WebSocket, code: int, reason: str) -> None:
         log.debug(f"{ActionLabel.WS} Socket close failed: {error!r}")
 
 
+def describe_client(cid: str, device_name: str | None) -> str:
+    """Return ``<cid>[, "<device name>"]``, the form session log lines use."""
+    return f'{cid}, "{device_name}"' if device_name else cid
+
+
 @dataclass
 class ConnectionEntry:
     """A registered WebSocket connection with auth metadata."""
@@ -82,6 +87,7 @@ class ConnectionEntry:
     websocket: WebSocket
     ctx: AuthContext
     bucket: str
+    device_name: str
     address: str
     connected_at: float
 
@@ -104,6 +110,11 @@ class ConnectionManager:
 
     def __init__(self) -> None:
         self.active_connections: dict[str, ConnectionEntry] = {}
+
+    def describe(self, cid: str) -> str:
+        """Return *cid* for a log line, with the device name while it is registered."""
+        entry = self.active_connections.get(cid)
+        return describe_client(cid, entry.device_name if entry else None)
 
     def disconnect(self, client_id: str, websocket: WebSocket | None = None) -> None:
         """Remove a client's WebSocket connection.
@@ -161,7 +172,10 @@ class ConnectionManager:
                     entry.websocket.send_json(payload), timeout=_WS_SEND_TIMEOUT_S
                 )
             except Exception as e:
-                log.warning(f"{ActionLabel.WS} Dropping dead/slow connection for {cid}: {e}")
+                log.warning(
+                    f"{ActionLabel.WS} Dropping dead/slow connection for "
+                    f"{describe_client(cid, entry.device_name)}: {e}"
+                )
                 self._drop_if_current(cid, entry.websocket)
                 fire_and_forget(close_quietly(entry.websocket, 1011, "Slow consumer"))
 
@@ -296,7 +310,8 @@ class BucketConnectionManager:
                 fire_and_forget(close_quietly(entry.websocket, code, reason))
                 manager.active_connections.pop(cid, None)
                 log.info(
-                    f"{ActionLabel.WS} Closed connection {cid} (account {account_id}, bucket {bucket})"
+                    f"{ActionLabel.WS} Closed connection {describe_client(cid, entry.device_name)} "
+                    f"(account {account_id}, bucket {bucket})"
                 )
 
     # ------------------------------------------------------------------
@@ -351,7 +366,10 @@ class BucketConnectionManager:
         if entry is None:
             return False
         fire_and_forget(close_quietly(entry.websocket, code, reason))
-        log.info(f"{ActionLabel.WS} Closed connection {cid} (bucket {bucket}) by an administrator")
+        log.info(
+            f"{ActionLabel.WS} Closed connection {describe_client(cid, entry.device_name)} "
+            f"(bucket {bucket}) by an administrator"
+        )
         self._prune_empty_managers()
         return True
 

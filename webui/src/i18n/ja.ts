@@ -172,9 +172,10 @@ export const ja: Dictionary = {
 
   "connections.title": "アクティブな接続",
   "connections.subtitle": "現在 WebSocket で接続しているクライアント。一覧は数秒ごとに更新されます。",
-  "connections.filter": "アカウント、バケット、アドレスで絞り込み",
+  "connections.filter": "アカウント、デバイス、バケット、アドレスで絞り込み",
   "connections.empty": "接続中のクライアントはありません。",
   "connections.account": "アカウント",
+  "connections.device": "デバイス",
   "connections.bucket": "バケット",
   "connections.address": "アドレス",
   "connections.since": "接続日時",

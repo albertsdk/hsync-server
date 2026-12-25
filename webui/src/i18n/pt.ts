@@ -173,9 +173,10 @@ export const pt: Dictionary = {
 
   "connections.title": "Conexões ativas",
   "connections.subtitle": "Clientes conectados por WebSocket agora. A lista é atualizada a cada poucos segundos.",
-  "connections.filter": "Filtrar por conta, bucket ou endereço",
+  "connections.filter": "Filtrar por conta, dispositivo, bucket ou endereço",
   "connections.empty": "Nenhum cliente está conectado.",
   "connections.account": "Conta",
+  "connections.device": "Dispositivo",
   "connections.bucket": "Bucket",
   "connections.address": "Endereço",
   "connections.since": "Conectado",

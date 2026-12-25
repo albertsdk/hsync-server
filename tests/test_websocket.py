@@ -2,13 +2,15 @@
 Tests for WebSocket events endpoint.
 """
 
-from json import dumps
+from json import dumps, loads
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import WebSocket
 from hsync_common.protocol.handshake import (
+    PROTOCOL_VERSION_WS,
     Capability,
+    build_ws_auth_error,
     build_ws_auth_ok,
     build_ws_auth_request,
 )
@@ -81,7 +83,11 @@ class TestEventPathsSafe:
 
 def _auth_frame(token: str) -> str:
     """Serialize a protocol-conformant WebSocket auth frame for tests."""
-    return dumps(build_ws_auth_request(token=token, app_version=HSYNC_VERSION, capabilities=[]))
+    return dumps(
+        build_ws_auth_request(
+            token=token, label="test-device", app_version=HSYNC_VERSION, capabilities=[]
+        )
+    )
 
 
 def _expected_server_caps() -> set[Capability]:
@@ -149,6 +155,47 @@ class TestWebSocketAuthentication:
         await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
 
         mock_websocket.close.assert_called_with(code=4003, reason="Invalid API key")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "label",
+        [None, "", " NAS", "a" * 65, "NAS\nforged", 7, ["NAS"]],
+        ids=["missing", "empty", "padded", "too-long", "newline", "number", "list"],
+    )
+    async def test_invalid_device_name_is_refused(self, mock_websocket, label):
+        """A malformed device name answers ``invalid_label`` and closes 4000."""
+        from hsync_server.api.connection_manager import bucket_manager
+
+        _ensure_test_bucket()
+        frame = loads(_auth_frame(TEST_TOKEN))
+        if label is None:
+            del frame["label"]
+        else:
+            frame["label"] = label
+        mock_websocket.receive_text.return_value = dumps(frame)
+
+        await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+
+        mock_websocket.send_json.assert_called_once_with(
+            build_ws_auth_error(error="invalid_label", client_protocol_version=PROTOCOL_VERSION_WS)
+        )
+        mock_websocket.close.assert_called_once_with(code=4000, reason="Invalid device name")
+        assert bucket_manager.connections() == []
+
+    @pytest.mark.asyncio
+    async def test_device_name_is_checked_after_token_and_protocol(self, mock_websocket):
+        """An invalid name never masks an invalid token or a protocol mismatch."""
+        frame = loads(_auth_frame("wrong-key"))
+        frame["label"] = ""
+        mock_websocket.receive_text.return_value = dumps(frame)
+        await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+        mock_websocket.close.assert_called_once_with(code=4003, reason="Invalid API key")
+
+        mock_websocket.close.reset_mock()
+        frame.update(token=TEST_TOKEN, protocol_version="ws/other")
+        mock_websocket.receive_text.return_value = dumps(frame)
+        await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
+        mock_websocket.close.assert_called_once_with(code=4002, reason="Protocol incompatible")
 
     @pytest.mark.asyncio
     async def test_auth_timeout_closes_connection(self, mock_websocket):

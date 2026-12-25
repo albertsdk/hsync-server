@@ -30,7 +30,9 @@ export function ConnectionsPage() {
     const needle = filter.trim().toLowerCase();
     return (connections.data ?? [])
       .filter((c) =>
-        [c.account_name, c.bucket, c.address].some((field) => field.toLowerCase().includes(needle)),
+        [c.account_name, c.device_name, c.cid, c.bucket, c.address].some((field) =>
+          field.toLowerCase().includes(needle),
+        ),
       )
       .sort((a, b) => b.connected_at - a.connected_at);
   }, [connections.data, filter]);
@@ -60,6 +62,7 @@ export function ConnectionsPage() {
             <thead>
               <tr>
                 <Th>{t("connections.account")}</Th>
+                <Th>{t("connections.device")}</Th>
                 <Th>{t("connections.bucket")}</Th>
                 <Th>{t("connections.address")}</Th>
                 <Th>{t("connections.since")}</Th>
@@ -72,6 +75,11 @@ export function ConnectionsPage() {
               {rows.map((connection) => (
                 <tr key={`${connection.bucket}/${connection.cid}`}>
                   <Td className="font-medium">{connection.account_name}</Td>
+                  <Td>
+                    {/* Names are not unique: the id tells two equal ones apart and matches the server log. */}
+                    <div>{connection.device_name}</div>
+                    <div className="font-mono text-xs text-zinc-500 dark:text-zinc-400">{connection.cid}</div>
+                  </Td>
                   <Td>
                     <Link
                       to={`/buckets/${encodeURIComponent(connection.bucket)}`}
@@ -88,7 +96,7 @@ export function ConnectionsPage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      aria-label={`${t("connections.disconnect")}: ${connection.account_name}, ${connection.bucket}`}
+                      aria-label={`${t("connections.disconnect")}: ${connection.account_name}, ${connection.device_name}, ${connection.bucket}`}
                       onClick={() => setTarget(connection)}
                     >
                       <Unplug aria-hidden className="size-4" />
@@ -103,7 +111,14 @@ export function ConnectionsPage() {
       </Card>
       <ConfirmDialog
         open={target !== null}
-        title={target ? t("connections.disconnectTitle", { name: target.account_name, bucket: target.bucket }) : ""}
+        title={
+          target
+            ? t("connections.disconnectTitle", {
+                name: `${target.account_name} (${target.device_name})`,
+                bucket: target.bucket,
+              })
+            : ""
+        }
         body={t("connections.disconnectBody")}
         confirmLabel={t("connections.disconnect")}
         pending={disconnect.isPending}

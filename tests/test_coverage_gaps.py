@@ -373,6 +373,7 @@ class TestWebSocketCoverageGaps:
             {
                 "type": "auth",
                 "token": TEST_TOKEN,
+                "label": "test-device",
                 "app_version": "1.0.0",
                 "protocol_version": "0.0.0-wrong",
                 "capabilities": [],
@@ -393,6 +394,7 @@ class TestWebSocketCoverageGaps:
                 {
                     "type": "auth",
                     "token": TEST_TOKEN,
+                    "label": "test-device",
                     "app_version": "1.0.0",
                     "protocol_version": None,
                     "capabilities": [],
@@ -425,6 +427,7 @@ class TestWebSocketCoverageGaps:
                 {
                     "type": "auth",
                     "token": TEST_TOKEN,
+                    "label": "test-device",
                     "app_version": "1.0.0",
                     "protocol_version": None,
                     "capabilities": [],
@@ -458,6 +461,7 @@ class TestWebSocketCoverageGaps:
                 {
                     "type": "auth",
                     "token": TEST_TOKEN,
+                    "label": "test-device",
                     "app_version": "1.0.0",
                     "protocol_version": None,
                     "capabilities": [],

@@ -165,9 +165,10 @@ Each WebSocket connection goes through a defined lifecycle:
 ① Client connects    →  ws://host:9753/api/v1/buckets/{bucket}/events/{cid}
 ② Slot acquisition   →  connection_manager.acquire_slot(client_ip)
                            Rejects if max connections per IP or total exceeded
-③ Auth timeout       →  Client must send {"type": "auth", "token": "..."}
+③ Auth timeout       →  Client must send {"type": "auth", "token": "...", "label": "...", …}
                            within HSYNC_WS_AUTH_TIMEOUT seconds (default 10)
-④ Authentication     →  account token verified (SHA-256) against the auth store
+④ Authentication     →  account token verified (SHA-256) against the auth store,
+                           then protocol_version and label (device name) checked
 ⑤ Registration       →  Client registered to bucket's connection pool
 ⑥ Heartbeat loop     →  Server sends ping every HSYNC_WS_HEARTBEAT_INTERVAL (30s)
                            Client must respond with pong within HSYNC_WS_HEARTBEAT_TIMEOUT (10s)

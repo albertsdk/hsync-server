@@ -77,7 +77,12 @@ def live_connection():
     ctx = AuthContext(id="acc1", name="alice", role="client", key_generation=1)
     manager = bucket_manager.get_manager(BUCKET)
     manager.active_connections["cid-1"] = ConnectionEntry(
-        websocket=websocket, ctx=ctx, bucket=BUCKET, address="192.0.2.7", connected_at=1000.0
+        websocket=websocket,
+        ctx=ctx,
+        bucket=BUCKET,
+        device_name="Alice laptop",
+        address="192.0.2.7",
+        connected_at=1000.0,
     )
     try:
         yield websocket
@@ -322,6 +327,7 @@ class TestConnections:
                 "bucket": BUCKET,
                 "account_id": "acc1",
                 "account_name": "alice",
+                "device_name": "Alice laptop",
                 "address": "192.0.2.7",
                 "connected_at": 1000,
             }

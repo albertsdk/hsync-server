@@ -14,7 +14,7 @@ Re-checks (no inter-process bus):
 - Before every broadcast send: same re-check.
 
 Close codes:
-- 4000: invalid CID, invalid bucket name, CORS, replaced connection.
+- 4000: invalid CID, bucket name or device name, CORS, replaced connection.
 - 4001: first frame not ``auth``.
 - 4002: protocol mismatch.
 - 4003: auth failure (invalid key, disabled, expired, revoked).
@@ -32,6 +32,7 @@ from json import JSONDecodeError, loads
 from pathlib import Path
 
 from fastapi import WebSocket, WebSocketDisconnect
+from hsync_common.device_name import is_valid_device_name
 from hsync_common.ids import is_valid_cid
 from hsync_common.models.event import Event, EventName
 from hsync_common.net import source_budget_key
@@ -53,6 +54,7 @@ from hsync_server.api.connection_manager import (
     ConnectionManager,
     bucket_manager,
     close_quietly,
+    describe_client,
     fire_and_forget,
 )
 from hsync_server.api.events_handlers.handlers import (
@@ -110,9 +112,9 @@ def _event_paths_safe(payload: object) -> bool:
     return all(validate_remote_relpath(rel) is not None for rel in rels)
 
 
-def _log_disconnect(cid: str, *, error: str | None = None) -> None:
-    """Log a WebSocket disconnection."""
-    msg = f"{ActionLabel.WS} Disconnected (CID: {cid})"
+def _log_disconnect(client: str, *, error: str | None = None) -> None:
+    """Log the disconnection of *client* (see :func:`describe_client`)."""
+    msg = f"{ActionLabel.WS} Disconnected (CID: {client})"
     if error:
         msg += f" ({error})"
     log.warning(msg)
@@ -145,11 +147,12 @@ async def _dispatching_authenticate(
     websocket: WebSocket,
     cid: str,
     client_ip: str,
-) -> AuthContext | None:
+) -> tuple[AuthContext, str] | None:
     """Authenticate a WebSocket client via the shared account token.
 
-    Returns the :class:`AuthContext` on success, or ``None`` on failure
-    (the connection is closed inside this function before returning).
+    Returns the :class:`AuthContext` and the device name on success, or
+    ``None`` on failure (the connection is closed inside this function before
+    returning).
     """
     try:
         auth_data = await asyncio.wait_for(websocket.receive_text(), timeout=get_ws_auth_timeout())
@@ -190,10 +193,20 @@ async def _dispatching_authenticate(
             await websocket.close(code=4002, reason="Protocol incompatible")
             return None
 
+        device_name = auth_message.get("label")
+        if not is_valid_device_name(device_name):
+            # Never echoed: a refused name may hold characters that forge a log line.
+            log.warning(f"{ActionLabel.WS} Rejecting client {cid} with an invalid device name")
+            await websocket.send_json(
+                build_ws_auth_error(error="invalid_label", client_protocol_version=client_protocol)
+            )
+            await websocket.close(code=4000, reason="Invalid device name")
+            return None
+
         client_caps = decode_capabilities(auth_message.get("capabilities"))
         log.debug(
-            f"{ActionLabel.WS} Client {cid} authenticated (account={ctx.name}, "
-            f"capabilities: {sorted(c.value for c in client_caps) or 'none'})"
+            f"{ActionLabel.WS} Client {describe_client(cid, device_name)} authenticated "
+            f"(account={ctx.name}, capabilities: {sorted(c.value for c in client_caps) or 'none'})"
         )
 
         server_caps: set[Capability] = {Capability.tombstones, Capability.vector_clocks}
@@ -208,7 +221,7 @@ async def _dispatching_authenticate(
         # Throttled last_used_at update.
         store.touch_last_used(ctx.id)
 
-        return ctx
+        return ctx, device_name
 
     except TimeoutError:
         log.warning(f"{ActionLabel.WS} Auth timeout for {cid} from {client_ip}")
@@ -227,6 +240,7 @@ def _register_client(
     websocket: WebSocket,
     ctx: AuthContext,
     address: str,
+    device_name: str,
 ) -> bool:
     """Register *websocket* under *cid* with auth metadata, evicting the same account's stale socket.
 
@@ -240,17 +254,24 @@ def _register_client(
     if stale is not None:
         if stale.account_id != ctx.id:
             return False
-        log.warning(f"{ActionLabel.WS} cid {cid} reconnected: evicting stale registration")
+        log.warning(
+            f"{ActionLabel.WS} cid {describe_client(cid, device_name)} reconnected: "
+            "evicting stale registration"
+        )
         fire_and_forget(close_quietly(stale.websocket, 4000, "Replaced by a newer connection"))
         manager._drop_if_current(cid, stale.websocket)
     manager.active_connections[cid] = ConnectionEntry(
         websocket=websocket,
         ctx=ctx,
         bucket=bucket,
+        device_name=device_name,
         address=address,
         connected_at=time.time(),
     )
-    log.info(f"{ActionLabel.WS} Client connected: {cid} (bucket: {bucket}, account: {ctx.name})")
+    log.info(
+        f"{ActionLabel.WS} Client connected: {manager.describe(cid)} "
+        f"(bucket: {bucket}, account: {ctx.name})"
+    )
     return True
 
 
@@ -287,13 +308,18 @@ async def _process_one_message(
     # frames that never parse. The frame body is never logged — it is
     # attacker-controlled and unbounded.
     if not ws_bucket.acquire():
-        log.warning(f"{ActionLabel.WS} Rate limit exceeded for {cid}, dropping event")
+        log.warning(
+            f"{ActionLabel.WS} Rate limit exceeded for {manager.describe(cid)}, dropping event"
+        )
         return True
 
     try:
         message = loads(data)
     except JSONDecodeError as e:
-        log.error(f"{ActionLabel.WS} Invalid JSON from {cid} ({len(data)} bytes): {e.msg}")
+        log.error(
+            f"{ActionLabel.WS} Invalid JSON from {manager.describe(cid)} "
+            f"({len(data)} bytes): {e.msg}"
+        )
         return True
 
     try:
@@ -304,7 +330,9 @@ async def _process_one_message(
 
         # Authz re-check after the rate-limit gate (avoids unbounded DB contention).
         if not _check_ws_access(ctx, bucket):
-            log.warning(f"{ActionLabel.WS} Access revoked for {cid} on bucket {bucket}")
+            log.warning(
+                f"{ActionLabel.WS} Access revoked for {manager.describe(cid)} on bucket {bucket}"
+            )
             return False
 
         if message.get("name") not in _VALID_EVENT_NAMES:
@@ -318,7 +346,8 @@ async def _process_one_message(
 
         if not _event_paths_safe(src) or not _event_paths_safe(dst):
             log.warning(
-                f"{ActionLabel.WS} Rejected unsafe {event_name.value} event path from {cid}"
+                f"{ActionLabel.WS} Rejected unsafe {event_name.value} event path "
+                f"from {manager.describe(cid)}"
             )
             return True
 
@@ -338,7 +367,10 @@ async def _process_one_message(
     except Exception as e:
         # The frame body is never echoed into the log: it is attacker-controlled
         # and unbounded, and the exception already names the failure.
-        log.error(f"{ActionLabel.WS} Failed to apply a frame from {cid}: {e}", exc_info=True)
+        log.error(
+            f"{ActionLabel.WS} Failed to apply a frame from {manager.describe(cid)}: {e}",
+            exc_info=True,
+        )
 
     return True
 
@@ -402,18 +434,20 @@ async def _message_loop(
             )
             if heartbeat_task in done and heartbeat_task.result() is False:
                 receive_task.cancel()
-                log.warning(f"{ActionLabel.WS} Access revoked for {cid} (heartbeat check)")
+                log.warning(
+                    f"{ActionLabel.WS} Access revoked for {manager.describe(cid)} (heartbeat check)"
+                )
                 await websocket.close(code=4009, reason="Bucket not found")
                 break
             if receive_task in done:
                 try:
                     data = receive_task.result()
                 except TimeoutError:
-                    log.warning(f"{ActionLabel.WS} Heartbeat timeout for {cid}")
+                    log.warning(f"{ActionLabel.WS} Heartbeat timeout for {manager.describe(cid)}")
                     await websocket.close(code=4004, reason="Heartbeat timeout")
                     break
                 except WebSocketDisconnect:
-                    _log_disconnect(cid)
+                    _log_disconnect(manager.describe(cid))
                     break
 
                 should_continue = await _process_one_message(
@@ -427,9 +461,9 @@ async def _message_loop(
                 pass
 
     except WebSocketDisconnect:
-        _log_disconnect(cid)
+        _log_disconnect(manager.describe(cid))
     except Exception as e:
-        _log_disconnect(cid, error=str(e))
+        _log_disconnect(manager.describe(cid), error=str(e))
         await websocket.close()
     finally:
         heartbeat_cancel.set()
@@ -483,11 +517,12 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
             await websocket.close(code=1013, reason="Too many pending handshakes")
             return
         try:
-            ctx = await _dispatching_authenticate(websocket, cid, client_ip)
+            admitted = await _dispatching_authenticate(websocket, cid, client_ip)
         finally:
             bucket_manager.release_handshake(client_ip)
-        if ctx is None:
+        if admitted is None:
             return
+        ctx, device_name = admitted
         if ctx.role == "admin" and not admin_network_allowed(client_address):
             log.warning(f"{ActionLabel.WS} Admin token refused from {client_address} ({cid})")
             await websocket.close(code=4003, reason="Invalid API key")
@@ -508,7 +543,7 @@ async def ws_events(websocket: WebSocket, bucket: str, cid: str) -> None:
         slot_acquired = True
 
         manager = bucket_manager.get_manager(bucket)
-        if not _register_client(manager, bucket, cid, websocket, ctx, client_address):
+        if not _register_client(manager, bucket, cid, websocket, ctx, client_address, device_name):
             log.warning(f"{ActionLabel.WS} Rejecting cid {cid}: already in use by another account")
             await websocket.close(code=4000, reason="Client ID already in use")
             return
