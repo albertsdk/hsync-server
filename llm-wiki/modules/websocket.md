@@ -33,7 +33,7 @@ applied to disk and rebroadcast to the other subscribers of the same bucket.
 - Symlink targets use the shared `is_safe_symlink_target`, including late-binding parent refs (`hsync-common/hsync_common/path_validation.py::has_late_binding_parent_ref`); `renamed` refuses a move that would carry a relative link outside the bucket (`::links_stay_confined`), logged `[SECURITY]`.
 
 **Registry**
-- A reconnecting cid evicts the stale registration **only for the same account** (`hsync_server/api/events.py::_register_client`); otherwise a member could evict someone else's session by reusing its CID.
+- A reconnecting cid evicts the stale registration **only for the same account** (`hsync_server/api/events.py::_register_client`); otherwise a member could evict someone else's session by reusing its CID. `hsync_server/api/authz.py::check_session_cid` applies the same rule to every REST change (`409`): `send_message` skips `event.cid`, so a borrowed CID would hide the change from its owner.
 - `disconnect(cid, websocket)` drops the entry only if it still belongs to the closing socket. Broadcast re-checks each recipient's authz, iterates a snapshot and evicts dead sockets per connection (`hsync_server/api/connection_manager.py::ConnectionManager._send_to_all`); `send_message` skips the originating cid.
 - The registry and presence counters are in-process: correct only because of the one-process-per-state-directory lock (see [../decisions.md](../decisions.md)).
 

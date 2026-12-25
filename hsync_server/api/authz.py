@@ -24,7 +24,10 @@ bucket authorization.
 
 from pathlib import Path
 
+from hsync_common.ids import is_valid_cid
+
 from hsync_server import rename_state
+from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.paths import is_valid_bucket
 from hsync_server.auth import AuthContext
 from hsync_server.auth_store import get_auth_store
@@ -35,6 +38,7 @@ from hsync_server.exceptions import (
     BucketProbeLimitedError,
     ConflictError,
     InvalidBucketNameError,
+    ValidationError,
 )
 from hsync_server.rate_limiter import bucket_probe_limiter
 
@@ -43,6 +47,7 @@ __all__ = [
     "bucket_path",
     "charge_unavailable_bucket",
     "check_bucket_access",
+    "check_session_cid",
     "ensure_bucket_access",
     "has_bucket_access",
     "refuse_bucket_probe",
@@ -111,6 +116,26 @@ def check_bucket_access(bucket: str, ctx: AuthContext) -> None:
         # 404 to avoid leaking existence.
         raise BucketNotFoundError(details={"bucket": bucket})
     rename_state.retry_pending_rename(bucket, str(directory))
+
+
+def check_session_cid(bucket: str, cid: str, ctx: AuthContext) -> None:
+    """Raise unless the caller may sign a change to *bucket* with *cid*.
+
+    The CID names the author in the version history and is the one session the
+    resulting event skips, so another account's connected device must not be
+    named: its owner would never hear of the change. Mirrors the WebSocket
+    endpoint, which refuses a CID in use by another account.
+
+    Raises:
+        ValidationError: The CID is malformed (400).
+        ConflictError: The CID belongs to another account's live session (409).
+    """
+    if not is_valid_cid(cid):
+        raise ValidationError(message="Invalid client ID format", details={"cid": cid})
+    manager = bucket_manager.buckets.get(bucket)
+    session = manager.active_connections.get(cid) if manager else None
+    if session is not None and session.account_id != ctx.id:
+        raise ConflictError(message="Client ID in use by another account", details={"cid": cid})
 
 
 def ensure_bucket_access(bucket: str, ctx: AuthContext) -> None:

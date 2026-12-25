@@ -19,7 +19,7 @@ from hsync_common.protocol.rest import REST_SYMLINKS_SUFFIX, rest_bucket_templat
 from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
 from loguru import logger as log
 
-from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.authz import check_bucket_access, check_session_cid
 from hsync_server.api.paths import require_within_bucket, resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.constants import ActionLabel
@@ -58,8 +58,12 @@ async def create_symlink(
     Raises:
         InvalidBucketNameError: If bucket name is invalid.
         InvalidPathError: If path is invalid.
+        ValidationError: If the client ID is malformed.
+        ConflictError: If the client ID is in use by another account.
     """
     check_bucket_access(bucket, ctx)
+    if cid:
+        check_session_cid(bucket, cid, ctx)
     cid_suffix = f" (CID: {cid})" if cid else ""
     bucket_root = resolve_within_bucket(bucket, "") or ""
 

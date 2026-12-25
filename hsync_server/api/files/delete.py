@@ -18,7 +18,7 @@ from hsync_common.models.event import Event, EventName
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from loguru import logger as log
 
-from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.authz import check_bucket_access, check_session_cid
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.paths import require_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
@@ -56,10 +56,13 @@ async def delete_file(
         InvalidBucketNameError: If bucket name is invalid.
         BucketNotFoundError: If bucket does not exist.
         InvalidPathError: If path is invalid.
+        ValidationError: If the client ID is malformed.
+        ConflictError: If the client ID is in use by another account.
         HSyncFileNotFoundError: If file does not exist.
         DeleteError: If deletion fails.
     """
     check_bucket_access(bucket, ctx)
+    check_session_cid(bucket, cid, ctx)
     # Confine to *this* bucket: the filename is untrusted input and must never
     # escape into a sibling bucket or outside the storage root. The final
     # component is NOT dereferenced: deleting a symlink path removes the link

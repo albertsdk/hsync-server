@@ -27,7 +27,6 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.hashing import is_sha256_hex, verify_sha256_digest
-from hsync_common.ids import is_valid_cid
 from hsync_common.listing import file_entry
 from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
@@ -38,7 +37,7 @@ from hsync_common.permissions import is_valid_octal_permissions
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from loguru import logger as log
 
-from hsync_server.api.authz import check_bucket_access
+from hsync_server.api.authz import check_bucket_access, check_session_cid
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import ensure_sentinel_in_dir, update_file_timestamp
 from hsync_server.api.fs_metadata import set_directory_permissions, set_permissions
@@ -244,10 +243,13 @@ async def rename_file(
         InvalidPathError: If either path is unsafe, or a symlink rename is
             attempted (links replicate through the symlink surface).
         HSyncFileNotFoundError: If the source does not exist.
-        ConflictError: If the destination exists or the checksum guard fails.
+        ConflictError: If the destination exists, the checksum guard fails or the
+            client ID is in use by another account.
         FileOperationError: If the filesystem move fails.
     """
     check_bucket_access(bucket, ctx)
+    if cid:
+        check_session_cid(bucket, cid, ctx)
 
     _validate_rename_request(
         src=src,
@@ -259,7 +261,6 @@ async def rename_file(
 
     src_path, dst_path, is_dir = _resolve_rename_endpoints(bucket, src, dst)
     local_bucket = f"{get_buckets_path()}/{bucket}"
-    origin_cid = cid if is_valid_cid(cid) else ""
 
     # Everything below runs without an ``await`` between the destination check
     # and the move. On one event loop that makes "destination absent" + "rename"
@@ -315,13 +316,13 @@ async def rename_file(
             if version is not None:
                 content["version"] = version
 
-    log.info(f'{ActionLabel.RENAME} "{src}" -> "{dst}" (CID: {origin_cid})')
+    log.info(f'{ActionLabel.RENAME} "{src}" -> "{dst}" (CID: {cid})')
 
     if dst_model is not None:
         await _broadcast_rename(
             bucket=bucket,
             local_bucket=local_bucket,
-            origin_cid=origin_cid,
+            origin_cid=cid,
             src_path=src_path,
             dst_model=dst_model,
         )

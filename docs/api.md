@@ -732,7 +732,7 @@ vector_clocks); both sides use the intersection.
 | 401 | Unauthorized - Missing, empty or invalid token. Transfer bodies (`multipart/form-data` and the delta signature batch) are authenticated before the body is read |
 | 403 | Forbidden - Insufficient permissions (non-admin on `/admin` or `/metrics`, an admin token from outside `HSYNC_ADMIN_ALLOWED_NETWORKS`, member on an administrative operation), or the owner's storage quota `HSYNC_MAX_STORAGE_PER_ACCOUNT` would be exceeded (`HSYNC-3006`) |
 | 404 | Not Found - Resource not found or inaccessible (indistinguishable) |
-| 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), or an auth conflict (name taken, last admin, self-target) |
+| 409 | Conflict — file already present (same SHA-256), stale upload (`superseded`), tie-break loser (`conflict_lost`), delta base changed, a write into a tree a peer is currently deleting (`Path is being deleted`), a `cid` in use by another account's session, or an auth conflict (name taken, last admin, self-target) |
 | 408 | Request Timeout - A request body made no progress within `HSYNC_BODY_STALL_TIMEOUT_SECONDS` (`HSYNC-1009`) |
 | 413 | Payload Too Large - Request body exceeds the applicable cap (`HSYNC_MAX_REQUEST_BODY_SIZE`, or `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` for a non-multipart body) |
 | 503 | Service Unavailable - The transfer or download budget (`HSYNC_MAX_IN_FLIGHT_BODIES`, `HSYNC_MAX_CONCURRENT_DOWNLOADS`) is exhausted; retry after the `Retry-After` delay |

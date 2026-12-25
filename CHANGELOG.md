@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A REST change may not carry the CID of a device another account has connected to the bucket (`409`): that device would not have been told of the change. Deletions, renames and symlinks also refuse a malformed CID (`400`).
 - Symlink targets with `..` after a name are refused, and renames that would rebase a link outside the bucket are rejected (cross-bucket escape).
 - `X-Forwarded-For` is honoured only from a peer listed in `HSYNC_TRUSTED_PROXIES`: a client can no longer choose its own address to dodge per-client limits and bans.
 - A file uploaded as `<name>.backup` can no longer overwrite or stand in for the server's snapshot of `<name>`.

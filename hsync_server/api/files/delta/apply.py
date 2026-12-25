@@ -62,6 +62,7 @@ from hsync_common.protocol.rest import REST_DELTA_APPLY_SUFFIX, rest_bucket_temp
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
+from hsync_server.api.authz import check_session_cid
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import update_file_timestamp
 from hsync_server.api.files._conflicts import (
@@ -484,6 +485,7 @@ async def delta_apply(
     try:
         target = await _resolve_delta_target(bucket, path)
         delta = _parse_delta_request(metadata)
+        check_session_cid(bucket, delta.cid, ctx)
         instructions = delta.instructions
         file_location = target.file_location
 
@@ -577,6 +579,7 @@ async def delta_apply(
         InvalidBucketNameError,
         InvalidPathError,
         HSyncFileNotFoundError,
+        ConflictError,
         SupersededError,
         ConflictLostError,
         InsufficientStorageError,

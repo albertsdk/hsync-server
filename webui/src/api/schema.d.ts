@@ -663,6 +663,8 @@ export interface paths {
          *         InvalidBucketNameError: If bucket name is invalid.
          *         BucketNotFoundError: If bucket does not exist.
          *         InvalidPathError: If path is invalid.
+         *         ValidationError: If the client ID is malformed.
+         *         ConflictError: If the client ID is in use by another account.
          *         HSyncFileNotFoundError: If file does not exist.
          *         DeleteError: If deletion fails.
          */
@@ -705,7 +707,8 @@ export interface paths {
          *         InvalidPathError: If either path is unsafe, or a symlink rename is
          *             attempted (links replicate through the symlink surface).
          *         HSyncFileNotFoundError: If the source does not exist.
-         *         ConflictError: If the destination exists or the checksum guard fails.
+         *         ConflictError: If the destination exists, the checksum guard fails or the
+         *             client ID is in use by another account.
          *         FileOperationError: If the filesystem move fails.
          */
         patch: operations["rename_file_api_v1_buckets__bucket__files_patch"];
@@ -869,7 +872,8 @@ export interface paths {
          *         InvalidPermissionFormatError: If permission format is invalid.
          *         InvalidFilenameError: If the basename is forbidden or reserved.
          *         ValidationError: If the declared CID or checksum is malformed.
-         *         ConflictError: If the path's content no longer matches the declaration.
+         *         ConflictError: If the path's content no longer matches the declaration,
+         *             or the CID is in use by another account.
          */
         patch: operations["patch_file_permissions_api_v1_buckets__bucket__files_permissions_patch"];
         trace?: never;
@@ -1046,6 +1050,8 @@ export interface paths {
          *     Raises:
          *         InvalidBucketNameError: If bucket name is invalid.
          *         InvalidPathError: If path is invalid.
+         *         ValidationError: If the client ID is malformed.
+         *         ConflictError: If the client ID is in use by another account.
          */
         post: operations["create_symlink_api_v1_buckets__bucket__symlinks_post"];
         delete?: never;

@@ -92,7 +92,7 @@ async def test_delete_preserves_the_file_only_under_the_temporary_state_dir(
     response = await client.request(
         "DELETE",
         f"/api/v1/buckets/{bucket}/files",
-        data={"cid": "TestIsolationCid123456", "filename": target.name},
+        data={"cid": "TestIsolationCid12345", "filename": target.name},
     )
 
     assert response.status_code == 200

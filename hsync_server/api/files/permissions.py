@@ -21,7 +21,6 @@ from fastapi.responses import JSONResponse
 from hsync_common.clock import clamp_incoming_raw_mtime, correct_mtime
 from hsync_common.constants import MTIME_PROPAGATION_TOLERANCE_SECONDS
 from hsync_common.hashing import compute_sha256_async, is_sha256_hex, verify_sha256_digest
-from hsync_common.ids import is_valid_cid
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import is_hidden_file
@@ -31,7 +30,7 @@ from hsync_common.permissions import is_valid_octal_permissions, sanitize_remote
 from hsync_common.protocol.rest import REST_FILES_PERMISSIONS_SUFFIX, rest_bucket_template
 from loguru import logger as log
 
-from hsync_server.api.authz import bucket_path, check_bucket_access
+from hsync_server.api.authz import bucket_path, check_bucket_access, check_session_cid
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.paths import (
     chmod_within,
@@ -265,7 +264,8 @@ async def patch_file_permissions(
         InvalidPermissionFormatError: If permission format is invalid.
         InvalidFilenameError: If the basename is forbidden or reserved.
         ValidationError: If the declared CID or checksum is malformed.
-        ConflictError: If the path's content no longer matches the declaration.
+        ConflictError: If the path's content no longer matches the declaration,
+            or the CID is in use by another account.
     """
     check_bucket_access(bucket, ctx)
 
@@ -275,8 +275,8 @@ async def patch_file_permissions(
 
     file_location = require_within_bucket(bucket, filename)
 
-    if cid and not is_valid_cid(cid):
-        raise ValidationError(message="Invalid client ID format", details={"cid": cid})
+    if cid:
+        check_session_cid(bucket, cid, ctx)
 
     if permissions and not is_valid_octal_permissions(permissions):
         raise InvalidPermissionFormatError(details={"permissions": permissions})

@@ -52,7 +52,7 @@ from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
-from hsync_server.api.authz import ensure_bucket_access
+from hsync_server.api.authz import check_session_cid, ensure_bucket_access
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.api.file_utils import (
     update_file_timestamp,
@@ -220,7 +220,7 @@ def _validate_upload_request(
 
     Every rejection here happens before the body is streamed, so an invalid
     request is cheap and never writes a temp file (DoS guard). The declared
-    checksum and CID must be well-formed and the sanitized filename must be
+    checksum must be well-formed and the sanitized filename must be
     allowed; internal sync-engine artifacts are refused so a peer cannot alter
     another peer's sync behaviour through the wire.
     """
@@ -237,11 +237,6 @@ def _validate_upload_request(
     # must hold the configured reserve plus the incoming file)
     ensure_disk_space(size)
 
-    if not is_valid_cid(cid):
-        raise ValidationError(
-            message="Invalid client ID format",
-            details={"cid": cid},
-        )
     # The declared checksum must be a well-formed digest: the shared verifier
     # gates both operands before the constant-time comparison, so a malformed
     # declaration must be a 400, not an unhandled 500.
@@ -975,6 +970,7 @@ async def upload_file(
             UploadError: If upload operation fails.
     """
     ensure_bucket_access(bucket, ctx)
+    check_session_cid(bucket, cid, ctx)
     file_location_tmp = None
     partial_file_path = None
     backup_path = None
