@@ -5,10 +5,7 @@
 
 from __future__ import annotations
 
-import os
-import threading
-
-from hsync_common.models.sqlstore import reset_state_db_cache
+from hsync_common.models.store_registry import PerKeyStores
 
 from hsync_server.config import get_auth_db_path
 
@@ -30,37 +27,15 @@ class AuthStore(DbMixin, AccountsMixin, MembershipMixin, BucketsMixin, AuditMixi
     """
 
 
-_pid: int | None = None
-_store_cache: dict[str, AuthStore] = {}
-_cache_lock = threading.Lock()
-
-
-def _rebind_after_fork() -> None:
-    """Drop SQLite handles inherited across a fork: a child never reuses them."""
-    global _pid
-    current = os.getpid()
-    if _pid is None:
-        _pid = current
-        return
-    if _pid != current:
-        _store_cache.clear()
-        reset_state_db_cache()
-        _pid = current
+_registry: PerKeyStores[AuthStore] = PerKeyStores()
 
 
 def get_auth_store() -> AuthStore:
     """Return the cached :class:`AuthStore` for the global auth DB."""
-    _rebind_after_fork()
     path = get_auth_db_path()
-    with _cache_lock:
-        store = _store_cache.get(path)
-        if store is None:
-            store = AuthStore(path)
-            _store_cache[path] = store
-        return store
+    return _registry.get_or_create(path, lambda: AuthStore(path))
 
 
 def reset_auth_cache() -> None:
-    """Clear the in-memory store cache (tests)."""
-    with _cache_lock:
-        _store_cache.clear()
+    """Drop the cached store, and with it its reference to the auth DB connection."""
+    _registry.clear()

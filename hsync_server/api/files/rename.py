@@ -26,7 +26,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from hsync_common.deletions import covered_by_tree_delete
-from hsync_common.hashing import is_sha256_hex, verify_sha256_digest
+from hsync_common.hashing import content_digest_matches, is_sha256_hex
 from hsync_common.listing import file_entry
 from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
@@ -169,10 +169,7 @@ def _apply_rename_move(
             if src_meta is None:
                 # Vanished between the existence check and here.
                 raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": src})
-            if expected_sha256 and (
-                not src_meta.sha256sum
-                or not verify_sha256_digest(expected_sha256, src_meta.sha256sum)
-            ):
+            if expected_sha256 and not content_digest_matches(expected_sha256, src_meta.sha256sum):
                 raise ConflictError(
                     message="Source content no longer matches the expected checksum",
                     details={"bucket": bucket, "filename": src},

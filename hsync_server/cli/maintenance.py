@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from hsync_common.time_utils import SECONDS_PER_DAY
 
 from hsync_server.cli.common import _resolve_bucket_root
 
@@ -28,7 +29,7 @@ def _run_prune(
     removed = prune_fn(
         buckets_root=root,
         bucket=bucket,
-        older_than_s=older_than_days * 86400.0,
+        older_than_s=older_than_days * SECONDS_PER_DAY,
         dry_run=dry_run,
     )
     for path in removed:

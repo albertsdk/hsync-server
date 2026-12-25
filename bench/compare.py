@@ -1,24 +1,31 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025 Alberto Basso
 
-"""Compare two L1 benchmark runs and flag regressions over a noise floor.
+"""Compare two benchmark runs and flag regressions over a noise floor.
 
-Each ``bench/bench_*.py`` script can dump its results as one JSON array via
-``--json-out``; :mod:`run_all` can write one such file per script into a
-directory via ``--json-out-dir``. This tool pairs two such inputs (a file or a
-directory of ``*.json``) by operation name and reports the per-operation delta.
+Canonical copy: ``hsync-common/bench/compare.py``. The other repositories hold a
+byte-identical mirror: edit the canonical file, then run
+``hsync-common/scripts/sync_bench_mirrors.py``.
+
+Every ``bench/bench_*.py`` script can dump its results as one JSON array via
+``--json-out``. This tool pairs two such inputs (a file, or a directory of
+``*.json`` merged) by operation name and reports the per-operation delta.
 
 Regression signal (robust to timer noise): an operation is flagged only when
 its **median** (``p50_ms``) grew by more than ``--threshold`` **and** its
 before-run mean sat at or above ``--min-mean-ms``. The noise floor exists
-because many L1 operations are sub-microsecond; at that scale ``perf_counter``
+because many operations are sub-microsecond; at that scale ``perf_counter``
 resolution alone can move the numbers by tens of percent, so a raw ratio is a
 false positive. Operations present in ``before`` but absent from ``after`` are
 always flagged (a removed scenario must never go unnoticed).
 
 The exit code is 1 when at least one regression is flagged, 0 otherwise, so the
 tool can gate a CI/PR check without being collected by pytest (it is dev
-tooling, not a test). It never imports ``hsync_server``.
+tooling, not a test). It never imports an ``hsync_*`` package.
+
+Usage:
+    python bench/compare.py /tmp/before /tmp/after
+    python bench/compare.py before.json after.json --threshold 1.15
 """
 
 from __future__ import annotations
@@ -29,6 +36,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+__all__ = ["CompareEntry", "compare"]
 
 
 @dataclass
@@ -52,7 +61,13 @@ def compare(
     threshold: float = 1.10,
     min_mean_ms: float = 0.001,
 ) -> list[CompareEntry]:
-    """Pair ``before``/``after`` result dicts (as emitted by ``BenchResult.as_dict``)."""
+    """Pair ``before``/``after`` result dicts (as emitted by ``BenchResult.as_dict``).
+
+    Returns one :class:`CompareEntry` per operation in ``before``, in the input
+    order. ``regressed`` is true when the operation's median grew beyond
+    ``threshold`` while its before-run mean met ``min_mean_ms``, or when the
+    operation is missing entirely from ``after``.
+    """
     before_by_name = {entry["name"]: entry for entry in before}
     after_by_name = {entry["name"]: entry for entry in after}
 

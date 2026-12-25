@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -71,6 +72,15 @@ def test_another_process_is_refused_while_held():
         assert b"BlockingIOError" in probe.stderr
     finally:
         release_instance_lock(fd)
+
+
+def test_a_filesystem_without_locks_is_not_reported_as_a_running_server(monkeypatch):
+    def refuse(_fd):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr("hsync_server.instance_lock.try_lock", refuse)
+    with pytest.raises(OSError, match="No locks available"):
+        acquire_instance_lock()
 
 
 def test_lifespan_holds_the_lock_while_serving_and_releases_it(monkeypatch):

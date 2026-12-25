@@ -44,6 +44,7 @@ from hsync_common.models.history import (
 )
 from hsync_common.models.trash import is_safe_relpath
 from hsync_common.models.version import relpath_in_bucket
+from hsync_common.time_utils import SECONDS_PER_DAY
 from loguru import logger as log
 
 from hsync_server.config import get_history_retention_days, get_state_dir
@@ -59,8 +60,6 @@ __all__ = [
     "purge_bucket",
     "storage_bytes",
 ]
-
-_SECONDS_PER_DAY = 86_400
 
 
 @dataclass(frozen=True)
@@ -260,7 +259,7 @@ def prune(
     removing anything.
     """
     moment = time.time() if now is None else now
-    cutoff = moment - max(retention_days, 0) * _SECONDS_PER_DAY
+    cutoff = moment - max(retention_days, 0) * SECONDS_PER_DAY
     root = _root()
     if bucket is not None:
         try:

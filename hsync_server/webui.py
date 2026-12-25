@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from hsync_common.net import parse_ip_literal
 from hsync_common.protocol.rest import WEBUI_PATH_PREFIX
 from loguru import logger as log
 
@@ -122,9 +123,8 @@ def _refuse_outside_console_networks(request: Request) -> Response | None:
 
 def _suggested_network(address: str) -> str | None:
     """The /24 (IPv4) or /64 (IPv6) around *address*, as a starting point."""
-    try:
-        parsed = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
+    parsed = parse_ip_literal(address)
+    if parsed is None:
         return None
     prefix = 24 if parsed.version == 4 else 64
     return str(ipaddress.ip_network(f"{parsed}/{prefix}", strict=False))

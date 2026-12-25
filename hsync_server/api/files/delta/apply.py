@@ -19,7 +19,6 @@ binary literal payload. The server:
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from dataclasses import dataclass
 from os import remove, replace
@@ -32,7 +31,7 @@ from aiofiles.ospath import isfile
 from aiofiles.tempfile import NamedTemporaryFile
 from fastapi import Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
-from hsync_common.clock import parse_incoming_corrected_mtime
+from hsync_common.compression import STAGING_SPACE_CHECK_BYTES, decompress_file_to_file
 from hsync_common.constants import (
     DELTA_MAX_LITERAL_SIZE,
     HISTORY_REASON_OVERWRITE,
@@ -49,14 +48,15 @@ from hsync_common.ids import is_valid_cid
 from hsync_common.models.arbitration import conflicted_copy_name
 from hsync_common.models.delta import (
     DeltaApplyInstructions,
+    DeltaApplyRequest,
     DeltaMetadataField,
     DeltaOp,
     InvalidDeltaMetadata,
-    parse_delta_apply_instructions,
+    parse_delta_apply_request,
     validate_op_bounds,
 )
 from hsync_common.models.event import Event, EventName
-from hsync_common.models.version import decode_wire_vclock, relpath_in_bucket
+from hsync_common.models.version import relpath_in_bucket
 from hsync_common.permissions import is_valid_octal_permissions
 from hsync_common.protocol.rest import REST_DELTA_APPLY_SUFFIX, rest_bucket_template
 from hsync_common.transfer_paths import transfer_sidecar
@@ -82,9 +82,7 @@ from hsync_server.arbitration import (
     arbitrate_upload,
 )
 from hsync_server.auth import AuthContext, verify_api_key
-from hsync_server.compression import decompress_file_to_file
 from hsync_server.config import get_buckets_path, get_max_upload_size
-from hsync_server.constants import STAGING_SPACE_CHECK_BYTES
 from hsync_server.exceptions import (
     ConflictError,
     ConflictLostError,
@@ -137,6 +135,8 @@ def _record_delta_upload(start_time: float, status: str) -> None:
 
 
 _DELTA_META_ERRORS: dict[DeltaMetadataField, str] = {
+    "json": "Invalid delta metadata JSON",
+    "shape": "Invalid delta metadata shape",
     "sha256": "Invalid SHA-256 in delta metadata",
     "new_size": "Invalid new_size in delta metadata",
     "payload_size": "Invalid payload_size in delta metadata",
@@ -144,54 +144,19 @@ _DELTA_META_ERRORS: dict[DeltaMetadataField, str] = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class _DeltaRequest:
-    """The validated ``metadata`` part of a delta apply."""
-
-    instructions: DeltaApplyInstructions
-    cid: str
-    permissions: str | None
-    compressed: bool
-    mtime: str
-    version_id: str
-    # The causal clock travels as a JSON *string* (same wire contract as the
-    # full upload form field): ``parse_vclock`` only accepts a dict, so the raw
-    # string would silently yield an empty clock and mark every delta
-    # "superseded" by the stored version.
-    vclock: object
-    corrected_mtime: int
-
-
-def _parse_delta_request(raw: str) -> _DeltaRequest:
+def _parse_delta_request(raw: str) -> DeltaApplyRequest:
     """Parse and validate the JSON ``metadata`` part (raises ``ValidationError``)."""
     try:
-        meta = json.loads(raw)
-    except ValueError as exc:
-        raise ValidationError(message="Invalid delta metadata JSON") from exc
-    if not isinstance(meta, dict):
-        raise ValidationError(message="Invalid delta metadata shape")
-    try:
-        instructions = parse_delta_apply_instructions(meta)
+        request = parse_delta_apply_request(raw)
     except InvalidDeltaMetadata as exc:
-        raise ValidationError(message=_DELTA_META_ERRORS[exc.field]) from None
-    cid = meta.get("cid", "delta")
-    if not is_valid_cid(cid):
-        raise ValidationError(message="Invalid client ID format", details={"cid": cid})
-    permissions = meta.get("permissions")
-    if permissions and not is_valid_octal_permissions(permissions):
+        raise ValidationError(message=_DELTA_META_ERRORS[exc.field]) from exc
+    if not is_valid_cid(request.cid):
+        raise ValidationError(message="Invalid client ID format", details={"cid": request.cid})
+    if request.permissions and not is_valid_octal_permissions(request.permissions):
         raise ValidationError(
-            message="Invalid permission format", details={"permissions": permissions}
+            message="Invalid permission format", details={"permissions": request.permissions}
         )
-    return _DeltaRequest(
-        instructions=instructions,
-        cid=cid,
-        permissions=permissions,
-        compressed=meta.get("compressed") is True,
-        mtime=str(meta.get("mtime") or ""),
-        version_id=str(meta.get("version_id") or ""),
-        vclock=decode_wire_vclock(meta.get("vclock")),
-        corrected_mtime=parse_incoming_corrected_mtime(meta.get("corrected_mtime")),
-    )
+    return request
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,7 +327,7 @@ def _rebuild_from_literal(
 
 
 def _arbitrate_delta(
-    bucket: str, target: _DeltaTarget, request: _DeltaRequest, rebuilt_sha256: str
+    bucket: str, target: _DeltaTarget, request: DeltaApplyRequest, rebuilt_sha256: str
 ) -> ArbitrationResult:
     """Arbitrate the rebuilt version against the stored one (ADR-0022)."""
     return arbitrate_upload(
@@ -400,7 +365,7 @@ async def _publish_delta(
     bucket: str,
     path: str,
     target: _DeltaTarget,
-    request: _DeltaRequest,
+    request: DeltaApplyRequest,
     delta_result: ArbitrationResult,
     part_path: str,
     rebuilt_sha256: str,

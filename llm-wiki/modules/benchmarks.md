@@ -32,7 +32,8 @@ or written (mirroring the test suite's `no_tests_touch_real_repo_state`).
 | Path | Role |
 | --- | --- |
 | `bench/README.md` | Tier table, per-script scope, run commands, isolation + methodology |
-| `bench/common.py` | Stdlib-only measurement core (mean/p50/p99/stdev/min/max) + deterministic ids + `isolate_server_state`; never imports `hsync_server` |
+| `bench/measurement.py` | Stdlib-only measurement core (mean/p50/p99/stdev/min/max) + deterministic ids; like `bench/compare.py`, a mirror of the copy in `hsync-common/bench` |
+| `bench/common.py` | Re-exports the measurement core + `make_hex` + `isolate_server_state`; never imports `hsync_server` |
 | `bench/bench_auth.py` | `auth_store.parse_token` / `auth._cache_key` scenarios |
 | `bench/bench_rate_limiter.py` | `rate_limiter.get_client_ip` / `_parse_ws_rate` / `TokenBucket.acquire` scenarios |
 | `bench/bench_hashes.py` | `hashes.set/get/del_sha256_hash` cache scenarios |

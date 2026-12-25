@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed overwrite no longer leaves its `.backup.part.part` snapshot behind when the file was never replaced.
 - `bench/bench_api.py` seeds its bucket again (it sent the directory inside the multipart filename, which the server refuses).
 - `dev.env.example` and `prod.env.example` no longer set `HSYNC_TRUSTED_PROXIES` empty, which overrode the same-host proxy default.
+- A rename accepts an uppercase `expected_sha256` instead of answering `409`.
+- The periodic state database cleanup reclaims up to 1000 free pages per pass instead of one.
 
 ## [1.2.0] - 2026-12-05
 

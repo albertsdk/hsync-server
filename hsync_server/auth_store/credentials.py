@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 
 from hsync_common.ids import mint_cid
+from hsync_common.time_utils import SECONDS_PER_DAY
 
 from hsync_server.constants import ACCOUNT_ID_ALPHABET, ACCOUNT_ID_LEN
 
@@ -158,5 +159,5 @@ def parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
             raise ValueError("expires_at must be in the future.")
         return moment
     if valid_days is not None:
-        return int(time.time()) + valid_days * 86400
+        return int(time.time()) + valid_days * SECONDS_PER_DAY
     return None

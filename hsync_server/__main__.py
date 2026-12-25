@@ -22,6 +22,7 @@ from hsync_common.constants import WS_MAX_MESSAGE_BYTES
 from hsync_common.endpoint import parse_host_port
 from hsync_common.net import is_loopback_host
 from hsync_common.runtime import ColorMode, runtime_summary
+from hsync_common.time_utils import SECONDS_PER_DAY
 from pydantic import ValidationError
 
 from hsync_server.cli.common import _fail
@@ -141,7 +142,7 @@ def _record_served_certificate(cert_path: str | None, log) -> None:
     set_served_certificate(summary)
     if summary is None:
         return
-    days_left = int((summary.not_valid_after - time.time()) // 86400)
+    days_left = int((summary.not_valid_after - time.time()) // SECONDS_PER_DAY)
     if days_left <= _CERT_EXPIRY_WARN_DAYS:
         log.warning(
             f"TLS certificate {cert_path} expires in {days_left} day(s); rotate it with "

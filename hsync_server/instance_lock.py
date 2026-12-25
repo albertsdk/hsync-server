@@ -22,13 +22,13 @@ caches that state and holds its DB open; they refuse while the server runs.
 
 from __future__ import annotations
 
-import fcntl
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from hsync_common.constants import SERVER_STATE_SUBDIR
+from hsync_common.filelock import try_lock, unlock
 
 from hsync_server.config import get_state_dir
 
@@ -58,7 +58,7 @@ def acquire_instance_lock() -> int:
 
     Raises:
         ServerAlreadyRunningError: another process holds the lock.
-        OSError: the lock file could not be created or opened.
+        OSError: the lock file could not be created, opened or locked.
     """
     path = instance_lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,13 +66,11 @@ def acquire_instance_lock() -> int:
     # by the service account when a root admin CLI created it first.
     fd = os.open(path, os.O_CREAT | os.O_RDONLY, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        raise ServerAlreadyRunningError(
-            f"Another HSYNC server process is already serving the state directory "
-            f"{path.parent.parent} (lock: {path})."
-        ) from None
+        if not try_lock(fd):
+            raise ServerAlreadyRunningError(
+                f"Another HSYNC server process is already serving the state directory "
+                f"{path.parent.parent} (lock: {path})."
+            )
     except BaseException:
         os.close(fd)
         raise
@@ -81,10 +79,8 @@ def acquire_instance_lock() -> int:
 
 def release_instance_lock(fd: int) -> None:
     """Release and close a descriptor returned by :func:`acquire_instance_lock`."""
-    try:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
+    unlock(fd)
+    os.close(fd)
 
 
 @contextmanager

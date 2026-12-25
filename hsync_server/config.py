@@ -20,6 +20,7 @@ from typing import Any, Final, Literal
 
 from hsync_common.constants import DELTA_TOKEN_TTL, SERVER_DEFAULT_PORT
 from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT, MIN_FREE_DISK_SPACE_DEFAULT
+from hsync_common.env import describe_settings_error as _describe_settings_error
 from hsync_common.env import load_env_file as _load_env_file
 from hsync_common.format import parse_size
 from hsync_common.models.folder import (
@@ -30,7 +31,7 @@ from hsync_common.models.folder import (
 from hsync_common.models.tombstone import TOMBSTONE_TTL_DAYS_DEFAULT
 from hsync_common.text import split_csv
 from limits import parse_many
-from pydantic import Field, SecretStr, ValidationError, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -694,21 +695,9 @@ def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]
 
 
-def describe_settings_error(exc: ValidationError) -> str | None:
-    """Describe invalid ``HSYNC_*`` variables for the operator, without their values.
-
-    Returns:
-        One ``;``-separated reason per invalid setting, or ``None`` when *exc*
-        comes from another model.
-    """
-    if exc.title != Settings.__name__:
-        return None
-    reasons = []
-    for error in exc.errors(include_url=False, include_context=False, include_input=False):
-        reason = error["msg"].removeprefix("Value error, ")
-        variable = f"HSYNC_{'_'.join(map(str, error['loc'])).upper()}"
-        reasons.append(reason if variable in reason else f"{variable}: {reason}")
-    return "; ".join(reasons)
+def describe_settings_error(exc: BaseException) -> str | None:
+    """Reasons *exc* gives for invalid ``HSYNC_*`` variables, ``None`` for other errors."""
+    return _describe_settings_error(exc, Settings.__name__)
 
 
 # =============================================================================

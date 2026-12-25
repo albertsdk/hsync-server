@@ -28,6 +28,7 @@ from aiofiles.tempfile import NamedTemporaryFile
 from fastapi import Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 from hsync_common.clock import parse_incoming_corrected_mtime
+from hsync_common.compression import decompress_file_to_file
 from hsync_common.constants import HISTORY_REASON_OVERWRITE, PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.format import format_bytes, format_duration
@@ -50,6 +51,7 @@ from hsync_common.permissions import (
 )
 from hsync_common.protocol.rest import REST_FILES_SUFFIX, rest_bucket_template
 from hsync_common.transfer_paths import transfer_sidecar
+from hsync_common.upload_status import partial_upload_body, resync_upload_body
 from loguru import logger as log
 
 from hsync_server.api.authz import check_session_cid, ensure_bucket_access
@@ -70,7 +72,6 @@ from hsync_server.arbitration import (
     arbitrate_upload,
 )
 from hsync_server.auth import AuthContext, verify_api_key
-from hsync_server.compression import decompress_file_to_file
 from hsync_server.config import get_buckets_path, get_max_upload_size
 from hsync_server.constants import (
     BACKUP_SUFFIX,
@@ -176,11 +177,7 @@ def _partial_upload_response(total_bytes: int, size: int) -> JSONResponse:
     """202 response for a chunked upload that still expects more chunks."""
     return JSONResponse(
         status_code=202,
-        content={
-            "info": "Partial upload received",
-            "offset": total_bytes,
-            "remaining": size - total_bytes,
-        },
+        content=partial_upload_body(total_bytes, size),
     )
 
 
@@ -195,11 +192,7 @@ def _resync_upload_response(offset: int, size: int) -> JSONResponse:
     """
     return JSONResponse(
         status_code=202,
-        content={
-            "info": "Partial upload offset resync",
-            "offset": offset,
-            "remaining": max(0, size - offset),
-        },
+        content=resync_upload_body(offset, size),
     )
 
 

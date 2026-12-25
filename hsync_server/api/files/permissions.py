@@ -20,7 +20,7 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from hsync_common.clock import clamp_incoming_raw_mtime, correct_mtime
 from hsync_common.constants import MTIME_PROPAGATION_TOLERANCE_SECONDS
-from hsync_common.hashing import compute_sha256_async, is_sha256_hex, verify_sha256_digest
+from hsync_common.hashing import compute_sha256_async, content_digest_matches, is_sha256_hex
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import is_hidden_file
@@ -205,7 +205,7 @@ async def _guard_expected_content(
     if not current_sha:
         # Cold cache: hash off the loop rather than on it.
         current_sha = await compute_sha256_async(file_location)
-    if not current_sha or not verify_sha256_digest(expected_sha256.lower(), current_sha):
+    if not content_digest_matches(expected_sha256, current_sha):
         raise ConflictError(
             message="File content changed; metadata not applied",
             details={"bucket": bucket, "filename": filename},

@@ -21,10 +21,10 @@ class TestVacuumOnStartup:
         with (
             patch.object(sm, "_server_state_db_files", return_value=one_db),
             patch.object(sm, "state_db_freelist_count", return_value=0),
-            patch.object(sm, "vacuum_state_db") as mock_vacuum,
+            patch.object(sm, "vacuum_state_dbs") as mock_vacuum,
         ):
             sm.vacuum_on_startup()
-            mock_vacuum.assert_not_called()
+            mock_vacuum.assert_called_once_with([], when="startup")
 
     def test_runs_when_freelist_above_threshold(self, one_db):
         with (
@@ -34,18 +34,18 @@ class TestVacuumOnStartup:
                 "state_db_freelist_count",
                 return_value=sm._STARTUP_VACUUM_MIN_FREELIST_PAGES,
             ),
-            patch.object(sm, "vacuum_state_db") as mock_vacuum,
+            patch.object(sm, "vacuum_state_dbs") as mock_vacuum,
         ):
             sm.vacuum_on_startup()
-            mock_vacuum.assert_called_once_with(one_db[0])
+            mock_vacuum.assert_called_once_with(one_db, when="startup")
 
     def test_no_files_is_a_noop(self):
         with (
             patch.object(sm, "_server_state_db_files", return_value=[]),
-            patch.object(sm, "vacuum_state_db") as mock_vacuum,
+            patch.object(sm, "vacuum_state_dbs") as mock_vacuum,
         ):
             sm.vacuum_on_startup()
-            mock_vacuum.assert_not_called()
+            mock_vacuum.assert_called_once_with([], when="startup")
 
 
 class TestCloseSharedState:
@@ -116,14 +116,13 @@ class TestCloseSharedState:
 class TestIncrementalVacuum:
     """Periodic incremental vacuum keeps free pages bounded while serving."""
 
-    @pytest.mark.parametrize("freed", [0, 12])
-    def test_one_batch_is_reclaimed_per_state_db(self, one_db, freed):
+    def test_one_batch_is_reclaimed_from_the_server_dbs(self, one_db):
         with (
             patch.object(sm, "_server_state_db_files", return_value=one_db),
-            patch.object(sm, "incremental_vacuum_state_db", return_value=freed) as mock_vacuum,
+            patch.object(sm, "incremental_vacuum_state_dbs") as mock_vacuum,
         ):
-            assert sm._incremental_vacuum_once() is None
-        mock_vacuum.assert_called_once_with(one_db[0], sm.INCREMENTAL_VACUUM_PAGES)
+            sm._incremental_vacuum_once()
+        mock_vacuum.assert_called_once_with(one_db)
 
     def test_the_periodic_loop_vacuums_until_stopped(self):
         import asyncio

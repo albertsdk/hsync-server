@@ -76,6 +76,26 @@ class TestRenameFile:
         assert Path(temp_buckets_dir, bucket, "nested", "new.bin").read_bytes() == content
 
     @pytest.mark.asyncio
+    async def test_an_uppercase_digest_names_the_same_content(
+        self, client: AsyncClient, temp_buckets_dir: str
+    ):
+        bucket = "renamedigestcase"
+        os.makedirs(os.path.join(temp_buckets_dir, bucket))
+        await _upload(client, bucket, "old.bin", b"payload")
+
+        response = await client.patch(
+            f"/api/v1/buckets/{bucket}/files",
+            params={
+                "src": "old.bin",
+                "dst": "new.bin",
+                "expected_sha256": _sha(b"payload").upper(),
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        assert Path(temp_buckets_dir, bucket, "new.bin").read_bytes() == b"payload"
+
+    @pytest.mark.asyncio
     async def test_carries_the_version_to_the_new_path(
         self, client: AsyncClient, temp_buckets_dir: str
     ):

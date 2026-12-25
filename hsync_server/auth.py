@@ -28,6 +28,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.security.utils import get_authorization_scheme_param
+from hsync_common.net import parse_ip_literal
 from hsync_common.protocol.rest import (
     ADMIN_SESSION_COOKIE,
     HEADER_ADMIN_BACKGROUND,
@@ -260,9 +261,8 @@ def _address_in(
     address: str, networks: Iterable[ipaddress.IPv4Network | ipaddress.IPv6Network]
 ) -> bool:
     """True when *address* parses and falls inside one of *networks*."""
-    try:
-        parsed = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
+    parsed = parse_ip_literal(address)
+    if parsed is None:
         return False
     return any(parsed in network for network in networks)
 

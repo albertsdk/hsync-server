@@ -22,15 +22,13 @@ Consumers: ``hsync_server.config`` (the settings source),
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from hsync_common.fs import atomic_write_text
 from loguru import logger as log
 
 __all__ = [
@@ -166,15 +164,6 @@ BYTE_SIZES: Final[frozenset[str]] = frozenset(
 _write_lock = threading.Lock()
 
 
-def _fsync_directory(directory: Path) -> None:
-    """Make the rename durable: a crash right after it must not undo the save."""
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def read_overrides(path: Path) -> dict[str, Any]:
     """The stored changes, keyed by environment variable; ``{}`` if none can be read.
 
@@ -208,18 +197,5 @@ def write_overrides(path: Path, values: dict[str, Any]) -> None:
         if not values:
             path.unlink(missing_ok=True)
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                os.fchmod(handle.fileno(), 0o600)
-                json.dump(dict(sorted(values.items())), handle, indent=2)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, path)
-            _fsync_directory(path.parent)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        text = json.dumps(dict(sorted(values.items())), indent=2) + "\n"
+        atomic_write_text(path, text, mode=0o600, fsync_dir=True)

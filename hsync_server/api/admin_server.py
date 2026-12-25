@@ -39,6 +39,7 @@ from hsync_common.protocol.rest import (
     REST_ADMIN_UPDATE_CHECK_PATH,
     REST_ADMIN_UPDATE_PATH,
 )
+from hsync_common.time_utils import SECONDS_PER_DAY
 from loguru import logger as log
 from pydantic import BaseModel, Field, SecretStr
 from pydantic import ValidationError as SettingsValidationError
@@ -598,7 +599,7 @@ async def _run_prune(
         prune_fn,
         buckets_root=root,
         bucket=req.bucket,
-        older_than_s=req.older_than_days * 86400.0,
+        older_than_s=req.older_than_days * SECONDS_PER_DAY,
         dry_run=req.dry_run,
     )
     if not req.dry_run:

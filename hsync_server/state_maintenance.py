@@ -21,17 +21,17 @@ pays a redundant full-file rewrite.
 from __future__ import annotations
 
 import asyncio
-import time
 from pathlib import Path
 
 from hsync_common.constants import SERVER_STATE_SUBDIR
 from hsync_common.models.sqlstore import (
     INCREMENTAL_VACUUM_INTERVAL_S,
-    INCREMENTAL_VACUUM_PAGES,
-    incremental_vacuum_state_db,
     reset_state_db_cache,
     state_db_freelist_count,
-    vacuum_state_db,
+)
+from hsync_common.models.state_maintenance import (
+    incremental_vacuum_state_dbs,
+    vacuum_state_dbs,
 )
 from loguru import logger as log
 
@@ -61,28 +61,13 @@ def _server_state_db_files() -> list[Path]:
         return []
 
 
-def _full_vacuum(when: str) -> None:
-    """Run a full VACUUM of every state DB at a process boundary, logged."""
-    for db in _server_state_db_files():
-        start = time.monotonic()
-        try:
-            freed = vacuum_state_db(db)
-        except Exception as exc:  # pragma: no cover - defensive, DB must never break the server
-            log.debug(f"State DB VACUUM ({when}) skipped: {exc}")
-            continue
-        if freed:
-            log.info(
-                f"State DB VACUUM ({when}) completed: reclaimed {freed} pages "
-                f"in {time.monotonic() - start:.3f}s"
-            )
-
-
 def vacuum_on_startup() -> None:
     """Reclaim free space left by a previous (possibly crashed) session.
 
     Skipped per DB when the freelist is already small (clean restart) so startup
     is never delayed by a redundant full rebuild.
     """
+    due: list[Path] = []
     for db in _server_state_db_files():
         try:
             freelist = state_db_freelist_count(db)
@@ -92,15 +77,13 @@ def vacuum_on_startup() -> None:
         if freelist < _STARTUP_VACUUM_MIN_FREELIST_PAGES:
             log.debug(f"State DB VACUUM (startup) skipped: freelist={freelist} below threshold")
             continue
-        try:
-            vacuum_state_db(db)
-        except Exception as exc:  # pragma: no cover - defensive
-            log.debug(f"State DB VACUUM (startup) skipped: {exc}")
+        due.append(db)
+    vacuum_state_dbs(due, when="startup")
 
 
 def vacuum_on_shutdown() -> None:
     """Reclaim free space accumulated during this session, at graceful shutdown."""
-    _full_vacuum("shutdown")
+    vacuum_state_dbs(_server_state_db_files(), when="shutdown")
 
 
 def close_shared_state() -> None:
@@ -128,18 +111,7 @@ def close_shared_state() -> None:
 
 def _incremental_vacuum_once() -> None:
     """Reclaim one bounded batch of free pages per DB, best-effort."""
-    for db in _server_state_db_files():
-        start = time.monotonic()
-        try:
-            freed = incremental_vacuum_state_db(db, INCREMENTAL_VACUUM_PAGES)
-        except Exception as exc:  # pragma: no cover - defensive
-            log.debug(f"State DB incremental vacuum failed: {exc}")
-            continue
-        if freed:
-            log.info(
-                f"State DB incremental vacuum reclaimed {freed} pages "
-                f"in {time.monotonic() - start:.3f}s"
-            )
+    incremental_vacuum_state_dbs(_server_state_db_files())
 
 
 async def run_periodic_incremental_vacuum(stop: asyncio.Event) -> None:

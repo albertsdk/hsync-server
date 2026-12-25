@@ -123,7 +123,8 @@ SQLite/file I/O; the reported `n` column shows the effective count.
 `bench/common.py` is stdlib-only and **never imports `hsync_server`**: the
 harness must stay usable if the server internals are rewritten.
 
-* measurement core — `BenchResult`, `measure`, `measure_async`, `percentile`,
+* measurement core (re-exported from `bench/measurement.py`) — `BenchResult`,
+  `measure`, `measure_async`, `percentile`,
   `scaled_warmup`, `print_table`, `add_json_out`, `maybe_write_json`;
 * deterministic ids — `make_cid`, `make_cids`, `make_hex`, `ALPHABET`;
 * state isolation — `isolate_server_state` (redirects `HSYNC_STATE_DIR` /
@@ -131,3 +132,7 @@ harness must stay usable if the server internals are rewritten.
 
 `bench/compare.py` is equally stdlib-only and never imports `hsync_server`; its
 pure `compare()` decision function is pinned by `tests/test_bench_compare.py`.
+
+`bench/measurement.py` and `bench/compare.py` mirror the canonical copies in
+`hsync-common/bench`: edit those, then run
+`hsync-common/scripts/sync_bench_mirrors.py`.
