@@ -38,6 +38,7 @@ hub, from a NAS on a small LAN to a VPS serving several offices.
 | | Feature | What it means for you |
 | --- | --- | --- |
 | 🔄 | **Real-time by default** | Connected clients get a WebSocket event as soon as a bucket changes. |
+| 🎬 | **Early transfer** | Clients can send a large file while it is still being written, and others can copy it from the server at the same time. It is published only when complete and verified. Nothing to set on the server: [enable it on the clients](https://github.com/albertsdk/hsync-client/blob/main/docs/configuration.md#early-transfer-of-large-files). |
 | 📂 | **Plain storage** | A bucket is a directory: files keep their format and your usual backup tools work unchanged. |
 | 👥 | **Accounts and roles** | `admin` server-wide, `owner` and `member` per bucket, with per-account tokens you can rotate, expire, or disable. |
 | 🖥️ | **Web admin console** | Manage accounts, buckets, versions, connections and settings from a browser, in eleven languages. |

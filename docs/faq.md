@@ -123,6 +123,15 @@ For the client-side guard, see the
 Uploads are resumable: the client queries the current offset and continues. See
 [API → Files](api.md#files).
 
+### Can clients transfer a file that is still being written?
+
+Yes. The server needs no setting: enable
+[early transfer](https://github.com/albertsdk/hsync-client/blob/main/docs/configuration.md#early-transfer-of-large-files)
+on each client that should send or receive early. Until the file is complete and
+its checksum is verified, it is not listed or downloadable as a normal file; if
+the sender gives up, the partial copy is deleted. See
+[API → Early-Transfer Sessions](api.md#early-transfer-sessions).
+
 ### How do clients keep clocks aligned?
 
 Clients use the `/api/v1/time` endpoint to correct clock skew. See
