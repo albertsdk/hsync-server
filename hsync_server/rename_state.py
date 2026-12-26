@@ -15,11 +15,11 @@ from loguru import logger as log
 from hsync_server.api.paths import resolve_within_bucket
 from hsync_server.config import get_state_db_path
 from hsync_server.tombstones import (
-    clear_deletion,
-    clear_deletion_tree,
     get_tombstone_store,
     record_deletion_tree,
     record_path_deletion,
+    supersede_deletion,
+    supersede_deletion_tree,
     tombstone_lock,
 )
 from hsync_server.versions import get_version_store, move_version, move_version_prefix, version_lock
@@ -75,11 +75,11 @@ def _settle(db: StateDb, root: str, bucket: str) -> None:
                 if Path(dst).is_dir():
                     record_deletion_tree(bucket, root, dst, cid=row["cid"], moved_from=src)
                     move_version_prefix(bucket, root, src, dst)
-                    clear_deletion_tree(bucket, root, dst)
+                    supersede_deletion_tree(bucket, root, dst)
                 else:
                     record_path_deletion(bucket, root, src, sha256sum=row["digest"], cid=row["cid"])
                     move_version(bucket, root, src, dst)
-                    clear_deletion(bucket, root, dst)
+                    supersede_deletion(bucket, root, dst)
                 db.conn.execute("DELETE FROM pending_rename WHERE bucket=?", (bucket,))
         except Exception:
             # Nested store saves also mutate their process-local mirrors.

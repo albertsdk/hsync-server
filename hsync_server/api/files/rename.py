@@ -312,6 +312,7 @@ async def rename_file(
             version = server_version_info(bucket, local_bucket, dst_path)
             if version is not None:
                 content["version"] = version
+                dst_model.version = version
 
     log.info(f'{ActionLabel.RENAME} "{src}" -> "{dst}" (CID: {cid})')
 

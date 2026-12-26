@@ -534,6 +534,58 @@ class TestHandleRenamedEvent:
         assert os.path.exists(f"{bucket_dir}/new.txt")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("folder", [False, True], ids=["file", "folder"])
+    async def test_a_rename_undone_beats_the_marker_of_an_offline_device(
+        self, tmp_path, _isolated_versions, folder
+    ):
+        """A device that saw only the first rename must not prove the file deleted."""
+        from hsync_common.models.version import VClockOrder, compare_vclocks
+
+        from hsync_server.versions import record_version, server_version_info
+
+        bucket_dir = str(tmp_path / "bucket")
+        path = Path(bucket_dir, "d" if folder else "", "f")
+        rel = str(path.relative_to(bucket_dir))
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"v1")
+        digest = hashlib.sha256(b"v1").hexdigest()
+        author, renamer = "A" * 21, "R" * 21
+        record_version("bucket", bucket_dir, str(path), digest, vclock={author: 1})
+        here, there = ({"path": n} for n in "de") if folder else ({"filepath": n} for n in "fg")
+
+        assert await handle_renamed_event(here, there, bucket_dir, "bucket", renamer)
+        marker = tombstones.get_tombstone_store("bucket").get(rel)
+        assert marker["vclock"] == {author: 1, renamer: 1}
+        assert marker["sha256"] == digest
+        assert await handle_renamed_event(there, here, bucket_dir, "bucket", renamer)
+
+        version = server_version_info("bucket", bucket_dir, str(path))
+        for held in (marker["vclock"], {author: 1, "Z" * 21: 1}):
+            assert compare_vclocks(held, version["vclock"]) is not VClockOrder.dominates
+        assert tombstones.get_tombstone_store("bucket").get(rel) is None
+
+    @pytest.mark.asyncio
+    async def test_a_rename_takes_the_clock_its_sender_recorded(self, tmp_path, _isolated_versions):
+        """Both sides keep one clock, so the sender's next edit is no conflict."""
+        from hsync_server.versions import record_version
+
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(bucket_dir)
+        Path(bucket_dir, "a").write_bytes(b"v1")
+        digest = hashlib.sha256(b"v1").hexdigest()
+        clock = {"A" * 21: 1, "R" * 21: 2}
+        record_version("bucket", bucket_dir, f"{bucket_dir}/a", digest, vclock={"A" * 21: 1})
+        dst = {
+            "filepath": "b",
+            "sha256sum": digest,
+            "version": {"vclock": clock, "version_id": "ab" * 16},
+        }
+
+        event = await handle_renamed_event({"filepath": "a"}, dst, bucket_dir, "bucket", "R" * 21)
+
+        assert event.dst.version["vclock"] == clock
+
+    @pytest.mark.asyncio
     async def test_rename_file_never_overwrites_the_destination(self, tmp_path):
         """A repeated rename must not move a new file over the one it already moved."""
         bucket_dir = str(tmp_path / "bucket")

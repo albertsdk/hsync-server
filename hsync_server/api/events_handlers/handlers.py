@@ -42,9 +42,10 @@ from hsync_server.constants import ActionLabel
 from hsync_server.hashes import del_sha256_hash
 from hsync_server.tombstones import (
     clear_deletion,
-    clear_deletion_tree,
     record_deletion_tree,
     record_path_deletion,
+    supersede_deletion,
+    supersede_deletion_tree,
 )
 from hsync_server.versions import (
     clear_version,
@@ -400,11 +401,9 @@ def _handle_dir_rename(
     # Causal bookkeeping is best-effort: the on-disk rename already happened, so a
     # failure here must not abort the event broadcast (peers would never learn).
     try:
+        record_deletion_tree(bucket, bucket_dir, dst_dir.path, cid=cid, moved_from=src_dir.path)
         move_version_prefix(bucket, bucket_dir, src_dir.path, dst_dir.path)
-        # The destination may carry deletion markers from an earlier delete; the
-        # rename repopulates it, so they must be dropped or peers could treat the
-        # renamed tree as deleted.
-        clear_deletion_tree(bucket, bucket_dir, dst_dir.path)
+        supersede_deletion_tree(bucket, bucket_dir, dst_dir.path)
     except Exception as e:  # pragma: no cover - best-effort bookkeeping
         log.warning(f"Could not update causal state for {dst_dir.path}: {e}")
     return Event(cid, bucket_dir, bucket, EventName.renamed, src_dir, dst_dir)
@@ -454,10 +453,10 @@ def _handle_file_rename(
     )
     # Causal bookkeeping is best-effort (see the directory branch).
     try:
+        record_path_deletion(bucket, bucket_dir, src_file.filepath, cid=cid)
         move_version(bucket, bucket_dir, src_file.filepath, dst_file.filepath)
-        # The destination may carry a stale deletion marker from an earlier delete;
-        # creating content there (as in upload/add) must drop it.
-        clear_deletion(bucket, bucket_dir, dst_file.filepath)
+        supersede_deletion(bucket, bucket_dir, dst_file.filepath, advertised=dst_file)
+        dst_file.version = server_version_info(bucket, bucket_dir, dst_file.filepath)
     except Exception as e:  # pragma: no cover - best-effort bookkeeping
         log.warning(f"Could not update causal state for {dst_file.filepath}: {e}")
     return Event(cid, bucket_dir, bucket, EventName.renamed, src_file, dst_file)

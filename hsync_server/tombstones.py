@@ -28,16 +28,27 @@ from hsync_common.models.tombstone import (
     record_deletion_marker,
     relpath_in_bucket,
 )
+from hsync_common.models.version import (
+    VClockOrder,
+    compare_vclocks,
+    merge_vclocks,
+    parse_version_info,
+    tick_vclock,
+)
 from loguru import logger as log
 
 from hsync_server.api.file_utils import is_sentinel_file
 from hsync_server.config import get_tombstone_ttl_days
 from hsync_server.store_registry import bucket_state_identity
-from hsync_server.versions import clear_version, get_version_store
+from hsync_server.versions import (
+    clear_version,
+    get_server_cid,
+    get_version_store,
+    version_lock,
+)
 
 __all__ = [
     "clear_deletion",
-    "clear_deletion_tree",
     "deletion_marker_snapshot",
     "deletion_vclock",
     "destination_mutation_since",
@@ -47,6 +58,8 @@ __all__ = [
     "record_deletion_tree",
     "record_path_deletion",
     "reset_cache",
+    "supersede_deletion",
+    "supersede_deletion_tree",
     "tombstone_lock",
 ]
 
@@ -116,17 +129,51 @@ def clear_deletion(bucket: str, bucket_dir: str, abs_path: str) -> None:
         clear_deletion_marker(get_tombstone_store(bucket), relpath)
 
 
-def clear_deletion_tree(bucket: str, bucket_dir: str, abs_dir: str) -> None:
-    """Drop deletion markers for a directory and every file beneath it.
+def supersede_deletion(
+    bucket: str, bucket_dir: str, abs_path: str, *, advertised: File | None = None
+) -> None:
+    """Make the version moved to *abs_path* newer than the deletion it replaces.
 
-    Used after a rename repopulates a destination tree: an earlier delete may
-    have left markers for the same relative paths, which would otherwise make
-    peers treat the restored content as deleted.
+    A rename may return to a path that was deleted or renamed away before. With
+    the clock it had, a device that was offline and still holds that marker would
+    prove the moved file stale and delete it everywhere (ADR-0003). *advertised*
+    is the entry the renaming device sent: its clock counts for the same content.
     """
+    relpath = relpath_in_bucket(abs_path, bucket_dir)
+    if not relpath:
+        return
+    with _registry.lock(bucket), version_lock(bucket):
+        markers = get_tombstone_store(bucket)
+        versions = get_version_store(bucket)
+        marker = markers.get(relpath)
+        entry = versions.get(relpath)
+        if entry is not None:
+            vclock = entry["vclock"]
+            if advertised is not None and advertised.sha256sum == entry["base_hash"]:
+                version = parse_version_info(advertised.version)
+                vclock = merge_vclocks(vclock, version["vclock"] if version else None)
+            if marker is not None:
+                vclock = merge_vclocks(vclock, marker["vclock"])
+                if compare_vclocks(vclock, marker["vclock"]) is not VClockOrder.dominates:
+                    vclock = tick_vclock(vclock, get_server_cid())
+            if vclock != entry["vclock"]:
+                versions.record_local_edit(
+                    relpath,
+                    entry["base_hash"],
+                    vclock=vclock,
+                    origin_cid=entry["origin_cid"],
+                    corrected_mtime=entry["corrected_mtime"],
+                )
+                versions.save()
+        clear_deletion_marker(markers, relpath)
+
+
+def supersede_deletion_tree(bucket: str, bucket_dir: str, abs_dir: str) -> None:
+    """:func:`supersede_deletion` for every file a rename brought under *abs_dir*."""
     clear_deletion(bucket, bucket_dir, abs_dir)
     for root, _dirs, files in walk(abs_dir):
         for name in files:
-            clear_deletion(bucket, bucket_dir, str(Path(root) / name))
+            supersede_deletion(bucket, bucket_dir, str(Path(root) / name))
 
 
 def _raise_walk_error(error: OSError) -> None:
@@ -220,7 +267,7 @@ def record_path_deletion(
         bucket,
         bucket_dir,
         abs_path,
-        sha256sum=sha256sum,
+        sha256sum=sha256sum or (stored["base_hash"] if stored else None),
         origin_cid=cid if cid and is_valid_cid(cid) else None,
         prev_vclock=stored["vclock"] if stored else None,
     )
