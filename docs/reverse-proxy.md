@@ -39,6 +39,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 86400s;
+        proxy_request_buffering off;
     }
 }
 
@@ -51,6 +52,11 @@ server {
 
 > **Long timeout**: `proxy_read_timeout 86400s` (24 hours) keeps nginx from
 > closing idle WebSocket connections.
+
+> **Uploads as they arrive**: `proxy_request_buffering off` passes an upload to
+> the server while it arrives. By default nginx stores the whole request first:
+> an interrupted upload then starts over instead of resuming, and other devices
+> cannot copy a large file while the server is still receiving it.
 
 > **Client IPs**: add this proxy's IP to `HSYNC_TRUSTED_PROXIES` so per-IP rate
 > limits and logs show the client IP.
@@ -72,6 +78,7 @@ services:
     command:
       - "--providers.docker=true"
       - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.websecure.transport.respondingtimeouts.readtimeout=24h"
       - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
       - "--certificatesresolvers.letsencrypt.acme.email=admin@your-domain.com"
       - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
@@ -113,6 +120,10 @@ networks:
   hsync-net:
     driver: bridge
 ```
+
+> **Long uploads**: `readtimeout` is the longest time a whole request may take,
+> body included. The Traefik default, 60 seconds, cuts off a large upload over a
+> slow connection.
 
 > **Plaintext behind the proxy**: `prod.env` must carry
 > `HSYNC_ALLOW_PLAINTEXT=true`, otherwise the server refuses to start with a
