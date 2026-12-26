@@ -2,6 +2,7 @@
 Tests for WebSocket event handlers.
 """
 
+import hashlib
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -418,6 +419,41 @@ class TestHandleDeletedEvent:
         assert entry["ts"] > 0
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("deleted_clock", "deleted_hash", "kept"),
+        [
+            ({"B" * 21: 1}, "cd" * 32, True),
+            ({"B" * 21: 1, "A" * 21: 2}, "cd" * 32, False),
+            ({"B" * 21: 1}, hashlib.sha256(b"new").hexdigest(), False),
+            ({}, "cd" * 32, False),
+        ],
+        ids=["unseen-version", "newer-clock", "same-content", "no-clock"],
+    )
+    async def test_delete_keeps_a_version_the_device_never_saw(
+        self, tmp_path, _isolated_versions, deleted_clock, deleted_hash, kept
+    ):
+        """A late deletion of the old version must not remove the newer upload."""
+        from hsync_server.versions import record_version
+
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(bucket_dir)
+        target = Path(bucket_dir, "f.txt")
+        target.write_bytes(b"new")
+        digest = hashlib.sha256(b"new").hexdigest()
+        record_version("bucket", bucket_dir, str(target), digest, vclock={"B" * 21: 1, "A" * 21: 2})
+        src = {
+            "filepath": "f.txt",
+            "sha256sum": deleted_hash,
+            "version": {"vclock": deleted_clock, "version_id": "ab" * 16},
+        }
+
+        result = await handle_deleted_event(src, bucket_dir, "bucket", "cid")
+
+        assert target.exists() is kept
+        assert (result is None) is kept
+        assert (tombstones.get_tombstone_store("bucket").get("f.txt") is None) is kept
+
+    @pytest.mark.asyncio
     async def test_delete_file_path_traversal_rejected(self, tmp_path):
         """Path traversal in file delete is rejected."""
         bucket_dir = str(tmp_path / "bucket")
@@ -496,6 +532,22 @@ class TestHandleRenamedEvent:
         assert result is not None
         assert not os.path.exists(src_file)
         assert os.path.exists(f"{bucket_dir}/new.txt")
+
+    @pytest.mark.asyncio
+    async def test_rename_file_never_overwrites_the_destination(self, tmp_path):
+        """A repeated rename must not move a new file over the one it already moved."""
+        bucket_dir = str(tmp_path / "bucket")
+        os.makedirs(bucket_dir)
+        Path(bucket_dir, "log").write_text("new")
+        Path(bucket_dir, "log.1").write_text("old")
+
+        result = await handle_renamed_event(
+            {"filepath": "log"}, {"filepath": "log.1"}, bucket_dir, "bucket", "cid"
+        )
+
+        assert result is None
+        assert Path(bucket_dir, "log").read_text() == "new"
+        assert Path(bucket_dir, "log.1").read_text() == "old"
 
     @pytest.mark.asyncio
     async def test_rename_file_src_path_traversal_rejected(self, tmp_path):

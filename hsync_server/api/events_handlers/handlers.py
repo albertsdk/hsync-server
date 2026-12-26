@@ -20,10 +20,12 @@ from typing import Any
 
 from hsync_common.deletions import begin_tree_delete, covered_by_tree_delete, end_tree_delete
 from hsync_common.fs import rmtree_converging
+from hsync_common.hashing import content_digest_matches
 from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File
 from hsync_common.models.symlink import Symlink
+from hsync_common.models.version import VClockOrder, compare_vclocks, parse_version_info
 from hsync_common.path_validation import is_safe_symlink_target, links_stay_confined
 from loguru import logger as log
 
@@ -44,7 +46,12 @@ from hsync_server.tombstones import (
     record_deletion_tree,
     record_path_deletion,
 )
-from hsync_server.versions import clear_version, move_version, move_version_prefix
+from hsync_server.versions import (
+    clear_version,
+    move_version,
+    move_version_prefix,
+    server_version_info,
+)
 
 # ---------------------------------------------------------------------------
 # Shared validation helpers (DRY: replaces 8 duplicated path-validation blocks)
@@ -71,6 +78,33 @@ def _drop_inside_tree_delete(path: str) -> bool:
         return False
     log.debug(f"[TREE-DELETE] Dropped a write inside an in-flight delete: {path}")
     return True
+
+
+async def _deletes_unseen_version(bucket: str, bucket_dir: str, file: File) -> bool:
+    """True when the bucket holds a version of *file* its deleter never saw.
+
+    The event carries the version the device deleted (content hash and clock). A
+    newer upload wins over it (add-wins, ADR-0003): the device downloads that
+    version on its next reconcile. An event that names no version, or a path
+    without a recorded one, gives nothing to compare and the deletion stands.
+    """
+    path = file.filepath or ""
+    deleted = parse_version_info(file.version) if file.version else None
+    stored = server_version_info(bucket, bucket_dir, path)
+    if not deleted or not deleted["vclock"] or not stored or Path(path).is_symlink():
+        return False
+    if compare_vclocks(stored["vclock"], deleted["vclock"]) in (
+        VClockOrder.dominated,
+        VClockOrder.equal,
+    ):
+        return False
+    current = await asyncio.to_thread(File.get, path)
+    if current is None:
+        return False
+    if not content_digest_matches(file.sha256sum or "", current.sha256sum):
+        return True
+    # An upload may have landed while the file was hashed off the event loop.
+    return server_version_info(bucket, bucket_dir, path) != stored
 
 
 def _remove_tree_with_tombstones(bucket: str, bucket_dir: str, path: str, cid: str) -> None:
@@ -276,6 +310,12 @@ async def handle_deleted_event(
         if not _validate_path(file_obj.filepath, bucket_dir):
             return None
         if file_obj.filepath:
+            if await _deletes_unseen_version(bucket, bucket_dir, file_obj):
+                log.info(
+                    f'{ActionLabel.SKIP} Kept "{file_obj.filepath}": the deleting device '
+                    f"had not seen this version (CID: {cid})"
+                )
+                return None
             # A symlink entry exists even when its target does not: ``exists()``
             # follows the link, so a dangling one must still be unlinked here
             # (the REST endpoint and ``delete_path_state`` share the rule).
@@ -386,6 +426,15 @@ def _handle_file_rename(
         log.warning(
             f"{ActionLabel.SECURITY} Refused rename of link {src_file.filepath!r} -> "
             f"{dst_file.filepath!r}: it would resolve outside the bucket (CID: {cid})"
+        )
+        return None
+    destination = Path(dst_file.filepath)
+    if Path(src_file.filepath).exists() and (destination.is_symlink() or destination.exists()):
+        # Never an overwrite, as in ``PATCH …/files``: the bytes at the destination
+        # may be a version the sender has not seen. Its reconcile settles the pair.
+        log.warning(
+            f'{ActionLabel.RENAME} Refused "{src_file.filepath}" -> "{dst_file.filepath}": '
+            f"the destination exists (CID: {cid})"
         )
         return None
     try:

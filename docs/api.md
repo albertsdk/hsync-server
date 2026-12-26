@@ -741,6 +741,12 @@ vector_clocks); both sides use the intersection.
 | `deleted` | File/directory deleted | `src: File\|Dir` |
 | `symlink` | Symbolic link created | `src: Symlink` |
 
+A file `renamed` onto an existing path is refused and not broadcast, as in
+`PATCH …/files`: send a deletion and an upload instead. A `deleted` file may name
+the version it removed (`sha256sum` and `version`). If the bucket holds different
+content that this version does not cover, the file is kept and nothing is
+broadcast.
+
 > With the `vector_clocks` capability, file payloads carry an optional
 > `version` field (`vclock`, `version_id`, `origin_cid`, `ts`,
 > `corrected_mtime`), as in the `/files` listing.
