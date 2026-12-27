@@ -474,7 +474,8 @@ class MaxRequestSizeMiddleware:
     requests cannot pin the whole disk budget simultaneously.
 
     ``max_size <= 0`` and ``metadata_max_size <= 0`` disable their caps; a
-    non-positive budget disables that budget.
+    non-positive budget disables that budget. Each limit stands alone: without a
+    size cap, the budgets and the stall deadline still apply.
 
     Usage:
         app.add_middleware(
@@ -574,11 +575,7 @@ class MaxRequestSizeMiddleware:
 
         large = carries_transfer_payload(scope, self._large_body_suffixes)
         max_size = self._effective_limit(large)
-        if max_size <= 0:
-            await self._app(scope, receive, send)
-            return
-
-        if self._declared_body_exceeds(scope, max_size):
+        if max_size > 0 and self._declared_body_exceeds(scope, max_size):
             await _send_request_too_large(send)
             return
 
@@ -600,10 +597,13 @@ class MaxRequestSizeMiddleware:
     ) -> None:
         """Forward the request with the body cap, stall deadline and slot release."""
         received = 0
+        body_complete = False
 
         async def limited_receive() -> Message:
-            nonlocal received
-            if self._stall_timeout_s > 0:
+            nonlocal received, body_complete
+            # Past the body, a receive only waits for the client to disconnect,
+            # as a streaming response does for as long as it lasts.
+            if self._stall_timeout_s > 0 and not body_complete:
                 try:
                     message = await asyncio.wait_for(receive(), self._stall_timeout_s)
                 except TimeoutError as exc:
@@ -612,8 +612,9 @@ class MaxRequestSizeMiddleware:
                 message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > max_size:
+                if 0 < max_size < received:
                     raise _RequestBodyTooLarge
+                body_complete = not message.get("more_body", False)
             return message
 
         response_started = False

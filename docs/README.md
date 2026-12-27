@@ -94,7 +94,7 @@ always wins over it.
 | `HSYNC_BUCKETS` | `<repo>/buckets` in a source checkout, otherwise `./buckets` | Directory for bucket data storage (relative values are resolved against the process CWD) |
 | `HSYNC_STATE_DIR` | `<repo>/state` in a source checkout, otherwise `./state` | Directory for the per-bucket state DBs and the global auth DB |
 | `HSYNC_ADMIN_KEY` | *(optional)* | Built-in admin secret (64 hex). If unset, the server generates a one-time admin token: printed to stderr on a terminal, otherwise written to `<state_dir>/builtin_admin_token` (mode 0600). |
-| `HSYNC_MAX_UPLOAD_SIZE` | `10737418240` (10 GiB) | Maximum upload size in bytes (`0` = unlimited, which also disables the request-body cap below unless it is set explicitly) |
+| `HSYNC_MAX_UPLOAD_SIZE` | `10737418240` (10 GiB) | Maximum upload size in bytes (`0` = unlimited, which also disables the request-body cap below unless it is set explicitly; the transfer budgets and the stall deadline still apply) |
 | `HSYNC_MAX_REQUEST_BODY_SIZE` | `0` (auto) | Hard cap in bytes on any HTTP request body, enforced before it is buffered. `0` derives `HSYNC_MAX_UPLOAD_SIZE` + 64 MiB |
 | `HSYNC_MAX_METADATA_REQUEST_BODY_SIZE` | `1048576` (1 MiB) | Cap on a request body that is **not** a multipart transfer (JSON metadata, form fields), enforced before buffering. The delta signature batch (`POST …/files/delta/signatures`) keeps the large cap and its own 50 MB bound (`0` = use `HSYNC_MAX_REQUEST_BODY_SIZE`) |
 | `HSYNC_MAX_IN_FLIGHT_BODIES` | `64` | Concurrent transfer bodies (multipart uploads and delta signature batches) received by the process; excess requests get `503` (`0` = unlimited) |

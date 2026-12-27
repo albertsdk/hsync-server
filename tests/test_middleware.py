@@ -5,6 +5,7 @@
 
 import asyncio
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -1076,6 +1077,65 @@ class TestStallDeadline:
             sent[1]["body"]
             == b'{"error": "HSYNC-1009", "message": "Request body receive timed out"}'
         )
+        assert middleware._in_flight == 0
+
+    @pytest.mark.anyio
+    async def test_waiting_for_a_disconnect_after_the_body_has_no_deadline(self):
+        """A streaming response listens for the disconnect for as long as it lasts."""
+        messages = iter(
+            [
+                (0, {"type": "http.request", "body": b"", "more_body": False}),
+                (0.1, {"type": "http.disconnect"}),
+            ]
+        )
+        seen: list[str] = []
+
+        async def receive():
+            delay, message = next(messages)
+            await asyncio.sleep(delay)
+            return message
+
+        async def app(scope, receive, send):
+            seen.append((await receive())["type"])
+            seen.append((await receive())["type"])
+
+        middleware = MaxRequestSizeMiddleware(app, max_size=1024, stall_timeout_s=0.01)
+        await middleware(
+            {"type": "http", "method": "GET", "path": "/x", "headers": []}, receive, AsyncMock()
+        )
+
+        assert seen == ["http.request", "http.disconnect"]
+
+    @pytest.mark.anyio
+    async def test_budget_and_deadline_apply_without_a_size_cap(self):
+        """HSYNC_MAX_UPLOAD_SIZE=0 lifts the size cap, not the other limits."""
+        held: list[int] = []
+
+        async def app(scope, receive, send):
+            held.append(middleware._in_flight)
+            await receive()
+
+        async def receive():
+            await asyncio.sleep(5)
+
+        send = AsyncMock()
+        middleware = MaxRequestSizeMiddleware(
+            app, max_size=0, max_in_flight=1, stall_timeout_s=0.01
+        )
+        await middleware(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/upload",
+                "headers": [(b"content-type", b"multipart/form-data; boundary=x")],
+                "client": ("127.0.0.1", 1),
+            },
+            receive,
+            send,
+        )
+
+        assert held == [1]
+        assert send.await_args_list[0].args[0]["status"] == 408
         assert middleware._in_flight == 0
 
 
