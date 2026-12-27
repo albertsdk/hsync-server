@@ -37,6 +37,7 @@ export const BYTE_UNITS = [
 
 /** An unsaved change: a new input, or the default restored. */
 export type Edit = { reset: true } | { reset?: false; input: string | boolean; factor: number };
+type TypedEdit = Exclude<Edit, { reset: true }>;
 type Draft = Record<string, Edit>;
 
 /** A setting's value as the env-file would spell it; null reads as unset. */
@@ -55,7 +56,7 @@ export function splitBytes(bytes: number): { input: string; factor: number } {
 }
 
 /** The edit that shows *value* in the entry's control. */
-export function editOf(entry: Entry, value: unknown): Exclude<Edit, { reset: true }> {
+export function editOf(entry: Entry, value: unknown): TypedEdit {
   if (entry.kind === "boolean") return { input: Boolean(value), factor: 1 };
   if (entry.kind === "bytes") return splitBytes(typeof value === "number" ? value : 0);
   return { input: formatSetting(value) ?? "", factor: 1 };
@@ -171,11 +172,11 @@ function Control({
   onChange,
 }: {
   entry: Entry;
-  edit: Exclude<Edit, { reset: true }>;
+  edit: TypedEdit;
   id: string;
   describedBy: string;
   invalid: boolean;
-  onChange: (edit: Exclude<Edit, { reset: true }>) => void;
+  onChange: (edit: TypedEdit) => void;
 }) {
   const { t } = useI18n();
   const common = { id, "aria-describedby": describedBy, "aria-invalid": invalid || undefined };
@@ -323,9 +324,14 @@ function SettingRow({
 }) {
   const { t, language } = useI18n();
   const id = useId();
+  // What the operator typed, kept while it stands for the value shown: "1." on
+  // the way to "1.5", or a unit picked while the amount is 0, is no edit yet,
+  // and showing the saved spelling instead would undo the typing.
+  const [typed, setTyped] = useState<TypedEdit | null>(null);
   const unset = { unset: t("settings.unset"), on: t("settings.on"), off: t("settings.off") };
   const text = settingText(t, entry);
-  const shown = edit ? (edit.reset ? editOf(entry, entry.default) : edit) : editOf(entry, entry.value);
+  const current = edit ? (edit.reset ? editOf(entry, entry.default) : edit) : editOf(entry, entry.value);
+  const shown = typed && toPayload(entry, typed) === toPayload(entry, current) ? typed : current;
   const describedBy = [`${id}-description`, error ? `${id}-error` : null].filter(Boolean).join(" ");
 
   return (
@@ -375,7 +381,10 @@ function SettingRow({
               id={id}
               describedBy={describedBy}
               invalid={Boolean(error)}
-              onChange={onEdit}
+              onChange={(next) => {
+                setTyped(next);
+                onEdit(next);
+              }}
             />
             {error ? (
               <p id={`${id}-error`} className="text-xs text-red-600 dark:text-red-400">
@@ -485,7 +494,8 @@ function SettingsForm({ view, section }: { view: Schemas["ConfigView"]; section:
       onSuccess: (saved) => {
         // Only what now differs from the running value waits for a restart.
         const restart = saved.entries.some((entry) => entry.name in values && entry.pending_restart);
-        setDraft({});
+        // An edit made while the request was under way is still unsaved.
+        setDraft((current) => Object.fromEntries(Object.entries(current).filter(([name, edit]) => edit !== draft[name])));
         setErrors({});
         toast.success(t(restart ? "settings.savedRestart" : "settings.saved"));
       },

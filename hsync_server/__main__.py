@@ -29,6 +29,7 @@ from hsync_server.cli.common import _fail
 from hsync_server.cli.registry import app
 from hsync_server.config import (
     describe_settings_error,
+    export_options,
     get_allow_plaintext,
     get_host,
     get_log_level,
@@ -342,13 +343,25 @@ def main(
         return
 
     # Get configuration values (CLI args take precedence over env vars).
-    effective_log_level = log_level or get_log_level()
-    effective_host, port_candidate = _resolve_bind_host_port(host, port)
-    effective_port = port_candidate or get_port()
-    effective_ssl_enabled = ssl_enabled or get_ssl_enabled()
-    effective_ssl_certfile = ssl_certfile or get_ssl_certfile()
-    effective_ssl_keyfile = ssl_keyfile or get_ssl_keyfile()
-    effective_ssl_cert_dir = ssl_cert_dir or get_ssl_cert_dir()
+    bind_host, bind_port = _resolve_bind_host_port(host, port)
+    export_options(
+        {
+            "host": bind_host if host is not None else None,
+            "port": bind_port,
+            "log_level": log_level,
+            "ssl_enabled": ssl_enabled,
+            "ssl_certfile": ssl_certfile,
+            "ssl_keyfile": ssl_keyfile,
+            "ssl_cert_dir": ssl_cert_dir,
+        }
+    )
+    effective_log_level = get_log_level()
+    effective_host = get_host()
+    effective_port = get_port()
+    effective_ssl_enabled = get_ssl_enabled()
+    effective_ssl_certfile = get_ssl_certfile()
+    effective_ssl_keyfile = get_ssl_keyfile()
+    effective_ssl_cert_dir = get_ssl_cert_dir()
 
     # Reject an unusable storage root here, with one actionable line: the
     # lifespan hash preload would otherwise abort startup with a traceback.

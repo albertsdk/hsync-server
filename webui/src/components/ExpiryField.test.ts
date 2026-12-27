@@ -38,6 +38,8 @@ describe("key expiry", () => {
     expect(expiryError(expiry({ mode: "date", date: "2030-01-16" }), NOW)).toBeNull();
     expect(expiryError(expiry({ mode: "days", days: "1.5" }), NOW)).toBe("accounts.expiry.invalidDays");
     expect(expiryError(expiry({ mode: "days", days: "0" }), NOW)).toBe("accounts.expiry.invalidDays");
+    expect(expiryError(expiry({ mode: "days", days: "36500" }), NOW)).toBeNull();
+    expect(expiryError(expiry({ mode: "days", days: "36501" }), NOW)).toBe("accounts.expiry.invalidDays");
     expect(expiryError(expiry({ mode: "never" }), NOW)).toBeNull();
   });
 

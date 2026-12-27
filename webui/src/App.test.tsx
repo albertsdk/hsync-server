@@ -125,6 +125,18 @@ describe("accounts", () => {
     expect(body.valid_days).toBeNull();
   });
 
+  it("explains a grace period it cannot send", async () => {
+    serve({
+      "GET /api/v1/admin/clients": () => json({ clients: [account("admin-1", "ops"), account("other-1", "backup")] }),
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Rotate key: backup" }));
+    await user.type(screen.getByLabelText(/grace/i), "99999999999");
+    expect(screen.getByText(/^Enter a whole number of seconds, from 1 to/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rotate key" })).toBeDisabled();
+  });
+
   it("does not lift a passed expiry on rotation unless the operator chooses never", async () => {
     const rotate = "POST /api/v1/admin/clients/other-1/rotate-key";
     serve({

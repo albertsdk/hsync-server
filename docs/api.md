@@ -831,7 +831,8 @@ the raw answer), with any count it mentions alongside:
 | `has_owner` | 409 | An orphan reclaim on a bucket that has an owner |
 | `concurrent_change` | 409 | The ownership changed during the request |
 | `path_occupied`, `history_damaged` | 409 | A history restore onto an occupied path, or from a copy that no longer matches |
-| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future; or a set-expiry body names none of `expires_at`, `valid_days`, `none` |
+| `invalid_expiry` | 400 | `expires_at` is malformed, lacks a timezone or is not in the future; `valid_days` exceeds 36500; or a set-expiry body names none of `expires_at`, `valid_days`, `none` |
+| `invalid_grace` | 400 | `grace_seconds` exceeds 36500 days |
 | `invalid_name` | 400 | A new account's name is not 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit |
 | `account_not_found`, `bucket_not_found`, `connection_not_found`, `history_entry_not_found`, `not_a_member` | 404 | The target does not exist |
 

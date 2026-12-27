@@ -4,6 +4,7 @@
 import { useId } from "react";
 
 import { useI18n } from "../i18n";
+import { MAX_VALID_DAYS } from "../lib/accounts";
 import { formatDateTime } from "../lib/format";
 import { Field, Input } from "./ui/field";
 
@@ -55,7 +56,8 @@ export function expiryOf(unix: number | null | undefined, nowMs = Date.now()): E
 export function expiryError(expiry: Expiry, nowMs = Date.now()) {
   if (expiry.mode === "days") {
     const days = Number(expiry.days.trim());
-    return expiry.days.trim() && Number.isInteger(days) && days >= 1 ? null : ("accounts.expiry.invalidDays" as const);
+    const valid = Number.isInteger(days) && days >= 1 && days <= MAX_VALID_DAYS;
+    return valid ? null : ("accounts.expiry.invalidDays" as const);
   }
   if (expiry.mode === "keep") {
     return expiry.current !== null && expiry.current * 1000 > nowMs ? null : ("accounts.expiry.invalidDate" as const);
@@ -111,7 +113,7 @@ export function ExpiryField({ value, onChange }: { value: Expiry; onChange: (nex
         ))}
       </div>
       {value.mode === "days" ? (
-        <Field label={t("accounts.expiry.daysLabel")} error={value.days.trim() && error ? t(error) : null}>
+        <Field label={t("accounts.expiry.daysLabel")} error={value.days.trim() && error ? t(error, { max: MAX_VALID_DAYS }) : null}>
           {({ id, describedBy, invalid }) => (
             <Input
               id={id}

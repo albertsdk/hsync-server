@@ -122,10 +122,14 @@ def client_rotate_key(
     expires_at: Annotated[str | None, typer.Option("--expires-at")] = None,
 ) -> None:
     """Rotate an account's key. The new token is printed once."""
-    from hsync_server.auth_store import TargetNotFoundError, get_auth_store
+    from hsync_server.auth_store import TargetNotFoundError, check_grace, get_auth_store
 
     aid = _resolve_account_id(name, account_id)
     expiry = _cli_parse_expiry(expires_at, valid_days)
+    try:
+        check_grace(grace)
+    except ValueError as e:
+        _fail(str(e))
     store = get_auth_store()
     try:
         token = store.rotate_key(aid, grace_seconds=grace, expires_at=expiry)

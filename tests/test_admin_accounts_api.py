@@ -147,6 +147,31 @@ class TestExpiry:
         assert _reason(response) == "invalid_expiry"
 
 
+class TestKeyLifetimeBounds:
+    @pytest.mark.parametrize("days", [36_501, 10**12, 10**30])
+    async def test_a_validity_past_a_century_is_refused(self, admin, days):
+        response = await admin.post(
+            REST_ADMIN_CLIENTS_PATH, json={"name": "laptop", "valid_days": days}
+        )
+        assert (response.status_code, _reason(response)) == (400, "invalid_expiry")
+        assert get_auth_store().resolve_account("laptop") is None
+
+    async def test_a_century_is_accepted(self, admin):
+        response = await admin.post(
+            REST_ADMIN_CLIENTS_PATH, json={"name": "laptop", "valid_days": 36_500}
+        )
+        assert response.status_code == 201
+
+    async def test_an_endless_grace_is_refused_and_keeps_the_key(self, admin):
+        account_id, _ = get_auth_store().create_account("laptop", "client", None)
+        response = await admin.post(
+            REST_ADMIN_CLIENT_ROTATE_KEY_PATH.format(client_id=account_id),
+            json={"grace_seconds": 10**20},
+        )
+        assert (response.status_code, _reason(response)) == (400, "invalid_grace")
+        assert get_auth_store().get_account(account_id).key_generation == 1
+
+
 class TestReasons:
     async def test_a_conflict_names_its_reason_and_count(self, admin):
         owner, _ = get_auth_store().create_account("owner", "client", None)

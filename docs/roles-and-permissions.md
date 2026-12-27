@@ -195,8 +195,8 @@ described in [Authentication](authentication.md#token-format).
 |---|---|
 | **Creation** | The token is returned **once** (at account creation or rotation) and cannot be recovered. |
 | **Rotation** | Generates a new secret. The old key stops working immediately and WS connections are closed. |
-| **Grace period** | With `grace_seconds`, the old key stays valid for a limited window (useful for client migration). |
-| **Expiry** | `expires_at` (RFC3339) or `valid_days`; `none` removes the expiry. |
+| **Grace period** | With `grace_seconds`, the old key stays valid for a limited window, at most 36500 days (useful for client migration). |
+| **Expiry** | `expires_at` (RFC3339) or `valid_days` (at most 36500); `none` removes the expiry. |
 | **Revocation** | `disable` blocks authentication (and closes WS) without deleting the account. `enable` restores it. |
 | **Deletion** | `delete` removes the account (with `cascade` it also deletes owned buckets). |
 

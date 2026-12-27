@@ -64,6 +64,7 @@ from hsync_server.auth_store import (
     AuthStore,
     ConflictError,
     TargetNotFoundError,
+    check_grace,
     get_auth_store,
     parse_expiry,
     validate_name,
@@ -210,6 +211,10 @@ async def rotate_key(
         valid_days=req.valid_days,
     )
     expires_at = _parse_expiry(req.expires_at, req.valid_days)
+    try:
+        check_grace(req.grace_seconds)
+    except ValueError as e:
+        raise ValidationError(str(e), details={"reason": "invalid_grace"}) from None
 
     try:
         token = await to_thread(

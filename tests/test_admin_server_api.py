@@ -237,6 +237,49 @@ class TestConfig:
             "200/minute",
         )
 
+    async def test_a_restart_setting_keeps_its_startup_value_until_then(self, admin):
+        config.mark_running()
+        values = {
+            "HSYNC_MAX_UPLOAD_SIZE": 5,
+            "HSYNC_CORS_ENABLED": True,
+            "HSYNC_CORS_ORIGINS": "https://app.example.com",
+            "HSYNC_TOMBSTONE_TTL_DAYS": 1,
+        }
+        before = (
+            config.get_max_upload_size(),
+            config.get_cors_enabled(),
+            config.get_cors_origins(),
+            config.get_tombstone_ttl_days(),
+        )
+        response = await admin.patch(REST_ADMIN_CONFIG_PATH, json={"values": values})
+        assert response.status_code == 200
+        assert all(_entry(response.json(), name)["pending_restart"] for name in values)
+        assert before == (
+            config.get_max_upload_size(),
+            config.get_cors_enabled(),
+            config.get_cors_origins(),
+            config.get_tombstone_ttl_days(),
+        )
+        config.mark_running()  # the restart
+        assert config.get_max_upload_size() == 5
+        assert config.get_cors_origins() == ["https://app.example.com"]
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("HSYNC_RATE_LIMIT_UPLOAD", "0/minute"),
+            ("HSYNC_RATE_LIMIT_DEFAULT", "10/second;0/hour"),
+            ("HSYNC_RATE_LIMIT_WS_MESSAGES", "0/second"),
+            ("HSYNC_BODY_STALL_TIMEOUT_SECONDS", -5),
+            ("HSYNC_MAX_STORAGE_PER_ACCOUNT", -5),
+        ],
+    )
+    async def test_values_that_would_misbehave_are_refused(self, admin, name, value):
+        response = await admin.patch(REST_ADMIN_CONFIG_PATH, json={"values": {name: value}})
+        assert response.status_code == 400
+        assert set(response.json()["details"]["fields"]) == {name}
+        assert not config.overrides_path().exists()
+
     @pytest.mark.parametrize(
         ("name", "reason"),
         [

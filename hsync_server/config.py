@@ -274,6 +274,7 @@ class Settings(BaseSettings):
     )
     body_stall_timeout_seconds: float = Field(
         default=120,
+        ge=0,
         description=(
             "Seconds without a body byte before a request body receive is "
             "abandoned with 408 (0 disables the deadline)"
@@ -286,6 +287,7 @@ class Settings(BaseSettings):
     )
     max_storage_per_account: int = Field(
         default=0,
+        ge=0,
         description=(
             "Bytes the buckets an account owns may hold in total, as a size with a "
             "unit such as '50GB' (0 = unlimited)"
@@ -503,12 +505,18 @@ class Settings(BaseSettings):
     )
     @classmethod
     def validate_simple_rate(cls, v: str, info: ValidationInfo) -> str:
-        """Reject a malformed rate at load time instead of on first use."""
+        """Reject a malformed rate at load time instead of on first use.
+
+        A count of 0 means unlimited for the two failure budgets; for WebSocket
+        messages it would drop every one, so it is refused.
+        """
         if not _RATE_RE.fullmatch(v.strip()):
             raise ValueError(
                 f"{env_name(str(info.field_name))}: expected "
                 "'<count>/<second|minute|hour|day>', such as '30/minute'"
             )
+        if info.field_name == "rate_limit_ws_messages" and int(v.strip().partition("/")[0]) == 0:
+            raise ValueError(_zero_rate_message(info))
         return v.strip()
 
     @field_validator(
@@ -525,16 +533,19 @@ class Settings(BaseSettings):
         """Reject a rate the request limiter cannot parse, before it is first applied.
 
         The grammar is the limiter's: ``100/minute``, ``100 per minute``, several
-        joined with ``;`` (``10/second;500/hour``).
+        joined with ``;`` (``10/second;500/hour``). A count of 0 would refuse
+        every request, so it is no way to say "unlimited".
         """
         try:
-            parse_many(v)
+            limits = parse_many(v)
         except ValueError as exc:
             raise ValueError(
                 f"{env_name(str(info.field_name))}: expected "
                 "'<count>/<second|minute|hour|day>', such as '100/minute' "
                 "(several separated by ';')"
             ) from exc
+        if any(limit.amount == 0 for limit in limits):
+            raise ValueError(_zero_rate_message(info))
         return v.strip()
 
     @field_validator("admin_allowed_networks", mode="after")
@@ -649,6 +660,12 @@ class Settings(BaseSettings):
 _RATE_RE = re.compile(r"^\d+/(second|minute|hour|day)$")
 
 
+def _zero_rate_message(info: ValidationInfo) -> str:
+    return (
+        f"{env_name(str(info.field_name))}: the count must be 1 or more (0 would refuse everything)"
+    )
+
+
 def _size_setting(name: str, v: object, empty_default: int) -> int:
     """Parse a byte-size setting: a size with an explicit unit, or ``0``.
 
@@ -686,6 +703,16 @@ def running_settings() -> Settings | None:
     return _running
 
 
+def _startup_settings() -> Settings:
+    """The settings a ``restart`` accessor reads: the startup ones once the server runs.
+
+    A console change to such a setting must wait for the restart as a whole.
+    Read from the current settings, it would reach the code that asks on each
+    request and not the middleware built at startup.
+    """
+    return _running or get_settings()
+
+
 @lru_cache
 def get_settings() -> Settings:
     """
@@ -698,6 +725,21 @@ def get_settings() -> Settings:
     # variables by pydantic-settings; the static checker cannot see this,
     # hence the explicit ignore for the "missing argument" false positive.
     return Settings()  # type: ignore[call-arg]
+
+
+def export_options(options: dict[str, str | int | bool | None]) -> None:
+    """Put the given options (by ``Settings`` field) into the environment.
+
+    An option wins over the environment, so it becomes the environment's value:
+    everything that reads the settings then sees what the process runs with
+    (the console's TLS state and locked settings, the auto-reload child). An
+    option that was not given (``None``, ``False``, empty) changes nothing.
+    """
+    given = {env_name(field): str(value) for field, value in options.items() if value}
+    for key in [key for key in os.environ if key.upper() in given]:
+        del os.environ[key]
+    os.environ.update(given)
+    get_settings.cache_clear()
 
 
 def describe_settings_error(exc: BaseException) -> str | None:
@@ -727,17 +769,17 @@ def get_allow_plaintext() -> bool:
 
 def get_log_level() -> str:
     """Get log level from environment (late binding)."""
-    return get_settings().log_level
+    return _startup_settings().log_level
 
 
 def get_log_format() -> str:
     """Get log output format from environment (late binding)."""
-    return get_settings().log_format
+    return _startup_settings().log_format
 
 
 def get_tz() -> str:
     """Get the configured IANA timezone (late binding)."""
-    return get_settings().tz
+    return _startup_settings().tz
 
 
 def get_log_file() -> str:
@@ -789,22 +831,22 @@ def get_auth_db_path() -> str:
 
 def get_rate_limit_default() -> str:
     """Get default API rate limit from environment (late binding)."""
-    return get_settings().rate_limit_default
+    return _startup_settings().rate_limit_default
 
 
 def get_rate_limit_upload() -> str:
     """Get upload endpoint rate limit from environment (late binding)."""
-    return get_settings().rate_limit_upload
+    return _startup_settings().rate_limit_upload
 
 
 def get_rate_limit_download() -> str:
     """Get download endpoint rate limit from environment (late binding)."""
-    return get_settings().rate_limit_download
+    return _startup_settings().rate_limit_download
 
 
 def get_rate_limit_ws_messages() -> str:
     """Get WebSocket message rate limit from environment (late binding)."""
-    return get_settings().rate_limit_ws_messages
+    return _startup_settings().rate_limit_ws_messages
 
 
 def get_rate_limit_admin() -> str:
@@ -819,7 +861,7 @@ def get_trusted_proxies() -> frozenset[str]:
 
 def get_max_upload_size() -> int:
     """Get maximum upload size in bytes from environment (late binding)."""
-    return get_settings().max_upload_size
+    return _startup_settings().max_upload_size
 
 
 def get_max_buckets_per_account() -> int:
@@ -854,7 +896,7 @@ def get_max_request_body_size() -> int:
     is ``max_upload_size`` plus multipart headroom, so a legal upload at the
     size limit still fits. ``0`` disables the cap (both settings unlimited).
     """
-    settings = get_settings()
+    settings = _startup_settings()
     if settings.max_request_body_size > 0:
         return settings.max_request_body_size
     if settings.max_upload_size > 0:
@@ -867,17 +909,17 @@ def get_max_metadata_request_body_size() -> int:
 
     ``0`` means "no separate cap": the multipart cap applies to every body.
     """
-    return get_settings().max_metadata_request_body_size
+    return _startup_settings().max_metadata_request_body_size
 
 
 def get_max_in_flight_bodies() -> int:
     """Concurrent multipart transfer bodies allowed process-wide (0 = unlimited)."""
-    return get_settings().max_in_flight_bodies
+    return _startup_settings().max_in_flight_bodies
 
 
 def get_max_in_flight_bodies_per_ip() -> int:
     """Per-client-IP share of the in-flight transfer budget (0 = unlimited)."""
-    return get_settings().max_in_flight_bodies_per_ip
+    return _startup_settings().max_in_flight_bodies_per_ip
 
 
 def get_max_concurrent_downloads() -> int:
@@ -887,17 +929,17 @@ def get_max_concurrent_downloads() -> int:
 
 def get_body_stall_timeout_seconds() -> float:
     """Seconds without progress before a body receive is abandoned (0 = off)."""
-    return max(0.0, get_settings().body_stall_timeout_seconds)
+    return _startup_settings().body_stall_timeout_seconds
 
 
 def get_cors_enabled() -> bool:
     """Get CORS enabled flag from environment (late binding)."""
-    return get_settings().cors_enabled
+    return _startup_settings().cors_enabled
 
 
 def get_cors_origins() -> list[str]:
     """Get parsed CORS origins list from environment (late binding)."""
-    return get_settings().cors_origins_list
+    return _startup_settings().cors_origins_list
 
 
 def get_ssl_enabled() -> bool:
@@ -937,12 +979,12 @@ def get_delta_token_ttl() -> int:
 
 def get_rate_limit_delta() -> str:
     """Get delta endpoint rate limit from environment (late binding)."""
-    return get_settings().rate_limit_delta
+    return _startup_settings().rate_limit_delta
 
 
 def get_rate_limit_stream() -> str:
     """Get the early-transfer session rate limit from environment (late binding)."""
-    return get_settings().rate_limit_stream
+    return _startup_settings().rate_limit_stream
 
 
 def get_ws_heartbeat_interval() -> int:
@@ -992,7 +1034,7 @@ def get_update_check() -> bool:
 
 def get_tombstone_ttl_days() -> int:
     """Get tombstone retention window in days from environment (late binding)."""
-    return get_settings().tombstone_ttl_days
+    return _startup_settings().tombstone_ttl_days
 
 
 def get_history_retention_days() -> int:

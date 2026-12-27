@@ -50,6 +50,23 @@ class TestStartupOptions:
         _, kwargs = mock_run.call_args
         assert kwargs["port"] == 9123
 
+    def test_the_settings_report_the_command_line_options(self, monkeypatch):
+        """The console reads the settings: an option must show there as it runs."""
+        monkeypatch.setenv("HSYNC_LOG_LEVEL", "error")
+        run_p, log_p, ssl_p, reload_p = _patches(reload=False)
+        options = ["--host", "127.0.0.1:9125", "--ssl", "--log-level", "debug"]
+        with run_p as mock_run, log_p, ssl_p, reload_p:
+            result = runner.invoke(cli.app, options)
+        assert result.exit_code == 0
+        settings = server_config.get_settings()
+        assert (settings.host, settings.port) == ("127.0.0.1", 9125)
+        assert (settings.ssl_enabled, settings.log_level) == (True, "debug")
+        assert mock_run.call_args.kwargs["log_level"] == "debug"
+        # Set from outside, so the console locks it instead of saving a change
+        # the option would override.
+        assert server_config.environment_value("HSYNC_LOG_LEVEL") == "debug"
+        assert server_config.environment_value("HSYNC_SSL_CERTFILE") is None
+
     def test_default_host_is_loopback(self):
         """Exposing the API on a routable interface is an explicit decision."""
         run_p, log_p, ssl_p, reload_p = _patches(reload=False)

@@ -160,6 +160,55 @@ describe("settings page", () => {
     expect(screen.getByText("Restart pending")).toBeInTheDocument();
   });
 
+  it("takes a decimal size whose first digits are the saved value", async () => {
+    const one = { ...UPLOAD, value: 1024 ** 3, source: "console" as const };
+    serve({ "GET /api/v1/admin/config": () => json(view([one])), [PATCH]: () => json(view([one])) });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    const size = await screen.findByLabelText("Largest file");
+    await user.type(size, ".5");
+    expect(size).toHaveValue("1.5");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await sent(PATCH)[0]!.clone().json()).toEqual({ values: { HSYNC_MAX_UPLOAD_SIZE: 1.5 * 1024 ** 3 } });
+  });
+
+  it("keeps the unit picked before the amount of an unlimited size", async () => {
+    const quota = { ...UPLOAD, name: "HSYNC_MAX_STORAGE_PER_ACCOUNT", value: 0, default: 0 };
+    serve({ "GET /api/v1/admin/config": () => json(view([quota])), [PATCH]: () => json(view([quota])) });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    const size = await screen.findByLabelText("Storage per account");
+    const unit = screen.getByRole("combobox", { name: "Unit" });
+    await user.selectOptions(unit, "GB");
+    expect(unit).toHaveDisplayValue("GB");
+    expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument();
+    await user.clear(size);
+    await user.type(size, "50");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await sent(PATCH)[0]!.clone().json()).toEqual({
+      values: { HSYNC_MAX_STORAGE_PER_ACCOUNT: 50 * 1024 ** 3 },
+    });
+  });
+
+  it("keeps an edit made while a save is under way", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    serve({
+      "GET /api/v1/admin/config": () => json(view([DOWNLOADS, DELTA])),
+      [PATCH]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const user = userEvent.setup();
+    renderAt("/settings/transfers");
+    await user.click(await screen.findByRole("switch", { name: "Delta transfers" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const downloads = screen.getByLabelText("Concurrent downloads");
+    await user.clear(downloads);
+    await user.type(downloads, "8");
+    answer(json(view([DOWNLOADS, { ...DELTA, value: true }])));
+    expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+    expect(downloads).toHaveValue(8);
+  });
+
   it("keeps unsaved edits across sections", async () => {
     serve({ "GET /api/v1/admin/config": () => json(view([PORT, DOWNLOADS])) });
     const user = userEvent.setup();

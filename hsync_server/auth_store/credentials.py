@@ -28,8 +28,10 @@ __all__ = [
     "BUILTIN_ADMIN_NAME",
     "KEY_PREFIX_LEN",
     "LAST_USED_THROTTLE",
+    "MAX_VALID_DAYS",
     "SECRET_HEX_LEN",
     "TOKEN_PREFIX",
+    "check_grace",
     "mint_account_id",
     "mint_secret",
     "parse_expiry",
@@ -52,6 +54,10 @@ _ACCOUNT_ID_RE = re.compile(f"^[{re.escape(ACCOUNT_ID_ALPHABET)}]{{{ACCOUNT_ID_L
 # name is what the CLI and the REST/CLI surfaces refer to.
 BUILTIN_ADMIN_ID = "HsyncAdminBuiltinId01"
 BUILTIN_ADMIN_NAME = "admin"
+
+# Longest key validity in days (a century). Unbounded, the expiry leaves the range
+# of dates a browser can show, then the range of an SQLite integer.
+MAX_VALID_DAYS = 36_500
 
 # Name validation
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -135,13 +141,25 @@ def validate_name(name: str) -> str:
     return name
 
 
+def check_grace(grace_seconds: int | None) -> int | None:
+    """Return *grace_seconds*, refusing one longer than a key may be valid for.
+
+    Consumers: ``hsync_server.api.admin`` (REST), ``hsync_server.cli.accounts`` (CLI).
+    """
+    limit = MAX_VALID_DAYS * SECONDS_PER_DAY
+    if grace_seconds is not None and grace_seconds > limit:
+        raise ValueError(f"The grace period must be at most {limit} seconds.")
+    return grace_seconds
+
+
 def parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
     """Convert ``expires_at`` (RFC3339 UTC) or ``valid_days`` to a Unix UTC timestamp.
 
     Raises ``ValueError`` when both are given, or when ``expires_at`` is not a
     valid timezone-aware timestamp in the future: a key issued already expired
     is a disabled account in disguise, which the last-admin guard would not
-    see. Returns ``None`` when neither is given.
+    see. ``valid_days`` past :data:`MAX_VALID_DAYS` is refused as well. Returns
+    ``None`` when neither is given.
 
     Consumers: ``hsync_server.api.admin`` (REST), ``hsync_server.__main__`` (CLI).
     """
@@ -159,5 +177,7 @@ def parse_expiry(expires_at: str | None, valid_days: int | None) -> int | None:
             raise ValueError("expires_at must be in the future.")
         return moment
     if valid_days is not None:
+        if valid_days > MAX_VALID_DAYS:
+            raise ValueError(f"valid_days must be at most {MAX_VALID_DAYS}.")
         return int(time.time()) + valid_days * SECONDS_PER_DAY
     return None

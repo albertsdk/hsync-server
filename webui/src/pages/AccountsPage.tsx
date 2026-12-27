@@ -25,7 +25,7 @@ import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Badge, Card, PageHeader, Table, Td, Th } from "../components/ui/surface";
 import { useToast } from "../components/ui/toast";
 import { useI18n } from "../i18n";
-import { BUILTIN_ADMIN_ID, keyExpired } from "../lib/accounts";
+import { BUILTIN_ADMIN_ID, keyExpired, MAX_GRACE_SECONDS } from "../lib/accounts";
 import { errorText } from "../lib/errors";
 
 type Account = Schemas["AccountInfo"];
@@ -41,12 +41,12 @@ type Modal =
   | { kind: "token"; title: string; token: string }
   | null;
 
-/** A positive whole number from a form field, or undefined when left empty. */
-function optionalPositive(value: string): number | undefined {
+/** A grace period in seconds from its field: undefined when left empty, NaN when invalid. */
+function graceOf(value: string): number | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
-  return Number.isInteger(parsed) && parsed >= 1 ? parsed : Number.NaN;
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_GRACE_SECONDS ? parsed : Number.NaN;
 }
 
 function CreateAccountDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (a: Schemas["CreatedAccount"]) => void }) {
@@ -163,7 +163,7 @@ function RotateDialog({ account, onClose, onRotated }: { account: Account; onClo
   // The new key keeps the current expiry, to the second: rotating is not a way
   // to lift or move an expiry by accident.
   const [expiry, setExpiry] = useState<Expiry>(expiryOf(account.key_expires_at));
-  const graceSeconds = optionalPositive(grace);
+  const graceSeconds = graceOf(grace);
   const invalidGrace = Number.isNaN(graceSeconds);
   const invalid = invalidGrace || expiryError(expiry) !== null;
   const submit = () => {
@@ -197,13 +197,17 @@ function RotateDialog({ account, onClose, onRotated }: { account: Account; onClo
           <RichText text={t("accounts.rotateBuiltinWarning")} />
         </p>
       ) : null}
-      <Field label={t("accounts.graceSeconds")} hint={t("accounts.graceHint")}>
-        {({ id, describedBy }) => (
+      <Field
+        label={t("accounts.graceSeconds")}
+        hint={t("accounts.graceHint")}
+        error={invalidGrace ? t("accounts.graceInvalid", { max: MAX_GRACE_SECONDS }) : null}
+      >
+        {({ id, describedBy, invalid: bad }) => (
           <Input
             id={id}
             inputMode="numeric"
             aria-describedby={describedBy}
-            aria-invalid={invalidGrace || undefined}
+            aria-invalid={bad || undefined}
             value={grace}
             onChange={(event) => setGrace(event.target.value)}
           />
