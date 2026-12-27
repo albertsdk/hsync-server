@@ -115,6 +115,18 @@ class TestSettings:
             "https://test.com",
         ]
 
+    @pytest.mark.parametrize(
+        "value",
+        ["*", "null", "https://*.example.com", "https://Example.com", "https://a.com/x", "a.com"],
+    )
+    def test_cors_origins_rejects_what_no_browser_sends(self, value):
+        with pytest.raises(ValidationError, match="HSYNC_CORS_ORIGINS"):
+            config.Settings(cors_origins=value)
+
+    def test_cors_origins_accepts_ports_ipv6_and_app_schemes(self):
+        value = "http://[::1]:3000,capacitor://localhost,https://my_host:8443"
+        assert config.Settings(cors_origins=value).cors_origins_list == value.split(",")
+
     def test_cors_origins_list_empty(self):
         """Test that cors_origins_list returns empty list for empty string."""
         settings = config.Settings(cors_origins="")

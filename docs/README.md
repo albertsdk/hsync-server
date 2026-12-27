@@ -105,7 +105,7 @@ always wins over it.
 | `HSYNC_MAX_STORAGE_PER_ACCOUNT` | `0` | Total size the buckets one account owns may hold, as a size with a unit (`50GB`; `0` = unlimited). An upload or delta that would cross it is refused with `403`. Admin-owned buckets are exempt |
 | `HSYNC_MIN_FREE_DISK_SPACE` | `500MB` | Minimum free disk before rejecting uploads, as a size with an explicit unit (`500MB`, `2GB`; a bare number is rejected; `0` = disabled) |
 | `HSYNC_CORS_ENABLED` | `false` | Enable CORS headers (requires a non-empty `HSYNC_CORS_ORIGINS`) |
-| `HSYNC_CORS_ORIGINS` | — | Explicit allowed CORS origins (comma-separated); required when CORS is enabled |
+| `HSYNC_CORS_ORIGINS` | — | Explicit allowed CORS origins, comma-separated, each `<scheme>://<host>[:<port>]` in lowercase without a path or trailing slash (`https://app.example.com`); `*` is refused; required when CORS is enabled |
 | `HSYNC_RATE_LIMIT_DEFAULT` | `500/minute` | Default rate limit per client network (IPv4 address or IPv6 `/64`). In this and the other request and message limits the count must be 1 or more |
 | `HSYNC_RATE_LIMIT_UPLOAD` | `200/minute` | Upload endpoint rate limit |
 | `HSYNC_RATE_LIMIT_DOWNLOAD` | `1000/minute` | Download endpoint rate limit |

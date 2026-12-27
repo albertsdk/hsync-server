@@ -376,8 +376,12 @@ _FIELDS_BY_NAME: dict[str, str] = {env_name(field): field for field in CATALOGUE
 GROUP_ORDER: dict[Group, int] = {group: index for index, group in enumerate(GROUPS)}
 
 
-def _refusal(name: str) -> str | None:
-    """Why the console may not change *name*, or ``None`` if it may."""
+def _refusal(name: str, value: Any) -> str | None:
+    """Why the console may not set *name* to *value*, or ``None`` if it may.
+
+    Whether the value is valid is for ``Settings`` to say, except a blank size:
+    in the env-file it means "unset", here it would lift a limit unnoticed.
+    """
     field = _FIELDS_BY_NAME.get(name)
     if field is None:
         return "Unknown setting"
@@ -385,6 +389,8 @@ def _refusal(name: str) -> str | None:
         return "Changed only in the server environment or env-file"
     if environment_value(name) is not None:
         return f"Set by the environment variable {name}: change it there"
+    if field in BYTE_SIZES and isinstance(value, str) and not value.strip():
+        return "Enter a size, or 0"
     return None
 
 
@@ -423,7 +429,11 @@ def _apply_update(values: dict[str, Any]) -> ConfigView:
 
 
 def _apply_update_locked(values: dict[str, Any]) -> ConfigView:
-    refused = {name: reason for name in values if (reason := _refusal(name)) is not None}
+    refused = {
+        name: reason
+        for name, value in values.items()
+        if (reason := _refusal(name, value)) is not None
+    }
     if refused:
         raise ValidationError("Some settings cannot be changed here", details={"fields": refused})
 

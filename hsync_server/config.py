@@ -275,6 +275,7 @@ class Settings(BaseSettings):
     body_stall_timeout_seconds: float = Field(
         default=120,
         ge=0,
+        allow_inf_nan=False,  # JSON cannot carry them to the console
         description=(
             "Seconds without a body byte before a request body receive is "
             "abandoned with 408 (0 disables the deadline)"
@@ -548,6 +549,23 @@ class Settings(BaseSettings):
             raise ValueError(_zero_rate_message(info))
         return v.strip()
 
+    @field_validator("cors_origins", mode="after")
+    @classmethod
+    def validate_cors_origins(cls, v: str) -> str:
+        """Every entry must be an origin as browsers send it.
+
+        ``*`` would open the API to every page, and a path, a trailing slash or
+        a missing scheme would silently never match.
+        """
+        for item in split_csv(v):
+            if not _ORIGIN_RE.fullmatch(item):
+                raise ValueError(
+                    f"HSYNC_CORS_ORIGINS: '{item}' is not an origin: expected "
+                    "'<scheme>://<host>[:<port>]' in lowercase, without a path or "
+                    "wildcard, such as 'https://app.example.com'"
+                )
+        return v.strip()
+
     @field_validator("admin_allowed_networks", mode="after")
     @classmethod
     def validate_admin_allowed_networks(cls, v: str) -> str:
@@ -657,6 +675,7 @@ class Settings(BaseSettings):
         )
 
 
+_ORIGIN_RE = re.compile(r"[a-z][a-z0-9+.-]*://([a-z0-9._-]+|\[[0-9a-f:.]+\])(:\d{1,5})?")
 _RATE_RE = re.compile(r"^\d+/(second|minute|hour|day)$")
 
 

@@ -137,7 +137,8 @@ The console does not rotate the TLS certificate: use
 
 Edit a setting, then choose **Save changes** in the bar that appears: all the
 edits are saved together, or none if one is not valid (its message appears next
-to it). **Discard** drops the unsaved edits; **Restore default** drops a change
+to it). A size left empty is not valid: enter `0` where it means no limit.
+**Discard** drops the unsaved edits; **Restore default** drops a change
 saved from the console. Unsaved edits survive moving to another page of the
 console or another settings section, not signing out or closing the tab; a dot
 next to a section marks its unsaved edits. While edits are unsaved, the browser

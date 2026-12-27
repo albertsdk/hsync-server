@@ -272,6 +272,12 @@ class TestConfig:
             ("HSYNC_RATE_LIMIT_WS_MESSAGES", "0/second"),
             ("HSYNC_BODY_STALL_TIMEOUT_SECONDS", -5),
             ("HSYNC_MAX_STORAGE_PER_ACCOUNT", -5),
+            ("HSYNC_BODY_STALL_TIMEOUT_SECONDS", "inf"),
+            ("HSYNC_MAX_STORAGE_PER_ACCOUNT", ""),
+            ("HSYNC_MIN_FREE_DISK_SPACE", " "),
+            ("HSYNC_CORS_ORIGINS", "*"),
+            ("HSYNC_CORS_ORIGINS", "https://app.example.com/"),
+            ("HSYNC_CORS_ORIGINS", "https://app.example.com, app.example.com"),
         ],
     )
     async def test_values_that_would_misbehave_are_refused(self, admin, name, value):
