@@ -127,7 +127,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - *install-poetry
       # e2e/serve.mjs starts the server from hsync-server/.venv.
       - name: Install dependencies
@@ -169,7 +169,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - *install-poetry
       - *install-dependencies
       - name: Verify full-length filenames over HTTP

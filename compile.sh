@@ -123,7 +123,7 @@ readonly STRIP_FLAG="$([[ "${OS_NAME}" == "windows" ]] && echo "" || echo "--str
 # Raspberry Pi OS (armhf + arm64) — standalone executables via Docker
 # -----------------------------------------------------------------------------
 
-# The Raspberry Pi cross-build image carries Python 3.12 + Poetry and the
+# The Raspberry Pi cross-build image carries Python 3.14 + Poetry and the
 # armhf source-build toolchain (Rust, libssl-dev, …) required by the project's
 # native dependencies. Raspberry Pi OS Bookworm is Debian 12 (glibc 2.36),
 # matching the bookworm base images.
@@ -544,7 +544,7 @@ build_native() {
 # Build standalone executables for Raspberry Pi OS, one per supported
 # architecture: armhf (32-bit, armv7) and arm64 (64-bit, aarch64). PyInstaller
 # cannot cross-compile, so each binary is produced by running it inside an
-# emulated python:3.14.9-bookworm container for the target CPU family.
+# emulated python:3.14.11-bookworm container for the target CPU family.
 #
 # Output: dist/rpi/<arch>/hsync-server
 build_rpi() {

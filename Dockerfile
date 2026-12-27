@@ -15,7 +15,7 @@ COPY hsync-server/webui ./
 RUN npm run build
 
 ### Builder
-FROM python:3.14.9-alpine3.23 AS builder
+FROM python:3.14.11-alpine3.24 AS builder
 
 # Install build dependencies in a single layer
 RUN apk add --no-cache \
@@ -49,7 +49,7 @@ RUN poetry env use python3.14 \
     && rm -rf /tmp/poetry_cache
 
 ### Run Image
-FROM python:3.14.9-alpine3.23
+FROM python:3.14.11-alpine3.24
 
 WORKDIR /project/
 
