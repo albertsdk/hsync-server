@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Alberto Basso
 
 import { Eye, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { Schemas } from "../api/client";
@@ -109,7 +109,19 @@ function PruneSection({ target }: { target: PruneTarget }) {
     bucket: bucket || null,
     dry_run: dryRun,
   });
+  // An answer that arrives after a criterion changed is not a preview of it.
+  const criteria = useRef(0);
+  const runPreview = () => {
+    const asked = criteria.current;
+    prune.mutate(request(true), {
+      onSuccess: (result) => {
+        if (criteria.current === asked) setPreview(result);
+      },
+      onError: fail,
+    });
+  };
   const edit = (apply: () => void) => {
+    criteria.current += 1;
     apply();
     setPreview(null);
   };
@@ -120,7 +132,7 @@ function PruneSection({ target }: { target: PruneTarget }) {
         className="grid gap-4 sm:grid-cols-[10rem_16rem_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!invalid) prune.mutate(request(true), { onSuccess: setPreview, onError: fail });
+          if (!invalid) runPreview();
         }}
       >
         <Field label={t("maintenance.olderThanDays")} error={invalid && days.trim() ? t("maintenance.wholeNumber") : null}>
@@ -218,7 +230,19 @@ function HistorySection() {
     bucket: bucket || null,
     dry_run: dryRun,
   });
+  // An answer that arrives after a criterion changed is not a preview of it.
+  const criteria = useRef(0);
+  const runPreview = () => {
+    const asked = criteria.current;
+    prune.mutate(request(true), {
+      onSuccess: (result) => {
+        if (criteria.current === asked) setPreview(result);
+      },
+      onError: fail,
+    });
+  };
   const edit = (apply: () => void) => {
+    criteria.current += 1;
     apply();
     setPreview(null);
   };
@@ -229,7 +253,7 @@ function HistorySection() {
         className="grid gap-4 sm:grid-cols-[10rem_10rem_16rem_auto] sm:items-end"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!invalid) prune.mutate(request(true), { onSuccess: setPreview, onError: fail });
+          if (!invalid) runPreview();
         }}
       >
         <Field label={t("maintenance.olderThanDays")} error={Number.isNaN(olderThan) ? t("maintenance.wholeNumber") : null}>

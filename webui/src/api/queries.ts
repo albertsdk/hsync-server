@@ -140,7 +140,9 @@ export function useDeleteAccount() {
         }),
       ),
     // The account's sessions close; a cascade takes its buckets' history along.
-    onSuccess: async (_result, { cascade }) => {
+    // On an error too: a cascade that could not remove a bucket's files answers
+    // 500 with the account already deleted.
+    onSettled: async (_result, _error, { cascade }) => {
       if (cascade) client.removeQueries({ queryKey: ["history"] });
       await invalidate(queryKeys.accounts, queryKeys.buckets, queryKeys.connections);
     },

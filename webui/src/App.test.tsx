@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -215,6 +215,25 @@ describe("accounts", () => {
     expect(invalidated("connections")).toBe(true);
     // A cascade deletes the owned buckets, and their history with them.
     expect(queryClient.getQueryData(["history", "owned", ""])).toBeUndefined();
+  });
+
+  it("refreshes the list when a cascade fails after deleting the account", async () => {
+    let deleted = false;
+    serve({
+      "GET /api/v1/admin/clients": () =>
+        json({ clients: [account("admin-1", "ops"), ...(deleted ? [] : [account("other-1", "backup")])] }),
+      "DELETE /api/v1/admin/clients/other-1": () => {
+        deleted = true;
+        return json({ error: "HSYNC-3004", message: "photos could not be removed" }, 500);
+      },
+    });
+    const user = userEvent.setup();
+    renderAt("/accounts");
+    await user.click(await screen.findByRole("button", { name: "Delete: backup" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Type backup to confirm"), "backup");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Delete: backup" })).not.toBeInTheDocument());
   });
 
   it("changes a role and translates the server's refusal", async () => {

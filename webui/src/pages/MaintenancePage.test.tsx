@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025 Alberto Basso
 
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -10,6 +10,7 @@ import { renderAt, sent, serve } from "../test/harness";
 import { wholeNumber } from "./MaintenancePage";
 
 const CONFLICTS = "POST /api/v1/admin/maintenance/prune-conflicts";
+const BACKUPS = "POST /api/v1/admin/maintenance/prune-backups";
 const HISTORY = "POST /api/v1/admin/maintenance/prune-history";
 
 const body = async (request: Request | undefined) => (await request!.clone().json()) as Record<string, unknown>;
@@ -71,6 +72,26 @@ describe("conflict copies", () => {
     expect(await card.findByRole("button", { name: "Delete 2 files" })).toBeInTheDocument();
     await user.type(card.getByLabelText("Older than (days)"), "0");
     expect(card.queryByRole("button", { name: "Delete 2 files" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a preview still under way", () => {
+  it.each([
+    ["Conflict copies", CONFLICTS, { dry_run: true, count: 2, paths: [] }],
+    ["Overwrite backups", BACKUPS, { dry_run: true, count: 2, paths: [] }],
+    ["Preserved versions", HISTORY, { dry_run: true, removed: 2, freed_bytes: 1, storage_bytes: 2 }],
+  ])("is dropped when a criterion of %s changes", async (title, route, result) => {
+    let answer: (response: Response) => void = () => undefined;
+    serve({ [route]: () => new Promise<Response>((resolve) => (answer = resolve)) });
+    const user = userEvent.setup();
+    renderAt("/maintenance");
+    const card = section(await screen.findByRole("heading", { name: title }).then((el) => el.textContent!));
+    await user.click(card.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(sent(route)).toHaveLength(1));
+    await user.type(card.getByLabelText("Older than (days)"), "0");
+    answer(json(result));
+    await waitFor(() => expect(card.getByRole("button", { name: "Preview" })).toBeEnabled());
+    expect(card.queryByRole("button", { name: /2/ })).not.toBeInTheDocument();
   });
 });
 
