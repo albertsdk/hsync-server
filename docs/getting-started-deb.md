@@ -140,11 +140,14 @@ hsync server --server-url SERVER_HOST:9753 \
 `FINGERPRINT` is the `sha256:<hex>` value printed above. A bare host expands to
 port `9753` (use `:443` if you set `HSYNC_PORT=443`).
 
-In HSYNC Desktop the same decision is
-**Settings → Server Mode → Server identity check → Ask on first use**. The
-default *Standard verification* accepts only a certificate the system already
-trusts, i.e. a reverse proxy with a real CA in front: behind one, keep the
-default and skip the pin.
+In HSYNC Desktop the same decision is **Identity check**, in the share's
+**Connection** tab (**File → Manage shares…**, Server mode). The default,
+**Automatic (recommended)**, works with this certificate: it remembers the first
+fingerprint it sees and refuses a later change. Choose **Ask on first use** to
+compare the fingerprint with the value printed above before you trust it. Behind
+a reverse proxy with a certificate from a public CA, keep the default and skip
+the pin. See
+[Trust, fingerprints and identity checks](https://github.com/albertsdk/hsync-desktop/blob/main/docs/choose-trust.md).
 
 > Full command reference: [Roles and Permissions](roles-and-permissions.md).
 
