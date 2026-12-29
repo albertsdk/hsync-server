@@ -26,10 +26,14 @@ import threading
 import time
 from pathlib import Path
 
+from hsync_common.constants import PARTIAL_DELTA_SUFFIX, PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.path_validation import is_internal_name
+from hsync_common.stream_store import is_stream_staging
+from hsync_common.transfer_paths import transfer_sidecar
 
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import get_buckets_path, get_max_storage_per_account
+from hsync_server.constants import BACKUP_SUFFIX, UPLOAD_TEMP_PREFIX
 from hsync_server.exceptions import StorageQuotaExceededError
 from hsync_server.stream_sessions import stream_sessions
 
@@ -37,6 +41,7 @@ __all__ = [
     "BUCKET_SIZE_TTL_S",
     "enforce_storage_quota",
     "existing_size",
+    "is_partial_of",
     "record_growth",
     "reset_cache",
 ]
@@ -48,22 +53,36 @@ _sizes: dict[str, tuple[int, float]] = {}
 _lock = threading.Lock()
 
 
+def _is_resumable_partial(name: str) -> bool:
+    return (
+        name.endswith(PARTIAL_DOWNLOAD_SUFFIX)
+        and not name.startswith(UPLOAD_TEMP_PREFIX)
+        and not is_stream_staging(name)
+        and not name.endswith(PARTIAL_DELTA_SUFFIX)
+        and BACKUP_SUFFIX not in name
+    )
+
+
+def is_partial_of(path: str, destination: str) -> bool:
+    """Whether *path* is the resumable partial file of *destination*."""
+    return path == transfer_sidecar(destination, PARTIAL_DOWNLOAD_SUFFIX)
+
+
 def _walk_size(directory: Path) -> int:
     """Total bytes of the regular files under *directory* (links not followed).
 
-    Engine staging (upload temps, resumable ``.part`` files, delta rebuilds) is
-    skipped: a write's own staging is the growth being checked, so counting it
-    would charge the write twice. The skip is by reserved name
+    The partial files of resumable uploads count: they outlive the request that
+    wrote them. The staging of a request in flight (upload temps, delta rebuilds,
+    overwrite snapshots) is skipped, and transfer sessions are added by
+    :func:`enforce_storage_quota`. The skip is by reserved name
     (``is_internal_name``), which no client can upload, so a tenant cannot hide
-    stored bytes behind it; the pre-publish overwrite snapshot
-    (``constants.BACKUP_SUFFIX``) carries the same reserved suffix. A hard-linked
-    inode is counted once.
+    stored bytes behind it. A hard-linked inode is counted once.
     """
     total = 0
     seen_inodes: set[tuple[int, int]] = set()
     for dirpath, _dirnames, filenames in os.walk(directory):
         for name in filenames:
-            if is_internal_name(name):
+            if is_internal_name(name) and not _is_resumable_partial(name):
                 continue
             try:
                 st = os.lstat(os.path.join(dirpath, name))
@@ -102,11 +121,12 @@ def existing_size(path: str) -> int:
     return st.st_size if stat.S_ISREG(st.st_mode) else 0
 
 
-def enforce_storage_quota(bucket: str, growth: int) -> None:
+def enforce_storage_quota(bucket: str, growth: int, *, destination: str | None = None) -> None:
     """Refuse a write that would push the bucket owner's total over the quota.
 
     *growth* is the net bytes the write adds (new size minus the size it
-    replaces). Blocking (walks the owner's buckets on a cache miss): call it
+    replaces). *destination* is the file being written: its own partial file is
+    the write itself, so it is not counted as stored. Blocking (walks the owner's buckets on a cache miss): call it
     from a worker thread.
 
     Raises:
@@ -126,6 +146,8 @@ def enforce_storage_quota(bucket: str, growth: int) -> None:
         _bucket_size(name) + sessions.staged_bytes(name)
         for name in store.get_owned_buckets(owner.id)
     )
+    if destination is not None:
+        used -= existing_size(transfer_sidecar(destination, PARTIAL_DOWNLOAD_SUFFIX))
     if used + growth > quota:
         raise StorageQuotaExceededError(
             details={"quota": quota, "used": used, "requested": growth},

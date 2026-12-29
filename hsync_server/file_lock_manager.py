@@ -7,7 +7,7 @@ Per-file lock manager for serializing concurrent operations on the same file.
 This module provides a singleton lock manager that maintains a dictionary of
 asyncio.Lock instances keyed by file path. It is used to serialize operations
 that would otherwise race on the same file (e.g., concurrent delta applies
-writing to the same `.delta.part` file).
+writing to the same `.delta.hsync-part` file).
 
 Usage:
     from hsync_server.file_lock_manager import get_file_lock_manager
@@ -29,8 +29,9 @@ end up contending on different lock objects for the same path.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 
 
@@ -142,3 +143,14 @@ def get_file_lock_manager() -> FileLockManager:
     if _file_lock_manager is None:
         _file_lock_manager = FileLockManager()
     return _file_lock_manager
+
+
+def path_lock(abs_path: str) -> AbstractAsyncContextManager[None]:
+    """The lock every writer of *abs_path* holds, whatever spelling it uses.
+
+    The parent is resolved, so a path joined from the wire and the confined path
+    of an endpoint name the same lock. The final component is the entry itself:
+    a link is never followed.
+    """
+    parent, name = os.path.split(abs_path)
+    return get_file_lock_manager().acquire(os.path.join(os.path.realpath(parent), name))

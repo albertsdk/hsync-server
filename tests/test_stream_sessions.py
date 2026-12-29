@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import zstandard as zstd
 from fastapi import FastAPI
+from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.deletions import begin_tree_delete, end_tree_delete
 from hsync_common.protocol.stream_sessions import STREAM_BLOCK_SIZE
 from hsync_common.stream_store import is_stream_staging
@@ -179,7 +180,8 @@ class TestRefusedCommit:
 
 class TestOpen:
     @pytest.mark.parametrize(
-        "path", ["../evil.bin", "/etc/evil.bin", "a/../../evil", "x.part", "a:b"]
+        "path",
+        ["../evil.bin", "/etc/evil.bin", "a/../../evil", f"x{PARTIAL_DOWNLOAD_SUFFIX}", "a:b"],
     )
     async def test_unsafe_names_are_refused(self, client, root, path):
         response = await client.post(BASE, params={"cid": CID}, json={"path": path})
@@ -269,10 +271,10 @@ class TestAccounts:
 
 
 async def test_startup_removes_only_session_staging(temp_buckets_dir, root):
-    (root / ".hsync-stream-dead.part").write_bytes(b"x")
-    (root / "resumable.bin.part").write_bytes(b"x")
+    (root / f".hsync-stream-dead{PARTIAL_DOWNLOAD_SUFFIX}").write_bytes(b"x")
+    (root / f"resumable.bin{PARTIAL_DOWNLOAD_SUFFIX}").write_bytes(b"x")
     remove_leftover_staging(temp_buckets_dir)
-    assert [entry.name for entry in root.iterdir()] == ["resumable.bin.part"]
+    assert [entry.name for entry in root.iterdir()] == [f"resumable.bin{PARTIAL_DOWNLOAD_SUFFIX}"]
 
 
 READS = f"/api/v1/buckets/{BUCKET}/files/stream-reads"
@@ -604,7 +606,7 @@ class TestResumedUploads:
             patched.setattr(limiter, "_check_request_limit", refuse)
             patched.setattr(limiter, "enabled", True)
             assert (await _upload(client, self.DATA)).status_code == 429
-        # The last byte is left to send: a status probe discards a complete .part.
+        # The last byte is left to send: a status probe discards a complete .hsync-part.
         assert await self._offset(client) == len(self.DATA) - 1
         assert (await self._continue(client, len(self.DATA) - 1)).status_code == 201
         assert (root / "clips/film.mkv").read_bytes() == self.DATA

@@ -26,10 +26,10 @@ host in **one data directory**:
 
 | Host directory | Container path | Contents |
 |----------------|----------------|----------|
-| `<data>/buckets` | `/project/buckets` | Uploaded files, one sub-directory per bucket |
-| `<data>/state` | `/project/state` | Per-bucket state DBs (causal versions, tombstones) and `_auth.db` (accounts, membership), plus preserved versions in `history/` (see [Preserved versions](#preserved-versions-history)) |
-| `<data>/certs` | `/project/certs` | Auto-generated SSL certificates (built-in SSL) |
-| `<data>/logs` | `/project/logs` | Log files (if `HSYNC_LOG_FILE` is set) |
+| `<data>/buckets` | `/project/data/buckets` | Uploaded files, one sub-directory per bucket |
+| `<data>/state` | `/project/data/state` | Per-bucket state DBs (causal versions, tombstones) and `_auth.db` (accounts, membership), plus preserved versions in `history/` (see [Preserved versions](#preserved-versions-history)) |
+| `<data>/certs` | `/project/data/certs` | Auto-generated SSL certificates (built-in SSL) |
+| `<data>/logs` | `/project/data/logs` | Log files (if `HSYNC_LOG_FILE` is set) |
 
 `./docker.sh` uses `<data> = hsync-data/` next to the script (override with
 `HSYNC_DATA_DIR`); the Compose installer uses `<install-dir>/hsync-data` and
@@ -37,6 +37,10 @@ exports it as `HSYNC_DATA_DIR` in its `.env`. The container runs as the invoking
 host user (`HSYNC_UID`/`HSYNC_GID`), so no `chown` is needed.
 
 Back up the whole data directory.
+
+The container gets it as **one mount** (`/project/data`): preserved versions
+are hard links to bucket files, which cannot cross mounts. With separate mounts
+every preserved version is a full copy.
 
 ---
 
@@ -144,7 +148,7 @@ lvremove -f /dev/vg0/hsync-buckets-snap
 ```bash
 BACKUP_DIR="/var/backups/hsync"
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
-docker cp hsync-server:/project/buckets /tmp/hsync-buckets-backup
+docker cp hsync-server:/project/data/buckets /tmp/hsync-buckets-backup
 tar -czf "$BACKUP_DIR/hsync-buckets-$TIMESTAMP.tar.gz" -C /tmp hsync-buckets-backup .
 rm -rf /tmp/hsync-buckets-backup
 ```
@@ -181,7 +185,7 @@ SERVER_URL="https://127.0.0.1:9753"  # Use the configured LAN IP when applicable
 
 # Export and verify the restored public certificate.
 docker compose -f "$INSTALL_DIR/compose.yaml" --project-directory "$INSTALL_DIR" \
-  cp server:/project/certs/server.crt "$INSTALL_DIR/server.crt"
+  cp server:/project/data/certs/server.crt "$INSTALL_DIR/server.crt"
 curl --cacert "$INSTALL_DIR/server.crt" "$SERVER_URL/health"
 
 # List files in each bucket
@@ -476,11 +480,10 @@ Without a shell, use the admin API: see
 
 ### Interrupted overwrite snapshots
 
-An overwrite keeps the previous bytes in `<path>.backup.part.part` until the new content is
-published. If the process dies in that window the snapshot stays behind, hidden
-from listings. While the file itself is missing the snapshot is the **last
-complete copy** (the server serves it as a fallback), so the sweep below only
-removes snapshots whose file exists again:
+While a file is being replaced, the server holds a private snapshot of the
+previous bytes, hidden from listings, to restore it if the publish fails; the
+durable copy is the [history entry](#preserved-versions-history). A process
+that dies in that window leaves the snapshot behind. This sweep removes them:
 
 ```bash
 sudo hsync-server admin maintenance prune-backups --older-than-days 7

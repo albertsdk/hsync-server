@@ -4,10 +4,10 @@
 
 Security fixes are applied to the latest released version on the `main` branch.
 
-| Version | Supported |
-|---------|-----------|
-| 1.0.x   | ✅        |
-| < 1.0   | ❌        |
+| Version        | Supported |
+|----------------|-----------|
+| Latest release | ✅        |
+| Older releases | ❌        |
 
 ## Reporting a Vulnerability
 
@@ -28,9 +28,11 @@ informed of remediation progress.
 The server is the most exposed component of the HSYNC ecosystem. Relevant
 controls:
 
-- **Authentication** — all data endpoints require a Bearer API key
-  (`HSYNC_API_KEY`), compared in constant time. WebSocket clients authenticate
-  with an `auth` frame before any event is processed.
+- **Authentication** — all data endpoints require a per-account Bearer token
+  (`hs_<id>_<secret>`), compared in constant time. WebSocket clients authenticate
+  with an `auth` frame before any event is processed. Roles and bucket
+  memberships limit what each account reaches; see
+  [Authentication](docs/authentication.md).
 - **Transport security** — optional TLS (HTTPS/WSS); see the SSL configuration
   in the README.
 - **Rate limiting** — per-IP limits (slowapi) on uploads, downloads, WebSocket
@@ -42,7 +44,10 @@ controls:
 
 ## Hardening Recommendations
 
-- Always set a strong, unique `HSYNC_API_KEY`.
+- Give each person or device group its own account, and rotate or disable a
+  token as soon as it is no longer needed.
+- Store the built-in administrator token in a secret store and do not use it for
+  everyday sync.
 - Terminate TLS at the server or a trusted reverse proxy, and set
   `HSYNC_TRUSTED_PROXIES` accordingly.
 - Keep `enable_docs` disabled in production (default).

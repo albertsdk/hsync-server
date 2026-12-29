@@ -28,6 +28,8 @@ from pathlib import Path
 from hsync_common.constants import (
     HISTORY_REASON_DELETE,
     HISTORY_REASON_OVERWRITE,
+    HSYNCKEEP_FILENAME,
+    PARTIAL_DOWNLOAD_SUFFIX,
 )
 from hsync_common.fs import apply_recorded_metadata, atomic_copy
 from hsync_common.hashing import compute_sha256
@@ -35,12 +37,16 @@ from hsync_common.models.arbitration import is_conflicted_copy, merge_vclocks, t
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import invalidate_sha256_cache
 from hsync_common.models.sentinel import prune_empty_ancestors
-from hsync_common.path_validation import resolve_within
-from hsync_common.transfer_paths import needs_compact_name, transfer_sidecar
+from hsync_common.path_validation import (
+    is_internal_name,
+    is_safe_symlink_target,
+    resolve_within,
+)
+from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
 from loguru import logger as log
 
 from hsync_server.constants import BACKUP_SUFFIX, ActionLabel
-from hsync_server.hashes import set_sha256_hash
+from hsync_server.hashes import del_sha256_hash, set_sha256_hash
 from hsync_server.history import capture_file
 from hsync_server.history import entry as history_entry
 from hsync_server.tombstones import clear_deletion, deletion_vclock, record_path_deletion
@@ -53,9 +59,15 @@ from hsync_server.versions import (
 
 
 def delete_path_state(
-    bucket: str, abs_path: str, *, bucket_dir: str, cid: str | None
+    bucket: str, abs_path: str, *, bucket_dir: str, cid: str | None, sha256sum: str | None = None
 ) -> LocalFile | None:
-    """Tombstone + unlink + state cleanup for an already-resolved *abs_path*.
+    """History + tombstone + unlink + state cleanup for an already-resolved *abs_path*.
+
+    Every deletion of a file or link goes through here (REST, event frames,
+    maintenance), so none can skip the history store. Blocking: an async caller
+    runs it on a worker thread under ``file_lock_manager.path_lock``.
+    *sha256sum* is the digest the deleting peer names, recorded on the tombstone
+    instead of the one read from disk.
 
     Records the causal deletion marker before unlinking (a crash between the two
     must never resurrect the path), then drops the hash-cache and version entry.
@@ -78,19 +90,77 @@ def delete_path_state(
     # Preserve the bytes before the tombstone makes them unreachable (ADR-0057).
     # A failed capture leaves the deletion intact: the tombstone is what keeps the
     # cluster correct, the copy is only what makes the loss undoable.
-    capture_file(bucket, abs_path, bucket_dir=bucket_dir, reason=HISTORY_REASON_DELETE, cid=cid)
+    # A sentinel is a per-peer helper with no content to recover.
+    if path.name != HSYNCKEEP_FILENAME:
+        capture_file(bucket, abs_path, bucket_dir=bucket_dir, reason=HISTORY_REASON_DELETE, cid=cid)
     record_path_deletion(
         bucket,
         bucket_dir,
         abs_path,
-        sha256sum=src.sha256sum if src else None,
+        sha256sum=sha256sum or (src.sha256sum if src else None),
         cid=cid,
     )
     os.remove(abs_path)
     invalidate_sha256_cache(abs_path)
+    del_sha256_hash(abs_path)
     clear_version(bucket, bucket_dir, abs_path)
     log.info(f'{ActionLabel.DELETE} File: "{abs_path}" deleted successfully (CID: {cid})')
     return src
+
+
+def replace_with_symlink(
+    bucket: str, link_path: str, target: str, *, bucket_dir: str, cid: str | None
+) -> SymlinkResult:
+    """Make *link_path* the link to *target*, preserving a file it replaces.
+
+    Blocking, like :func:`delete_path_state`.
+    """
+    path = Path(link_path)
+    replaces_file = (
+        is_safe_symlink_target(link_path, target, bucket_dir)
+        and not path.is_symlink()
+        and path.is_file()
+    )
+    if replaces_file:
+        capture_file(
+            bucket, link_path, bucket_dir=bucket_dir, reason=HISTORY_REASON_OVERWRITE, cid=cid
+        )
+    result = materialize_symlink(path, target, bucket_dir)
+    if replaces_file and result in (SymlinkResult.CREATED, SymlinkResult.SKIPPED_UNSUPPORTED):
+        clear_version(bucket, bucket_dir, link_path)
+        invalidate_sha256_cache(link_path)
+        del_sha256_hash(link_path)
+    return result
+
+
+def prune_stale_partials(
+    *, buckets_root: Path, older_than_s: float, now: float | None = None
+) -> list[Path]:
+    """Delete transfer staging files untouched for *older_than_s*; return them.
+
+    An abandoned resumable upload keeps its partial file, which nothing else
+    removes. The change time counts as activity too: a delta rebuild carries the
+    sender's modification time before it is published.
+    """
+    moment = time.time() if now is None else now
+    cutoff = moment - older_than_s
+    removed: list[Path] = []
+    for _bucket, path in _iter_bucket_files(buckets_root, None):
+        name = path.name
+        if not name.endswith(PARTIAL_DOWNLOAD_SUFFIX) or BACKUP_SUFFIX in name:
+            continue
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if not stat_module.S_ISREG(st.st_mode) or max(st.st_mtime, st.st_ctime) > cutoff:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(path)
+    return removed
 
 
 class RestoreStatus(StrEnum):
@@ -117,7 +187,7 @@ class RestoreOutcome:
 def _copy_payload(payload: Path, destination: Path) -> None:
     """Copy *payload* to *destination* atomically.
 
-    The rename publishes a complete file, so a listing (which skips the ``.part``
+    The rename publishes a complete file, so a listing (which skips the ``.hsync-part``
     sidecar) never sees a half-written restore, and a crash leaves the transient
     artifact rather than a truncated destination.
     """
@@ -257,11 +327,7 @@ def restore_entry(
 
 
 def cleanup_deleted_path(abs_path: str, *, bucket_dir: str) -> None:
-    """Drop the ``.backup`` snapshot and prune the directory the delete vacated."""
-    backup_file = transfer_sidecar(abs_path, BACKUP_SUFFIX)
-    if Path(backup_file).exists():
-        os.remove(backup_file)
-        log.info(f'{ActionLabel.DELETE} Backup file: "{backup_file}" deleted successfully')
+    """Prune the directory the delete vacated."""
     prune_empty_ancestors(str(Path(abs_path).parent), keep_root=bucket_dir)
 
 
@@ -336,14 +402,11 @@ def prune_orphaned_backups(
     dry_run: bool = False,
     now: float | None = None,
 ) -> list[Path]:
-    """Delete ``<path>.backup.part.part`` snapshots that outlived their publish.
+    """Delete overwrite snapshots that outlived their publish.
 
-    An overwrite snapshots the previous bytes to ``<path>.backup.part.part`` and removes the
-    snapshot once the new content is published, so one still present after
-    *older_than_s* was left by a publish interrupted after that rename. Such a
-    snapshot is **kept while its primary is missing**: ``download.py`` serves it
-    as the last complete copy, so deleting it would destroy the only data the
-    crash left behind.
+    A publish holds its snapshot only inside its critical section, so one older
+    than *older_than_s* was left by an interrupted process. The destination is
+    replaced atomically and never depends on it.
 
     The suffix is hidden from listings and is not a synced path, so the removal
     takes no tombstone — only the file. ``dry_run`` reports the targets without
@@ -352,25 +415,15 @@ def prune_orphaned_backups(
     moment = time.time() if now is None else now
     cutoff = moment - older_than_s
     removed: list[Path] = []
-    for _bucket, entry in _iter_bucket_files(buckets_root, bucket):
-        filename = entry.name
-        if filename.endswith(BACKUP_SUFFIX) and filename != BACKUP_SUFFIX:
-            path = entry
-            primary = path.with_name(filename[: -len(BACKUP_SUFFIX)])
-        elif needs_compact_name(filename, BACKUP_SUFFIX):
-            # Only a surviving primary can identify a compact snapshot for pruning.
-            primary = entry
-            path = Path(transfer_sidecar(primary, BACKUP_SUFFIX))
-        else:
+    for _bucket, path in _iter_bucket_files(buckets_root, bucket):
+        if BACKUP_SUFFIX not in path.name or not is_internal_name(path.name):
             continue
-        if not _is_stale_regular(path, cutoff) or not primary.exists():
+        if not _is_stale_regular(path, cutoff):
             continue
         if not dry_run:
             try:
                 path.unlink()
             except OSError:
                 continue
-            # A snapshot is hashed when it is served as the fallback copy.
-            invalidate_sha256_cache(str(path))
         removed.append(path)
     return removed

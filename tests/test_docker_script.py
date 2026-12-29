@@ -108,10 +108,8 @@ def test_start_uses_env_file_without_leaking_api_key_value(tmp_path: Path):
     # cleartext opt-in the binary requires for a non-loopback bind.
     assert "127.0.0.1:9999:9999" in recorded
     assert "HSYNC_ALLOW_PLAINTEXT=true" in recorded
-    # Bind mounts from the host data directory to the canonical paths.
-    assert f"{tmp_path}/data/state:/project/state" in recorded
-    assert f"{tmp_path}/data/buckets:/project/buckets" in recorded
-    assert f"{tmp_path}/data/certs:/project/certs" in recorded
+    # One bind mount holds all data, so history can hard-link bucket files.
+    assert [arg for arg in recorded if ":/project/" in arg] == [f"{tmp_path}/data:/project/data"]
     assert not any(arg.startswith("HSYNC_ADMIN_KEY=") for arg in recorded)
 
 
@@ -142,7 +140,7 @@ def test_start_passes_parent_api_key_by_name_only(tmp_path: Path):
     assert "-e" in recorded
     assert "HSYNC_ADMIN_KEY" in recorded
     assert "http://localhost:9753" in result.stdout
-    assert f"{tmp_path}/data/state:/project/state" in recorded
+    assert f"{tmp_path}/data:/project/data" in recorded
     assert not any(arg.startswith("HSYNC_ADMIN_KEY=") for arg in recorded)
 
 

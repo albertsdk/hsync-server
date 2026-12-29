@@ -33,13 +33,15 @@ class TestIsHiddenFile:
     def test_backup_files(self):
         """Backup files are hidden."""
         assert is_hidden_file("file.txt~") is True
-        assert is_hidden_file("file.bak") is True
         assert is_hidden_file("file.tmp") is True
-        assert is_hidden_file("file.temp") is True
+
+    def test_names_a_user_may_choose_are_synced(self):
+        """Only unambiguous temporary names are excluded by default."""
+        assert is_hidden_file("file.bak") is False
+        assert is_hidden_file("4913") is False
 
     def test_vim_files(self):
-        """Vim temp/swap files are hidden."""
-        assert is_hidden_file("4913") is True  # vim temp
+        """Vim swap files are hidden."""
         assert is_hidden_file(".file.swp") is True
 
     def test_regular_files(self):

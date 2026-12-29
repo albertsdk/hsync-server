@@ -40,6 +40,7 @@ from hsync_server.api.connection_manager import ConnectionEntry, bucket_manager
 from hsync_server.auth import AuthContext
 from hsync_server.auth_store import get_auth_store
 from hsync_server.config import get_settings
+from hsync_server.constants import BACKUP_SUFFIX
 from hsync_server.main import app
 from hsync_server.ssl_utils import ensure_certificates
 from tests.conftest import TEST_ADMIN_SECRET
@@ -452,11 +453,11 @@ class TestPruneConflicts:
 class TestPruneBackups:
     async def test_snapshot_whose_primary_survives_is_pruned(self, admin, bucket_root):
         (bucket_root / "a.txt").write_bytes(b"live")
-        snapshot = _old_file(bucket_root / "a.txt.backup.part.part")
+        snapshot = _old_file(bucket_root / f"a.txt{BACKUP_SUFFIX}")
         response = await admin.post(
             REST_ADMIN_PRUNE_BACKUPS_PATH, json={"older_than_days": 1, "dry_run": False}
         )
-        assert response.json()["paths"] == [{"bucket": BUCKET, "path": "a.txt.backup.part.part"}]
+        assert response.json()["paths"] == [{"bucket": BUCKET, "path": f"a.txt{BACKUP_SUFFIX}"}]
         assert not snapshot.exists()
 
 

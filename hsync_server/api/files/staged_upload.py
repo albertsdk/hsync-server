@@ -7,7 +7,7 @@ FastAPI receives a whole form before it calls the endpoint, into a spool file
 that a lost connection deletes. This route swaps that spool for a staging file in
 the bucket root as soon as the fields before the file part describe it, so that:
 
-- a lost connection leaves a ``.part`` file the sender resumes from (ADR-0011);
+- a lost connection leaves a ``.hsync-part`` file the sender resumes from (ADR-0011);
 - the complete file is renamed into place instead of being written twice;
 - other devices can read a new file while it arrives (ADR-0071).
 
@@ -51,7 +51,7 @@ from hsync_server.config import get_max_upload_size
 from hsync_server.exceptions import ForbiddenError, HSyncError
 from hsync_server.middleware import _RequestBodyTooLarge
 from hsync_server.rate_limiter import get_request_address
-from hsync_server.storage_quota import enforce_storage_quota, existing_size
+from hsync_server.storage_quota import enforce_storage_quota, existing_size, record_growth
 from hsync_server.stream_sessions import session_frames_sent, stream_reads
 
 __all__ = ["StagedUpload", "StagedUploadRoute", "release_stalled_upload"]
@@ -182,7 +182,7 @@ class StagedUpload(UploadFile):
         await session_frames_sent(self._bucket)
 
     def keep_for_resume(self, *, received: bool = True) -> None:
-        """Leave the bytes as the ``.part`` file the sender resumes from.
+        """Leave the bytes as the ``.hsync-part`` file the sender resumes from.
 
         Args:
             received: Keep what this request received too, not only the bytes of
@@ -209,6 +209,7 @@ class StagedUpload(UploadFile):
             Path(self._partial).parent.mkdir(parents=True, exist_ok=True)
             os.truncate(self.staging, size)
             os.replace(self.staging, self._partial)
+            record_growth(self._bucket, size - self._offset)
         except OSError as exc:
             log.debug(f'Interrupted upload of "{self._bucket}/{self._path}" not kept: {exc}')
             return
@@ -233,7 +234,11 @@ class StagedUpload(UploadFile):
 
     def _may_grow(self) -> bool:
         try:
-            enforce_storage_quota(self._bucket, self._expected - existing_size(self._location))
+            enforce_storage_quota(
+                self._bucket,
+                self._expected - existing_size(self._location),
+                destination=self._location,
+            )
         except HSyncError:
             return False
         return True

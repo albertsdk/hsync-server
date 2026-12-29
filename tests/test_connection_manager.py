@@ -106,7 +106,7 @@ class TestConnectionManager:
         mock_store = MagicMock()
         mock_acct = MagicMock()
         mock_acct.status = "active"
-        mock_acct.role = "admin"
+        mock_acct.role = "client"
         mock_acct.key_generation = 1
         mock_acct.key_expires_at = None
         mock_store.get_account.return_value = mock_acct
@@ -143,7 +143,7 @@ class TestConnectionManager:
         mock_store = MagicMock()
         mock_acct = MagicMock()
         mock_acct.status = "active"
-        mock_acct.role = "admin"
+        mock_acct.role = "client"
         mock_acct.key_generation = 1
         mock_acct.key_expires_at = None
         mock_store.get_account.return_value = mock_acct
@@ -180,7 +180,7 @@ class TestConnectionManager:
         }
 
         mock_store = MagicMock()
-        mock_acct = MagicMock(status="active", role="admin", key_generation=1, key_expires_at=None)
+        mock_acct = MagicMock(status="active", role="client", key_generation=1, key_expires_at=None)
         mock_store.get_account.return_value = mock_acct
         mock_store.has_access.return_value = True
 
@@ -208,7 +208,7 @@ class TestConnectionManager:
         }
 
         mock_store = MagicMock()
-        mock_acct = MagicMock(status="active", role="admin", key_generation=2, key_expires_at=None)
+        mock_acct = MagicMock(status="active", role="client", key_generation=2, key_expires_at=None)
         mock_store.get_account.return_value = mock_acct
         mock_store.has_access.return_value = True
 

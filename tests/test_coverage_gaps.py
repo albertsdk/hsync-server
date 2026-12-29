@@ -2,9 +2,9 @@
 Tests targeting coverage gaps identified by pytest-cov.
 
 Covers edge-case branches in:
-- api/files/upload.py compressed, backup, partial cleanup paths
-- api/files/delete.py backup removal + sentinel cleanup
-- api/files/download.py backup-file fallback
+- api/files/upload.py compressed, partial cleanup paths
+- api/files/delete.py sentinel cleanup
+- api/files/download.py engine artifacts are never served
 - api/files/list.py .backup skip
 - api/events.py protocol mismatch, pong, rate-limit, heartbeat
 - api/connection_manager.py slot release on error
@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import WebSocket, WebSocketDisconnect
+from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.transfer_paths import transfer_sidecar
 from httpx import AsyncClient
 
@@ -136,8 +137,8 @@ class TestUploadCoverageGaps:
                 },
             )
         assert response.status_code == 400
-        # No lingering .part file
-        assert not os.path.exists(os.path.join(bucket_path, "p.txt.part"))
+        # No lingering .hsync-part file
+        assert not os.path.exists(os.path.join(bucket_path, f"p.txt{PARTIAL_DOWNLOAD_SUFFIX}"))
 
     @pytest.mark.asyncio
     async def test_upload_with_timestamps(self, client: AsyncClient, temp_buckets_dir: str):
@@ -191,32 +192,12 @@ class TestUploadCoverageGaps:
 
 
 # ---------------------------------------------------------------------------
-# api/files/delete.py — backup removal + sentinel cleanup
+# api/files/delete.py — sentinel cleanup
 # ---------------------------------------------------------------------------
 
 
 class TestDeleteCoverageGaps:
-    """Cover backup-file removal and sentinel cleanup branches."""
-
-    @pytest.mark.asyncio
-    async def test_delete_removes_backup_file(self, client: AsyncClient, temp_buckets_dir: str):
-        """Deleting a file also removes its .backup companion."""
-        bucket_path = os.path.join(temp_buckets_dir, "delbackup")
-        os.makedirs(bucket_path)
-        f = os.path.join(bucket_path, "file.txt")
-        b = os.path.join(bucket_path, "file.txt.backup.part.part")
-        with open(f, "w") as fh:
-            fh.write("content")
-        with open(b, "w") as fh:
-            fh.write("backup")
-
-        response = await client.request(
-            "DELETE",
-            "/api/v1/buckets/delbackup/files",
-            data={"cid": "TestClientXY1k4567890", "filename": "file.txt"},
-        )
-        assert response.status_code == 200
-        assert not os.path.exists(b)
+    """Cover sentinel cleanup branches."""
 
     @pytest.mark.asyncio
     async def test_delete_sentinel_cleans_empty_dir(
@@ -265,12 +246,12 @@ class TestDeleteCoverageGaps:
 
 
 # ---------------------------------------------------------------------------
-# api/files/download.py — backup-file fallback
+# api/files/download.py — snapshots are never served
 # ---------------------------------------------------------------------------
 
 
 class TestDownloadCoverageGaps:
-    """Cover the download primary/backup selection."""
+    """Only the file itself is served."""
 
     @pytest.mark.asyncio
     async def test_download_prefers_primary_over_backup(
@@ -281,7 +262,7 @@ class TestDownloadCoverageGaps:
         os.makedirs(bucket_path)
         with open(os.path.join(bucket_path, "f.txt"), "w") as f:
             f.write("current content")
-        with open(os.path.join(bucket_path, "f.txt.backup.part.part"), "w") as f:
+        with open(os.path.join(bucket_path, f"f.txt{BACKUP_SUFFIX}"), "w") as f:
             f.write("backup content")
 
         response = await client.get(
@@ -292,10 +273,10 @@ class TestDownloadCoverageGaps:
 
     @pytest.mark.parametrize("filename", ["f.txt", "f" * 255], ids=["short", "limit"])
     @pytest.mark.asyncio
-    async def test_download_falls_back_to_backup_when_primary_missing(
+    async def test_a_snapshot_is_not_served_for_a_missing_file(
         self, client: AsyncClient, temp_buckets_dir: str, filename: str
     ):
-        """A missing primary falls back to the .backup snapshot."""
+        """An overwrite snapshot is engine-private."""
         bucket_path = os.path.join(temp_buckets_dir, "dlbackup2")
         os.makedirs(bucket_path)
         with open(transfer_sidecar(os.path.join(bucket_path, filename), BACKUP_SUFFIX), "w") as f:
@@ -304,8 +285,7 @@ class TestDownloadCoverageGaps:
         response = await client.get(
             "/api/v1/buckets/dlbackup2/files/download", params={"filename": filename}
         )
-        assert response.status_code == 200
-        assert response.content == b"backup content"
+        assert response.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +303,7 @@ class TestListCoverageGaps:
         os.makedirs(bucket_path)
         with open(os.path.join(bucket_path, "real.txt"), "w") as f:
             f.write("real")
-        with open(os.path.join(bucket_path, "real.txt.backup.part.part"), "w") as f:
+        with open(os.path.join(bucket_path, f"real.txt{BACKUP_SUFFIX}"), "w") as f:
             f.write("backup")
 
         response = await client.get("/api/v1/buckets/listbackup/files")
@@ -331,7 +311,7 @@ class TestListCoverageGaps:
         data = response.json()
         filenames = [f["filepath"] for f in data]
         assert any("real.txt" in f for f in filenames)
-        assert not any(".backup.part.part" in f for f in filenames)
+        assert not any(f"{BACKUP_SUFFIX}" in f for f in filenames)
 
 
 # ---------------------------------------------------------------------------
@@ -419,8 +399,8 @@ class TestWebSocketCoverageGaps:
         assert auth_replies[0].get("status") == "ok"
 
     @pytest.mark.asyncio
-    async def test_rate_limit_exceeded_drops_event(self, mock_websocket):
-        """When the rate limiter rejects, the event is silently dropped."""
+    async def test_an_event_over_the_budget_waits_its_turn(self, mock_websocket):
+        """A spent message budget delays the event."""
         _ensure_test_bucket()
         mock_websocket.receive_text.side_effect = [
             dumps(
@@ -442,12 +422,11 @@ class TestWebSocketCoverageGaps:
             patch("hsync_server.api.events.create_ws_message_bucket") as create_bucket,
         ):
             bucket = MagicMock()
-            bucket.acquire.return_value = False
+            bucket.charge.side_effect = [0.01, None]
             create_bucket.return_value = bucket
             await ws_events(mock_websocket, "testbucket", "TestClientABCDEFGHIJK")
 
-        # The event was dropped (no broadcast, no crash)
-        bucket.acquire.assert_called()
+        assert bucket.charge.call_count == 2
 
     @pytest.mark.asyncio
     async def test_heartbeat_timeout(self, mock_websocket):

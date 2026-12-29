@@ -616,7 +616,7 @@ export interface paths {
          *     to all connected WebSocket clients.
          *
          *     Supports resumable uploads: if offset > 0, the incoming data is
-         *     appended to an existing partial file (.part extension).
+         *     appended to an existing partial file (.hsync-part extension).
          *
          *     Args:
          *         bucket: Target bucket name.

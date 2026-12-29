@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 import hsync_server.config as config
 import hsync_server.maintenance as maintenance
 from hsync_server import __main__ as cli
+from hsync_server.constants import BACKUP_SUFFIX
 
 runner = CliRunner()
 
@@ -65,9 +66,7 @@ def test_prune_conflicts_restricts_to_a_bucket(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_prune_backups_dry_run_lists_removals(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = _patch(
-        monkeypatch, "prune_orphaned_backups", [Path("/b/photos/a.txt.backup.part.part")]
-    )
+    calls = _patch(monkeypatch, "prune_orphaned_backups", [Path(f"/b/photos/a.txt{BACKUP_SUFFIX}")])
 
     result = runner.invoke(
         cli.app,
@@ -75,7 +74,7 @@ def test_prune_backups_dry_run_lists_removals(monkeypatch: pytest.MonkeyPatch) -
     )
 
     assert result.exit_code == 0, result.output
-    assert "/b/photos/a.txt.backup.part.part" in result.stdout
+    assert f"/b/photos/a.txt{BACKUP_SUFFIX}" in result.stdout
     assert "Would delete 1 overwrite snapshot(s)" in result.stdout
     assert calls["older_than_s"] == 0.0
 

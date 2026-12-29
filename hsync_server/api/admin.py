@@ -328,6 +328,8 @@ async def set_role(
     except ConflictError as e:
         return conflict_error_response(e)
 
+    # Open sessions carry the role they were admitted with: reconnect them.
+    _close_ws_by_account(client_id, code=1012, reason="Account role changed")
     log.info(f"Set role of account {client_id} to {req.role}")
     return JSONResponse(
         status_code=status.HTTP_200_OK,
@@ -562,11 +564,13 @@ async def restore_bucket_history_entry(
 # =============================================================================
 
 
-def _close_ws_by_account(account_id: str) -> None:
+def _close_ws_by_account(
+    account_id: str, *, code: int = 4003, reason: str = "Authentication revoked"
+) -> None:
     """Close all WS connections for an account (best-effort)."""
     from hsync_server.api.connection_manager import bucket_manager
 
-    bucket_manager.close_by_account(account_id)
+    bucket_manager.close_by_account(account_id, code=code, reason=reason)
 
 
 log.info(f"Module {__name__} loaded")

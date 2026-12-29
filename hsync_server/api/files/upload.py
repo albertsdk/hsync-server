@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from os import fsync, link, remove, replace
 from os.path import lexists, samefile
 from pathlib import Path
+from secrets import token_hex
 from shutil import copy2
 from time import monotonic
 from typing import Annotated, Any, Protocol
@@ -38,7 +39,7 @@ from hsync_common.hashing import (
     verify_sha256_digest,
 )
 from hsync_common.ids import is_valid_cid
-from hsync_common.models.arbitration import conflicted_copy_name
+from hsync_common.models.arbitration import unused_conflicted_copy_name
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File as LocalFile
 from hsync_common.models.file import is_partial_file
@@ -95,7 +96,12 @@ from hsync_server.hashes import get_sha256_hash, set_sha256_hash
 from hsync_server.history import capture_file
 from hsync_server.rate_limiter import RATE_LIMIT_UPLOAD, limiter
 from hsync_server.routers import auth_router
-from hsync_server.storage_quota import enforce_storage_quota, existing_size, record_growth
+from hsync_server.storage_quota import (
+    enforce_storage_quota,
+    existing_size,
+    is_partial_of,
+    record_growth,
+)
 from hsync_server.tombstones import (
     clear_deletion,
     deletion_marker_snapshot,
@@ -126,36 +132,38 @@ async def _flush_to_disk(handle) -> None:
     await asyncio.to_thread(fsync, handle.fileno())
 
 
-def _backup_existing_file(file_location: str, backup_path: str) -> None:
-    """Snapshot an existing file to *backup_path* before it is overwritten.
+def _link_or_copy(source: str, destination: str) -> None:
+    """Make *destination* a snapshot of *source*, sharing its inode when possible.
 
-    Prefers a hard link (O(1), same inode) so a large overwrite no longer pays a
-    full byte-for-byte copy: the publish step uses an atomic ``replace`` onto a
-    new temp inode, so the snapshot keeps the previous content and the two never
-    alias. A crash between the link and the publish can leave *backup_path*
-    pointing at the same inode as the target; that stale link is reused as the
-    snapshot (removing it would delete the target's last other name, and copying
-    a file onto itself raises ``SameFileError``). Falls back to :func:`copy2`
-    when the filesystem does not support links.
+    A hard link is O(1) and never aliases later content: a publish replaces the
+    inode. The copy covers filesystems without links.
     """
     try:
-        link(file_location, backup_path)
-        return
+        link(source, destination)
     except FileExistsError:
-        try:
-            if samefile(file_location, backup_path):
-                return  # already a snapshot of the current inode
-        except OSError:
-            pass
-        try:
-            remove(backup_path)
-            link(file_location, backup_path)
-            return
-        except OSError:
-            pass
+        remove(destination)
+        link(source, destination)
     except OSError:
-        pass
-    copy2(file_location, backup_path)
+        copy2(source, destination)
+
+
+def _preserve_replaced(
+    bucket: str, file_location: str, *, bucket_root: str, cid: str
+) -> str | None:
+    """Preserve the file a publish is about to replace; return its snapshot path.
+
+    The history entry is the durable copy (ADR-0057). The snapshot is what a
+    failed publish restores from; its name is private to this request.
+    Blocking: run on a worker thread, under the per-path lock.
+    """
+    if not Path(file_location).exists():
+        return None
+    capture_file(
+        bucket, file_location, bucket_dir=bucket_root, reason=HISTORY_REASON_OVERWRITE, cid=cid
+    )
+    backup_path = transfer_sidecar(file_location, f".{token_hex(8)}{BACKUP_SUFFIX}")
+    _link_or_copy(file_location, backup_path)
+    return backup_path
 
 
 def _bucket_relpath(path: str, filename: str | None) -> str:
@@ -183,11 +191,11 @@ def _partial_upload_response(total_bytes: int, size: int) -> JSONResponse:
 
 
 def _resync_upload_response(offset: int, size: int) -> JSONResponse:
-    """202 response for a preflight offset that no longer matches the .part.
+    """202 response for a preflight offset that no longer matches the .hsync-part.
 
-    Mirrors the P2P master's resync contract: the .part has a different size
+    Mirrors the P2P master's resync contract: the .hsync-part has a different size
     than the offset the client probed (a duplicate writer appended bytes, or
-    the .part is gone because the completing writer renamed it). The client's
+    the .hsync-part is gone because the completing writer renamed it). The client's
     body is never written; the peer re-probes ``upload-status`` and resumes
     from the reported offset.
     """
@@ -269,7 +277,7 @@ def _validate_upload_request(
             details={"sha256sum": sha256sum},
         )
     # Compressed uploads must arrive in a single request: the resumable
-    # path appends raw bytes to a .part and never decompresses it, so a
+    # path appends raw bytes to a .hsync-part and never decompresses it, so a
     # resumed compressed upload could only ever fail the integrity check.
     if is_compressed and is_resumable:
         raise ValidationError(
@@ -414,11 +422,11 @@ async def _append_resumable_upload(
     max_upload_size: int,
     fused_sha: _DigestLike,
 ) -> tuple[int, JSONResponse | None]:
-    """Append the incoming body to an existing ``.part`` under the per-path lock.
+    """Append the incoming body to an existing ``.hsync-part`` under the per-path lock.
 
     Returns ``(total_bytes, early_response)``; ``early_response`` is a resync (202
     with the true offset) or a partial (202) response when the body is not the
-    final chunk. The lock is held on the ``.part`` path so two concurrent uploads
+    final chunk. The lock is held on the ``.hsync-part`` path so two concurrent uploads
     of one destination cannot interleave appends (the arbitration lock below keys
     on the final path, so this cannot self-deadlock).
     """
@@ -426,12 +434,12 @@ async def _append_resumable_upload(
         tmp_exists = Path(partial_file_path).exists()
         current_size = Path(partial_file_path).stat().st_size if tmp_exists else 0
         if current_size != offset:
-            # A duplicate writer appended bytes, or the .part is gone (the peer
-            # that completed the upload already renamed it). Keep the .part, do
+            # A duplicate writer appended bytes, or the .hsync-part is gone (the peer
+            # that completed the upload already renamed it). Keep the .hsync-part, do
             # not write the body, and answer 202 with the true offset.
             log.warning(
                 f"Upload offset resync for {file.filename}: "
-                f"local .part has {current_size} bytes, client offset {offset}"
+                f"local .hsync-part has {current_size} bytes, client offset {offset}"
             )
             return 0, _resync_upload_response(current_size, size)
         total_bytes = offset
@@ -470,7 +478,6 @@ async def arbitrate_publish_upload(
     local_bucket: str,
     file_location: str,
     file_location_tmp: str,
-    backup_path: str | None,
     sha256sum_tmp: str,
     received_bytes: int,
     bucket_root: str,
@@ -517,16 +524,21 @@ async def arbitrate_publish_upload(
             kind="Upload",
             final_path=file_location,
             sha_prefix=sha256sum_tmp[:12],
-            has_backup=bool(backup_path and Path(backup_path).exists()),
+        )
+        keeps_previous = (
+            result.outcome is ArbitrationOutcome.accepted_conflict_won
+            and Path(file_location).exists()
         )
         growth = arbitrated_growth(
-            rejection,
-            received_bytes,
-            file_location,
-            keeps_previous=result.outcome is ArbitrationOutcome.accepted_conflict_won
-            and bool(backup_path and Path(backup_path).exists()),
+            rejection, received_bytes, file_location, keeps_previous=keeps_previous
         )
-        await asyncio.to_thread(enforce_storage_quota, bucket, growth)
+        await asyncio.to_thread(enforce_storage_quota, bucket, growth, destination=file_location)
+        # A resumed upload publishes the partial file, whose bytes are counted.
+        counted = (
+            existing_size(file_location_tmp)
+            if is_partial_of(file_location_tmp, file_location)
+            else 0
+        )
         if rejection is not None:
             if rejection.conflicted_path is not None:
                 # Incoming loses the tie-break: preserve its bytes as a conflicted
@@ -536,27 +548,8 @@ async def arbitrate_publish_upload(
             elif Path(file_location_tmp).exists():
                 # Stale upload (causally dominated): discard the temp file.
                 remove(file_location_tmp)
-            if rejection.discard_backup and backup_path and Path(backup_path).exists():
-                remove(backup_path)
             raise rejection.error
-        # accepted or accepted_conflict_won: write the incoming content. On
-        # accepted_conflict_won, preserve the previous (losing) content as a
-        # conflicted copy using the backup created earlier.
         resolution = result.outcome.value
-        if (
-            result.outcome is ArbitrationOutcome.accepted_conflict_won
-            and backup_path
-            and Path(backup_path).exists()
-        ):
-            conflicted = conflicted_copy_name(file_location, result.loser_cid)
-            replace(backup_path, conflicted)
-            log.warning(
-                f'{ActionLabel.UPLOAD} Conflict detected on "{bucket}/{path}/{filename}" '
-                f"(prev SHA {(disk_hash or '')[:12]}…, new SHA {sha256sum_tmp[:12]}…): "
-                f'previous version preserved as "{Path(conflicted).name}"'
-            )
-        elif backup_path and Path(backup_path).exists():
-            remove(backup_path)
         if destination_mutation_since(
             bucket, bucket_root, file_location, dest_existed, dest_marker
         ):
@@ -572,40 +565,63 @@ async def arbitrate_publish_upload(
         if create_only:
             # A session stages in the bucket root: its parents may not exist yet.
             Path(file_location).parent.mkdir(parents=True, exist_ok=True)
-        # Atomically move file to final destination (same-filesystem rename).
-        replace(file_location_tmp, file_location)
-        record_growth(bucket, growth)
-        # Metadata only on content that passed integrity verification. The mode
-        # is applied through the confined descriptor: the destination was named
-        # by the client, so a parent swapped after the rename must not retarget
-        # the chmod.
-        update_file_timestamp(file_location, mtime)
-        if permissions:
-            applied = await asyncio.to_thread(
-                chmod_within,
-                bucket,
-                _bucket_relpath(path, filename),
-                int(sanitize_remote_permissions(permissions), 8),
-            )
-            if not applied:
-                # The bytes are published, so the upload is not refused; but a
-                # mode the peer asked for and did not get must be visible.
-                log.warning(
-                    f'Could not apply permissions to "{_wire_relpath(bucket, path, filename)}": '
-                    "the path is no longer reachable inside the bucket"
-                )
-        # Captured while STILL holding the lock: the model must describe exactly
-        # the generation this upload published, or a later same-path upload could
-        # broadcast its content under this CID.
-        src = await record_published_version(
-            bucket=bucket,
-            local_bucket=local_bucket,
-            file_location=file_location,
-            base_hash=sha256sum_tmp,
-            version_id=version_id or None,
-            origin_cid=cid if is_valid_cid(cid) else None,
-            arbitration=result,
+        # What is replaced is preserved under the lock, right before the
+        # publish: it is the version this upload supersedes, whoever wrote it.
+        backup_path = await asyncio.to_thread(
+            _preserve_replaced, bucket, file_location, bucket_root=bucket_root, cid=cid
         )
+        try:
+            if keeps_previous and backup_path:
+                # accepted_conflict_won: the losing content stays as a
+                # conflicted copy.
+                conflicted = unused_conflicted_copy_name(file_location, result.loser_cid)
+                await asyncio.to_thread(_link_or_copy, backup_path, conflicted)
+                log.warning(
+                    f"{ActionLabel.UPLOAD} Conflict detected on "
+                    f'"{_wire_relpath(bucket, path, filename)}" '
+                    f"(prev SHA {(disk_hash or '')[:12]}…, new SHA {sha256sum_tmp[:12]}…): "
+                    f'previous version preserved as "{Path(conflicted).name}"'
+                )
+            # Atomically move file to final destination (same-filesystem rename).
+            replace(file_location_tmp, file_location)
+            record_growth(bucket, growth - counted)
+            # Metadata only on content that passed integrity verification. The mode
+            # is applied through the confined descriptor: the destination was named
+            # by the client, so a parent swapped after the rename must not retarget
+            # the chmod.
+            update_file_timestamp(file_location, mtime)
+            if permissions:
+                applied = await asyncio.to_thread(
+                    chmod_within,
+                    bucket,
+                    _bucket_relpath(path, filename),
+                    int(sanitize_remote_permissions(permissions), 8),
+                )
+                if not applied:
+                    # The bytes are published, so the upload is not refused; but a
+                    # mode the peer asked for and did not get must be visible.
+                    log.warning(
+                        f'Could not apply permissions to "{_wire_relpath(bucket, path, filename)}": '
+                        "the path is no longer reachable inside the bucket"
+                    )
+            # Captured while STILL holding the lock: the model must describe exactly
+            # the generation this upload published, or a later same-path upload could
+            # broadcast its content under this CID.
+            src = await record_published_version(
+                bucket=bucket,
+                local_bucket=local_bucket,
+                file_location=file_location,
+                base_hash=sha256sum_tmp,
+                version_id=version_id or None,
+                origin_cid=cid if is_valid_cid(cid) else None,
+                arbitration=result,
+            )
+        except OSError:
+            _restore_backup_on_failure(backup_path, file_location)
+            raise
+        finally:
+            if backup_path:
+                Path(backup_path).unlink(missing_ok=True)
         return src, resolution, result, None
 
 
@@ -800,7 +816,6 @@ class _UploadTargets:
     file_directory: str
     file_location: str
     partial_file_path: str
-    backup_path: str
     bucket_root: str
     dest_existed: bool
     dest_marker: MarkerSnapshot | None
@@ -859,34 +874,10 @@ def _prepare_upload_targets(
         file_directory=file_directory,
         file_location=file_location,
         partial_file_path=transfer_sidecar(file_location, PARTIAL_DOWNLOAD_SUFFIX),
-        backup_path=transfer_sidecar(file_location, BACKUP_SUFFIX),
         bucket_root=bucket_root,
         dest_existed=dest_existed,
         dest_marker=dest_marker,
     )
-
-
-def _capture_replaced_file(
-    *, bucket: str, targets: _UploadTargets, buckets_path: str, cid: str
-) -> None:
-    """Create the destination directory and preserve the file being replaced.
-
-    The destination directory is created only after the duplicate shortcut, so
-    an upload that resolves to an existing identical file never materializes a
-    new directory. The history capture and the ``.backup`` snapshot both run
-    while the old content is still the current one (ADR-0057).
-    """
-    Path(targets.file_directory).mkdir(parents=True, exist_ok=True)
-    if not Path(targets.file_location).exists():
-        return
-    capture_file(
-        bucket,
-        targets.file_location,
-        bucket_dir=str(Path(buckets_path) / bucket),
-        reason=HISTORY_REASON_OVERWRITE,
-        cid=cid,
-    )
-    _backup_existing_file(targets.file_location, targets.backup_path)
 
 
 async def _receive_upload_body(
@@ -934,10 +925,8 @@ async def _receive_upload_body(
     )
 
 
-def _cleanup_upload_artifacts(
-    file_location_tmp: str | None, partial_file_path: str | None, backup_path: str | None
-) -> None:
-    """Drop failure leftovers while keeping partial/backup files a resume needs.
+def _cleanup_upload_artifacts(file_location_tmp: str | None, partial_file_path: str | None) -> None:
+    """Drop failure leftovers while keeping the partial file a resume needs.
 
     The caller nulls ``file_location_tmp`` on success and on a lost
     arbitration, so anything still set here belongs to a failed attempt.
@@ -949,11 +938,10 @@ def _cleanup_upload_artifacts(
     ):
         remove(file_location_tmp)
     if file_location_tmp is not None:
-        for artifact in (partial_file_path, backup_path):
-            if artifact and Path(artifact).exists():
-                remove(artifact)
-                if is_partial_file(artifact):
-                    log.debug(f"Cleaned up stale partial file: {artifact}")
+        if partial_file_path and Path(partial_file_path).exists():
+            remove(partial_file_path)
+            if is_partial_file(partial_file_path):
+                log.debug(f"Cleaned up stale partial file: {partial_file_path}")
 
 
 @limiter.limit(RATE_LIMIT_UPLOAD)
@@ -983,7 +971,7 @@ async def upload_file(
     to all connected WebSocket clients.
 
     Supports resumable uploads: if offset > 0, the incoming data is
-    appended to an existing partial file (.part extension).
+    appended to an existing partial file (.hsync-part extension).
 
     Args:
         bucket: Target bucket name.
@@ -1014,8 +1002,6 @@ async def upload_file(
     check_session_cid(bucket, cid, ctx)
     file_location_tmp = None
     partial_file_path = None
-    backup_path = None
-    file_location = None
     is_resumable = offset > 0
     is_compressed = compressed.lower() == "true"
     t0 = monotonic()
@@ -1038,14 +1024,15 @@ async def upload_file(
             max_upload_size=max_upload_size,
             buckets_path=buckets_path,
         )
-        file_location = targets.file_location
         partial_file_path = targets.partial_file_path
-        backup_path = targets.backup_path
         # Early refusal on the declared size, before the body is streamed; the
         # received size is checked again below (``size`` is optional).
         if size:
             await asyncio.to_thread(
-                enforce_storage_quota, bucket, size - existing_size(targets.file_location)
+                enforce_storage_quota,
+                bucket,
+                size - existing_size(targets.file_location),
+                destination=targets.file_location,
             )
 
         # Skip upload if identical file already exists (same SHA-256). A
@@ -1068,7 +1055,9 @@ async def upload_file(
         if duplicate is not None:
             return duplicate
 
-        _capture_replaced_file(bucket=bucket, targets=targets, buckets_path=buckets_path, cid=cid)
+        # Created only past the duplicate shortcut, so an identical upload never
+        # materializes a directory.
+        Path(targets.file_directory).mkdir(parents=True, exist_ok=True)
 
         # Fused checksum: updated while the body is copied so a complete
         # upload needs no second full read of the temp file (the previous
@@ -1093,6 +1082,7 @@ async def upload_file(
         if early is not None:
             # A 202 chunk is still in progress: the partial file must survive
             # for the next chunk, so the cleanup must not see it as a temp.
+            record_growth(bucket, max(0, total_bytes - offset))
             return early
         file_location_tmp = received_tmp
 
@@ -1124,7 +1114,6 @@ async def upload_file(
                 local_bucket=local_bucket,
                 file_location=targets.file_location,
                 file_location_tmp=file_location_tmp,
-                backup_path=backup_path,
                 sha256sum_tmp=sha256sum_tmp,
                 received_bytes=total_bytes,
                 bucket_root=targets.bucket_root,
@@ -1134,7 +1123,7 @@ async def upload_file(
         except (ConflictLostError, SupersededError):
             # A lost arbitration consumes the temp (moved to a conflicted copy,
             # or discarded) before raising: clear it so the failure cleanup does
-            # not delete a concurrent resumable upload's ``.part``.
+            # not delete a concurrent resumable upload's ``.hsync-part``.
             file_location_tmp = None
             raise
         if early is not None:
@@ -1160,8 +1149,6 @@ async def upload_file(
         )
     except OSError as e:
         log.error(f"Upload failed for file {file.filename}: {e}", exc_info=True)
-        # Restore from backup if it exists
-        _restore_backup_on_failure(backup_path, file_location)
         raise UploadError(
             message=f"Upload failed for file {file.filename}",
             # Only expose the exception type, never the raw message
@@ -1170,7 +1157,7 @@ async def upload_file(
             details={"filename": file.filename, "error": type(e).__name__},
         )
     finally:
-        _cleanup_upload_artifacts(file_location_tmp, partial_file_path, backup_path)
+        _cleanup_upload_artifacts(file_location_tmp, partial_file_path)
 
 
 # Not the decorator: only this form names its route class.

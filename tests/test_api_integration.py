@@ -7,6 +7,7 @@ import io
 import os
 
 import pytest
+from hsync_common.constants import PARTIAL_DELTA_SUFFIX
 from httpx import AsyncClient
 
 from hsync_server import config as server_config
@@ -335,7 +336,7 @@ class TestStorageQuotaEnforcement:
         first = await client.post(
             "/api/v1/buckets/tenanth/files",
             headers=headers,
-            **self._upload_form(b"a" * 600, "x.delta.part.bin"),
+            **self._upload_form(b"a" * 600, f"x{PARTIAL_DELTA_SUFFIX}.bin"),
         )
         assert first.status_code == 201, first.text
         storage_quota.reset_cache()  # force a fresh walk of the bucket

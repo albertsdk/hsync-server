@@ -604,9 +604,9 @@ services:
     env_file:
       - .env
     volumes:
-      - ${HSYNC_DATA_DIR:-./hsync-data}/buckets:/project/buckets
-      - ${HSYNC_DATA_DIR:-./hsync-data}/state:/project/state
-      - ${HSYNC_DATA_DIR:-./hsync-data}/certs:/project/certs
+      # One mount: history entries are hard links into the buckets, which
+      # only works inside a single mount.
+      - ${HSYNC_DATA_DIR:-./hsync-data}:/project/data
     healthcheck:
       test:
         - CMD
@@ -641,9 +641,9 @@ HSYNC_DATA_DIR=${INSTALL_DIR}/hsync-data
 # stay writable (they were created by this installer as the same user).
 HSYNC_UID=$(id -u)
 HSYNC_GID=$(id -g)
-HSYNC_BUCKETS=/project/buckets
-HSYNC_STATE_DIR=/project/state
-HSYNC_SSL_CERT_DIR=/project/certs
+HSYNC_BUCKETS=/project/data/buckets
+HSYNC_STATE_DIR=/project/data/state
+HSYNC_SSL_CERT_DIR=/project/data/certs
 EOF
     chmod 600 "${INSTALL_DIR}/.env"
 }

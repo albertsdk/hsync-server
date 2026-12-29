@@ -22,6 +22,7 @@ from hsync_common.protocol.rest import (
     REST_FILES_STREAM_BLOCKS_SUFFIX,
     REST_HEALTH_PATH,
     REST_METRICS_PATH,
+    REST_TOMBSTONES_SUFFIX,
     WEBUI_PATH_PREFIX,
 )
 from loguru import logger as log
@@ -280,11 +281,13 @@ app.add_middleware(TransferAwareGZipMiddleware, minimum_size=1000)
 # only layer that bounds what an unauthenticated client can make the server
 # buffer on disk/in memory: metadata bodies get the small cap, transfer bodies
 # the large one, and the number of concurrent transfers is budgeted.
-# Bodies that are not multipart but carry a transfer: the delta signature batch
-# and the blocks of a transfer session.
+# Bodies that are not multipart but carry a large payload: the delta signature
+# batch, the blocks of a transfer session and a peer's deletion markers (the
+# endpoint bounds them itself).
 _LARGE_BODY_SUFFIXES = (
     REST_DELTA_SIGNATURES_SUFFIX,
     REST_FILES_STREAM_BLOCKS_SUFFIX.rpartition("}")[2],
+    REST_TOMBSTONES_SUFFIX,
 )
 _max_body_size = get_max_request_body_size()
 if _max_body_size <= 0:

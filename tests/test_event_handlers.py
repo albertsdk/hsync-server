@@ -78,7 +78,7 @@ class TestIsPathWithinBucket:
     def test_root_rejected_when_allow_root_false(self, tmp_path):
         """allow_root=False rejects the bucket root to protect destructive ops.
 
-        Regression test: a malicious or buggy client could send a delete
+        A malicious or buggy client could send a delete
         event with path==bucket_dir which would result in ``rmtree`` on
         the whole bucket. The validation layer must reject the root
         when allow_root=False is passed.
@@ -311,7 +311,7 @@ class TestHandleDeletedEvent:
         bucket_dir = str(tmp_path / "bucket")
         target_dir = f"{bucket_dir}/todelete"
         os.makedirs(target_dir)
-        src = {"path": "todelete", "permissions": "755"}
+        src = {"path": "todelete", "permissions": "755", "files": []}
         result = await handle_deleted_event(src, bucket_dir, "bucket", "cid")
         assert result is not None
         assert not os.path.exists(target_dir)
@@ -321,7 +321,7 @@ class TestHandleDeletedEvent:
         """Delete non-existent directory still returns event."""
         bucket_dir = str(tmp_path / "bucket")
         os.makedirs(bucket_dir)
-        src = {"path": "nonexistent", "permissions": "755"}
+        src = {"path": "nonexistent", "permissions": "755", "files": []}
         result = await handle_deleted_event(src, bucket_dir, "bucket", "cid")
         assert result is not None
 
@@ -330,7 +330,7 @@ class TestHandleDeletedEvent:
         """Path traversal in directory delete is rejected."""
         bucket_dir = str(tmp_path / "bucket")
         os.makedirs(bucket_dir)
-        src = {"path": "../../../tmp", "permissions": "755"}
+        src = {"path": "../../../tmp", "permissions": "755", "files": []}
         result = await handle_deleted_event(src, bucket_dir, "bucket", "cid")
         assert result is None
 
@@ -376,7 +376,7 @@ class TestHandleDeletedEvent:
             pytest.skip("symlink creation is not permitted on this platform")
 
         result = await handle_deleted_event(
-            {"path": "linkdir", "permissions": "755"}, bucket_dir, "bucket", "cid"
+            {"path": "linkdir", "permissions": "755", "files": []}, bucket_dir, "bucket", "cid"
         )
 
         assert result is not None
@@ -395,7 +395,7 @@ class TestHandleDeletedEvent:
             pytest.skip("symlink creation is not permitted on this platform")
 
         result = await handle_deleted_event(
-            {"path": "deadlink", "permissions": "755"}, bucket_dir, "bucket", "cid"
+            {"path": "deadlink", "permissions": "755", "files": []}, bucket_dir, "bucket", "cid"
         )
 
         assert result is not None
@@ -857,9 +857,9 @@ class TestHandleSymlinkEvent:
 
     @pytest.mark.asyncio
     async def test_late_binding_target_cannot_reach_a_sibling_bucket(self, tmp_path):
-        """Regression: ``a -> s/x/..`` plus a later ``s/x -> ..`` swap escaped the bucket.
+        """``a -> s/x/..`` plus a later ``s/x -> ..`` swap must not escape the bucket.
 
-        The recursive delete of ``a/victim`` then removed the sibling bucket.
+        A recursive delete of ``a/victim`` would reach the sibling bucket.
         """
         buckets = tmp_path / "buckets"
         bucket_dir = str(buckets / "attacker")

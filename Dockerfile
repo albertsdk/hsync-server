@@ -67,9 +67,9 @@ COPY --from=webui /hsync_server/webui_dist /project/hsync_server/webui_dist
 # Setup directories and permissions in single layer
 RUN addgroup -S hsync \
     && adduser -S -G hsync -h /project hsync \
-    && mkdir -p buckets state tmp certs \
+    && mkdir -p data/buckets data/state data/certs tmp \
     && ln -s /venv /project/.venv \
-    && chown -R hsync:hsync buckets state tmp certs
+    && chown -R hsync:hsync data tmp
 
 # Set environment variables with defaults
 # These can be overridden via --env-file or -e flags
@@ -82,9 +82,9 @@ ENV PATH="/project/.venv/bin:$PATH" \
     HSYNC_PORT=9753 \
     HSYNC_HOST=0.0.0.0 \
     HSYNC_TZ=UTC \
-    HSYNC_BUCKETS=/project/buckets \
-    HSYNC_STATE_DIR=/project/state \
-    HSYNC_SSL_CERT_DIR=/project/certs
+    HSYNC_BUCKETS=/project/data/buckets \
+    HSYNC_STATE_DIR=/project/data/state \
+    HSYNC_SSL_CERT_DIR=/project/data/certs
 
 # Expose default port (can be changed via HSYNC_PORT)
 EXPOSE 9753
@@ -98,4 +98,6 @@ USER hsync
 # would ignore HSYNC_SSL_ENABLED and always serve plaintext HTTP. The module is
 # run with `python -m` because the image installs deps with `--no-root`, so the
 # `hsync-server` console script is intentionally not generated.
-CMD ["python", "-m", "hsync_server"]
+# A fresh data directory mounted at data/ is empty and hides the one created
+# above; exec keeps the server as PID 1, so it receives the stop signal.
+CMD ["sh", "-c", "mkdir -p data/buckets && exec python -m hsync_server"]

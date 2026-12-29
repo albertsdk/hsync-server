@@ -13,22 +13,28 @@ This module provides handler functions for different event types:
 """
 
 import asyncio
-from os import remove, rename, unlink
-from os import symlink as os_symlink
+from os import readlink, rename
 from pathlib import Path
 from typing import Any
 
 from hsync_common.deletions import begin_tree_delete, covered_by_tree_delete, end_tree_delete
-from hsync_common.fs import rmtree_converging
 from hsync_common.hashing import content_digest_matches
 from hsync_common.models.dir import Dir
 from hsync_common.models.event import Event, EventName
 from hsync_common.models.file import File
 from hsync_common.models.symlink import Symlink
-from hsync_common.models.version import VClockOrder, compare_vclocks, parse_version_info
+from hsync_common.models.version import (
+    VClockOrder,
+    compare_vclocks,
+    parse_version_info,
+    relpath_in_bucket,
+)
 from hsync_common.path_validation import is_safe_symlink_target, links_stay_confined
+from hsync_common.symlink_fs import SymlinkResult
 from loguru import logger as log
 
+from hsync_server.api.connection_manager import bucket_manager
+from hsync_server.api.events_handlers.tree_delete import remove_tree
 from hsync_server.api.events_handlers.validation import (
     is_path_within_bucket,
 )
@@ -39,7 +45,9 @@ from hsync_server.api.file_utils import (
 )
 from hsync_server.api.fs_metadata import set_directory_permissions
 from hsync_server.constants import ActionLabel
+from hsync_server.file_lock_manager import path_lock
 from hsync_server.hashes import del_sha256_hash
+from hsync_server.maintenance import delete_path_state, replace_with_symlink
 from hsync_server.tombstones import (
     clear_deletion,
     record_deletion_tree,
@@ -49,6 +57,7 @@ from hsync_server.tombstones import (
 )
 from hsync_server.versions import (
     clear_version,
+    get_server_cid,
     move_version,
     move_version_prefix,
     server_version_info,
@@ -108,18 +117,6 @@ async def _deletes_unseen_version(bucket: str, bucket_dir: str, file: File) -> b
     return server_version_info(bucket, bucket_dir, path) != stored
 
 
-def _remove_tree_with_tombstones(bucket: str, bucket_dir: str, path: str, cid: str) -> None:
-    """Record every descendant's tombstone, then remove the tree (worker thread).
-
-    Runs off the event loop: the walk hashes each file and writes one row per
-    descendant, which on a large tree is unbounded work for a single frame. The
-    caller holds the tree-delete window open for the whole call, so no writer
-    can materialise a descendant between the walk and the ``rmtree``.
-    """
-    record_deletion_tree(bucket, bucket_dir, path, cid=cid)
-    rmtree_converging(path)
-
-
 def _remove_entry(
     bucket: str,
     bucket_dir: str,
@@ -131,27 +128,44 @@ def _remove_entry(
     """Remove one non-directory entry (a file or a link) and book its deletion.
 
     Shared by the file branch and by a directory-shaped event that names a
-    symlink: a link is an entry, never a tree (``rmtree`` refuses a symlink and
-    the walk behind it would mark nothing). Returns True when the entry was
-    present, so each caller logs the outcome with its own label.
+    symlink: a link is an entry, never a tree. Returns True when the entry was
+    present, so each caller logs the outcome with its own label. An absent entry
+    still gets its tombstone. Blocking: run on a worker thread under
+    ``path_lock``.
     """
     entry = Path(path)
     present = entry.is_symlink() or entry.exists()
     if present:
-        remove(path)
+        delete_path_state(bucket, path, bucket_dir=bucket_dir, cid=cid, sha256sum=sha256sum or None)
         parent = str(entry.parent)
         if is_sentinel_file(path):
             cleanup_empty_dir(parent, bucket_root=bucket_dir)
         else:
             ensure_sentinel_in_dir(parent)
+        return True
     del_sha256_hash(path)
     # Causal tombstone (ADR-0003): inherit the stored version clock for the path
-    # and tick it by the deleting peer; sentinel helpers drop any stale marker
-    # instead (never exchanged, never tombstoned).
+    # and tick it by the deleting peer.
     if record_path_deletion(bucket, bucket_dir, path, sha256sum=sha256sum, cid=cid):
         # Drop the causal version entry so a re-created path starts fresh.
         clear_version(bucket, bucket_dir, path)
-    return present
+    return False
+
+
+async def _advertise_kept(bucket: str, bucket_dir: str, kept: list[str]) -> None:
+    """Re-announce the entries a directory deletion left, to every device."""
+    manager = bucket_manager.get_manager(bucket)
+    for path in kept:
+        if Path(path).is_symlink():
+            link = Symlink(filepath=path, target=readlink(path))
+            event = Event(get_server_cid(), bucket_dir, bucket, EventName.symlink, link)
+        else:
+            file_obj = await asyncio.to_thread(File.get, path)
+            if file_obj is None:
+                continue
+            file_obj.version = server_version_info(bucket, bucket_dir, path)
+            event = Event(get_server_cid(), bucket_dir, bucket, EventName.added, file_obj)
+        await manager.send_message(event)
 
 
 # ---------------------------------------------------------------------------
@@ -267,19 +281,25 @@ async def handle_deleted_event(
 
     if "path" in src:
         dir_obj = Dir.from_dict(src, bucket_dir)
-        # allow_root=False rejects an attempt to rmtree the bucket directory itself
+        listed = dir_obj.files
+        if listed is None:
+            raise ValueError("A directory 'deleted' event must carry 'files'")
+        # allow_root=False rejects an attempt to remove the bucket directory itself
         if not _validate_path(dir_obj.path, bucket_dir, allow_root=False):
             return None
         if dir_obj.path:
             entry = Path(dir_obj.path)
             if entry.is_symlink():
-                # A dir-symlink is a LINK, not a tree: rmtree refuses it and the
-                # walk behind it would mark nothing, so the entry is unlinked
+                # A dir-symlink is a LINK, not a tree, so the entry is unlinked
                 # exactly as the client and the p2p master apply this event. The
                 # producer cannot tell the two shapes apart — the watcher reports
                 # the removal of a link as a directory event, and by then the
                 # entry itself is gone — so the tolerance belongs here.
-                if _remove_entry(bucket, bucket_dir, dir_obj.path, sha256sum=None, cid=cid):
+                async with path_lock(dir_obj.path):
+                    removed = await asyncio.to_thread(
+                        _remove_entry, bucket, bucket_dir, dir_obj.path, sha256sum=None, cid=cid
+                    )
+                if removed:
                     log.info(f'{ActionLabel.DELETE} Deleted link "{dir_obj.path}" (CID: {cid})')
                 else:
                     log.debug(
@@ -288,22 +308,27 @@ async def handle_deleted_event(
             elif not entry.exists():
                 log.warning(f'{ActionLabel.DELETE} Dir: "{dir_obj.path}" not found.')
             else:
-                # A recursive directory event replaces the per-descendant
-                # delete stream: record the descendants' causal tombstones
-                # before the tree disappears (ADR-0003). Both steps run on a
-                # worker thread because the walk hashes every file and writes a
-                # row per descendant. The delete window is opened FIRST: writers
-                # (upload, delta, rename destination, events) consult the same
-                # registry and are refused while it is open, so the offloaded
-                # walk cannot race a newly published descendant.
-                begin_tree_delete(dir_obj.path)
+                # The delete window is opened FIRST: writers (upload, delta,
+                # rename destination, events) consult the same registry and are
+                # refused while it is open, so the walk cannot race a newly
+                # published descendant.
+                directory = dir_obj.path
+                begin_tree_delete(directory)
                 try:
-                    await asyncio.to_thread(
-                        _remove_tree_with_tombstones, bucket, bucket_dir, dir_obj.path, cid
-                    )
+                    removal = await remove_tree(bucket, bucket_dir, directory, listed, cid)
                 finally:
-                    end_tree_delete(dir_obj.path)
-                log.info(f'{ActionLabel.DELETE} Deleted dir "{dir_obj.path}" (CID: {cid})')
+                    end_tree_delete(directory)
+                if removal.kept:
+                    kept = {relpath_in_bucket(path, bucket_dir) for path in removal.kept}
+                    # Receivers apply the list too: it must not name what stays.
+                    dir_obj.files = [item for item in listed if item.filepath not in kept]
+                    log.info(
+                        f'{ActionLabel.SKIP} Kept {len(removal.kept)} file(s) under "{directory}" '
+                        f"the deleting device had not seen (CID: {cid})"
+                    )
+                    await _advertise_kept(bucket, bucket_dir, removal.kept)
+                else:
+                    log.info(f'{ActionLabel.DELETE} Deleted dir "{directory}" (CID: {cid})')
             return Event(cid, bucket_dir, bucket, EventName.deleted, dir_obj)
 
     elif "filepath" in src:
@@ -311,22 +336,25 @@ async def handle_deleted_event(
         if not _validate_path(file_obj.filepath, bucket_dir):
             return None
         if file_obj.filepath:
-            if await _deletes_unseen_version(bucket, bucket_dir, file_obj):
-                log.info(
-                    f'{ActionLabel.SKIP} Kept "{file_obj.filepath}": the deleting device '
-                    f"had not seen this version (CID: {cid})"
+            async with path_lock(file_obj.filepath):
+                if await _deletes_unseen_version(bucket, bucket_dir, file_obj):
+                    log.info(
+                        f'{ActionLabel.SKIP} Kept "{file_obj.filepath}": the deleting device '
+                        f"had not seen this version (CID: {cid})"
+                    )
+                    return None
+                # A symlink entry exists even when its target does not:
+                # ``exists()`` follows the link, so a dangling one must still be
+                # unlinked here (the REST endpoint shares the rule).
+                removed = await asyncio.to_thread(
+                    _remove_entry,
+                    bucket,
+                    bucket_dir,
+                    file_obj.filepath,
+                    sha256sum=file_obj.sha256sum,
+                    cid=cid,
                 )
-                return None
-            # A symlink entry exists even when its target does not: ``exists()``
-            # follows the link, so a dangling one must still be unlinked here
-            # (the REST endpoint and ``delete_path_state`` share the rule).
-            if _remove_entry(
-                bucket,
-                bucket_dir,
-                file_obj.filepath,
-                sha256sum=file_obj.sha256sum,
-                cid=cid,
-            ):
+            if removed:
                 log.info(f'{ActionLabel.DELETE} Deleted file "{file_obj.filepath}" (CID: {cid})')
             else:
                 log.warning(f'{ActionLabel.DELETE} File: "{file_obj.filepath}" not found.')
@@ -499,15 +527,22 @@ async def handle_symlink_event(
                 )
                 return None
 
+            async with path_lock(link.filepath):
+                result = await asyncio.to_thread(
+                    replace_with_symlink,
+                    bucket,
+                    link.filepath,
+                    target,
+                    bucket_dir=bucket_dir,
+                    cid=cid,
+                )
+            if result not in (SymlinkResult.CREATED, SymlinkResult.UNCHANGED):
+                log.warning(
+                    f'{ActionLabel.SYMLINK} Symlink "{link.filepath}" not created: {result.value}'
+                )
+                return None
+
             log.info(f'{ActionLabel.SYMLINK} Symlink "{link.filepath}" -> "{target}" (CID: {cid})')
-            parent_dir = str(Path(link.filepath).parent)
-            if not Path(parent_dir).exists():
-                Path(parent_dir).mkdir(parents=True, exist_ok=True)
-
-            if Path(link.filepath).is_symlink() or Path(link.filepath).exists():
-                unlink(link.filepath)
-
-            os_symlink(target, link.filepath)
             return Event(cid, bucket_dir, bucket, EventName.symlink, link)
 
     return None

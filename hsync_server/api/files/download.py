@@ -25,7 +25,6 @@ from hsync_common.hashing import digest_of_descriptor
 from hsync_common.http_range import parse_range_header
 from hsync_common.path_validation import open_within
 from hsync_common.protocol.rest import REST_FILES_DOWNLOAD_SUFFIX, rest_bucket_template
-from hsync_common.transfer_paths import transfer_sidecar
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access
@@ -42,7 +41,7 @@ from hsync_server.config import (
     get_compression_enabled,
     get_max_concurrent_downloads,
 )
-from hsync_server.constants import BACKUP_SUFFIX, CONTENT_TYPE_OCTET_STREAM, ActionLabel
+from hsync_server.constants import CONTENT_TYPE_OCTET_STREAM, ActionLabel
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
 from hsync_server.hashes import get_sha256_hash_for_stat, set_sha256_hash_for_stat
 from hsync_server.rate_limiter import RATE_LIMIT_DOWNLOAD, limiter
@@ -133,18 +132,9 @@ async def download_file(
     # /symlinks endpoint; this endpoint only serves content on demand.
     file = require_within_bucket(bucket, filename)
 
-    # The primary file is always complete: every writer publishes through an
-    # atomic same-directory ``replace``, so a concurrent overwrite is observed
-    # as either the old or the new inode, never a partial one — serving it
-    # already returns the complete previous version while an upload is in
-    # flight. The transient ``<path>.backup.part.part`` snapshot (created at the start of
-    # an overwrite, removed once its publish completes) is thus only a fallback
-    # for the rare case where the primary itself is absent. Preferring the
-    # backup was a TOCTOU: the uploader could remove it between the existence
-    # check and the stat / checksum / response, turning a benign concurrent
-    # overwrite into a 500.
-    backup_file = transfer_sidecar(file, BACKUP_SUFFIX)
-
+    # The file is always complete: every writer publishes through an atomic
+    # same-directory ``replace``, so a concurrent overwrite is observed as either
+    # the old or the new inode, never a partial one.
     # One descriptor serves the whole request: the digest is computed from it and
     # the body is bounded to the length taken with it, so the checksum header and
     # the streamed bytes always describe the same version (ADR-0063). The open is
@@ -155,15 +145,7 @@ async def download_file(
     try:
         stream, st = await asyncio.to_thread(_open_serving_file, bucket, filename)
     except OSError:
-        # The transient ``<path>.backup.part.part`` sidecar is service-owned: its name is
-        # derived from the already-validated path (and may be a compacted alias
-        # for a 255-byte name), so it is opened by path rather than through the
-        # wire-path walk.
-        try:
-            stream, st = await asyncio.to_thread(_open_serving_path, backup_file)
-        except OSError:
-            raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
-        file = backup_file
+        raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
     if not stat_module.S_ISREG(st.st_mode):
         stream.close()
         raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})

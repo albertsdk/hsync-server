@@ -140,6 +140,8 @@ disconnects every device that holds it.
   no active admin with an unexpired key.
 - **Expiry in the future:** an explicit expiry (`expires_at`) must be later than
   now, for the API and the CLI alike.
+- **Role change:** the account's WebSocket connections are closed and
+  reconnect with the new role.
 - **Key rotation:** the new key gets the expiry given with the rotation, or
   none; it never inherits the previous key's expiry.
 - **Disabled account:** membership is kept and access returns on re-enable. A

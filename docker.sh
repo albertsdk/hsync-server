@@ -23,7 +23,7 @@ readonly CONTAINER_NAME="hsync-server"
 # user buckets, the causal-state database and the TLS identity all live under
 # this one directory as plain files, so backup, inspection and host-to-host
 # migration are ordinary file operations. The container sees them at the
-# canonical /project/{buckets,state,certs} mount points. Docker requires
+# /project/data mount point. Docker requires
 # absolute bind-mount sources, so a relative HSYNC_DATA_DIR is resolved
 # against the script directory (it may not exist yet at parse time).
 _DATA_DIR_RAW="${HSYNC_DATA_DIR:-${SCRIPT_DIR}/hsync-data}"
@@ -288,9 +288,9 @@ cmd_start() {
         # Run under the invoking user's ids so the bind-mounted data
         # directories stay writable (created above as the same user).
         --user "${HSYNC_UID:-$(id -u)}:${HSYNC_GID:-$(id -g)}"
-        -v "${BUCKETS_HOST_DIR}:/project/buckets"
-        -v "${STATE_HOST_DIR}:/project/state"
-        -v "${CERTS_HOST_DIR}:/project/certs"
+        # One mount: history entries are hard links into the buckets, which
+        # only works inside a single mount.
+        -v "${DATA_DIR}:/project/data"
     )
 
     if [[ -n "${ENV_FILE}" ]]; then

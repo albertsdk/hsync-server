@@ -100,10 +100,7 @@ services:
       - ./prod.env
     user: "1000:1000"
     volumes:
-      - ./hsync-data/buckets:/project/buckets
-      - ./hsync-data/state:/project/state
-      - ./hsync-data/certs:/project/certs
-      - ./hsync-data/logs:/project/logs
+      - ./hsync-data:/project/data
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.hsync.rule=Host(`your-domain.com`)"

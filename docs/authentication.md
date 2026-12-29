@@ -92,7 +92,9 @@ except on delete, where every non-admin gets 403.
    closes its WebSocket connections at once; the same change made with the
    admin CLI takes effect at the next frame, ping or broadcast. A session
    opened with the *previous* key during the rotation grace window is closed
-   when the window lapses.
+   when the window lapses. Changing an account's role closes its connections
+   too (at once through the API, at the next frame, ping or broadcast with the
+   CLI); the client reconnects with the new role.
 7. **CLI recovery**: `sudo hsync-server admin client rotate-key --name admin`
    on the server host recovers access without a token.
 

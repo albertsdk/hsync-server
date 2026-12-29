@@ -28,9 +28,11 @@ from hsync_common.disk import share_of_volume_bytes
 from loguru import logger as log
 
 from hsync_server import history
-from hsync_server.config import get_history_retention_days, get_state_dir
+from hsync_server.config import get_buckets_path, get_history_retention_days, get_state_dir
+from hsync_server.maintenance import prune_stale_partials
 
 __all__ = [
+    "PARTIAL_TTL_S",
     "SWEEP_INTERVAL_S",
     "PruneBounds",
     "default_bounds",
@@ -41,6 +43,9 @@ __all__ = [
 # Retention is expressed in days, so one pass a day holds the store within about
 # that much of its window; walking it more often would only add I/O.
 SWEEP_INTERVAL_S = 24 * 60 * 60
+
+# A resumable upload untouched this long is abandoned: its sender starts over.
+PARTIAL_TTL_S = 24 * 60 * 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +113,14 @@ def prune_now(
     return report
 
 
+def _sweep_partials() -> None:
+    removed = prune_stale_partials(
+        buckets_root=Path(get_buckets_path()), older_than_s=PARTIAL_TTL_S
+    )
+    if removed:
+        log.info(f"Removed {len(removed)} abandoned partial file(s)")
+
+
 async def run_periodic_prune(stop: asyncio.Event, *, interval_s: float = SWEEP_INTERVAL_S) -> None:
     """Sweep the store now, then every *interval_s*, until *stop* is set.
 
@@ -121,6 +134,10 @@ async def run_periodic_prune(stop: asyncio.Event, *, interval_s: float = SWEEP_I
             await asyncio.to_thread(prune_now)
         except Exception as exc:
             log.warning(f"History retention sweep failed: {exc}")
+        try:
+            await asyncio.to_thread(_sweep_partials)
+        except Exception as exc:
+            log.warning(f"Abandoned partial file sweep failed: {exc}")
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval_s)
             return

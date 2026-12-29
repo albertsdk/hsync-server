@@ -11,9 +11,9 @@ services:
     env_file:
       - .env
     volumes:
-      - ${HSYNC_DATA_DIR:-./hsync-data}/buckets:/project/buckets
-      - ${HSYNC_DATA_DIR:-./hsync-data}/state:/project/state
-      - ${HSYNC_DATA_DIR:-./hsync-data}/certs:/project/certs
+      # One mount: history entries are hard links into the buckets, which
+      # only works inside a single mount.
+      - ${HSYNC_DATA_DIR:-./hsync-data}:/project/data
     healthcheck:
       test:
         - CMD

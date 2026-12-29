@@ -325,9 +325,9 @@ HSYNC_MAX_STORAGE_PER_ACCOUNT=50GB
 The cap covers all buckets an account owns, and a write by any member counts
 against the owner. An upload or delta that would cross it is refused with `403`
 (`HSYNC-3006`) and is not retried. A conflict that keeps both versions is
-charged for both. Unfinished resumable uploads are not counted, while the bytes
-of an open early-transfer session are, and buckets
-owned by an admin are exempt. The total is cached for up to 30 seconds, so
+charged for both. The partial files of unfinished resumable uploads are counted,
+and removed once untouched for 24 hours; the bytes of an open early-transfer
+session are counted too. Buckets owned by an admin are exempt. The total is cached for up to 30 seconds, so
 concurrent uploads can go slightly past the cap.
 
 ---
@@ -406,11 +406,13 @@ where quick disconnect detection matters.
   member cannot evict someone else's session.
 - A session authenticated with the previous key (rotation grace) is closed when
   that window lapses.
+- A session admitted with a role the account no longer holds is closed.
 
 ### Message rate
 
 `HSYNC_RATE_LIMIT_WS_MESSAGES` (default `10/second`) caps the event frames a
-connection may submit; excess is dropped rather than queued.
+connection may submit. Over the budget the server stops reading that connection
+until the next frame fits, so events are delayed and none is lost.
 
 ---
 
@@ -422,7 +424,7 @@ JSON logs are easier to parse with log aggregation tools:
 
 ```dotenv
 HSYNC_LOG_FORMAT=json
-HSYNC_LOG_FILE=/project/logs/hsync-server.log
+HSYNC_LOG_FILE=/project/data/logs/hsync-server.log
 ```
 
 ### What gets logged

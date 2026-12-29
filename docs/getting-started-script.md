@@ -187,7 +187,7 @@ Export the public certificate to each client:
 INSTALL_DIR="$HOME/.local/share/hsync-server"
 cd "$INSTALL_DIR"
 docker compose exec server python -m hsync_server admin tls fingerprint
-docker compose cp server:/project/certs/server.crt ./server.crt
+docker compose cp server:/project/data/certs/server.crt ./server.crt
 ```
 
 The command prints the fingerprint as `sha256:<hex>`, the form clients pin with

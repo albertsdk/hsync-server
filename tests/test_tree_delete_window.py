@@ -47,44 +47,6 @@ def _clean_registry():
     reset_tree_deletes()
 
 
-class TestConvergingRmtree:
-    def test_a_write_slipping_in_mid_removal_is_retried(self, tmp_path):
-        tree = tmp_path / "Music"
-        (tree / "i_o").mkdir(parents=True)
-        (tree / "i_o" / "1.mp3").write_text("x")
-        real_rmtree = shutil.rmtree
-        calls = []
-
-        def flaky(path, ignore_errors=False):
-            calls.append(path)
-            if len(calls) == 1:
-                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
-            return real_rmtree(path, ignore_errors=ignore_errors)
-
-        from hsync_server.api.events_handlers.handlers import rmtree_converging
-
-        with patch("shutil.rmtree", flaky):
-            rmtree_converging(str(tree))
-
-        assert len(calls) == 2
-        assert not tree.exists()
-
-    def test_a_persistent_failure_is_reported(self, tmp_path):
-        tree = tmp_path / "Music"
-        tree.mkdir()
-
-        def always_failing(path, ignore_errors=False):
-            raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
-
-        from hsync_server.api.events_handlers.handlers import rmtree_converging
-
-        with (
-            patch("shutil.rmtree", always_failing),
-            pytest.raises(OSError),
-        ):
-            rmtree_converging(str(tree))
-
-
 class TestDeleteEventOwnsItsWindow:
     @pytest.mark.asyncio
     async def test_the_tree_is_closed_for_the_whole_removal(self, tmp_path):
@@ -93,12 +55,16 @@ class TestDeleteEventOwnsItsWindow:
         (tree / "i_o" / "1.mp3").write_text("x")
         seen = {}
 
-        def observing_rmtree(path):
+        def observing_remove(path, kept):
             seen["covered"] = covered_by_tree_delete(str(tree / "i_o" / "1.mp3"))
             shutil.rmtree(path)
 
-        with patch("hsync_server.api.events_handlers.handlers.rmtree_converging", observing_rmtree):
-            event = await handle_deleted_event({"path": "Music"}, str(tmp_path), "test", CID)
+        digest = hashlib.sha256(b"x").hexdigest()
+        src = {"path": "Music", "files": [{"filepath": "Music/i_o/1.mp3", "sha256sum": digest}]}
+        with patch(
+            "hsync_server.api.events_handlers.tree_delete._remove_emptied", observing_remove
+        ):
+            event = await handle_deleted_event(src, str(tmp_path), "test", CID)
 
         assert event is not None
         assert seen["covered"] is True
@@ -112,13 +78,13 @@ class TestDeleteEventOwnsItsWindow:
         tree.mkdir()
 
         def always_failing(path):
-            raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+            raise OSError(errno.EIO, "I/O error", path)
 
         with (
-            patch("hsync_server.api.events_handlers.handlers.rmtree_converging", always_failing),
+            patch("hsync_server.api.events_handlers.tree_delete._entries", always_failing),
             pytest.raises(OSError),
         ):
-            await handle_deleted_event({"path": "Music"}, str(tmp_path), "test", CID)
+            await handle_deleted_event({"path": "Music", "files": []}, str(tmp_path), "test", CID)
 
         assert not covered_by_tree_delete(str(tree))
 

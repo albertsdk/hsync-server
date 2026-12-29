@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import pytest
+from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.transfer_paths import transfer_sidecar
 
 from hsync_server import maintenance
@@ -95,21 +96,8 @@ def test_prune_can_be_restricted_to_one_bucket(tmp_path, monkeypatch):
     ) == [a]
 
 
-# ── overwrite snapshots (`<path>.backup`) ───────────────────────────────
-def test_backup_sweep_keeps_the_only_copy_of_a_crashed_publish(tmp_path):
-    """A snapshot without its primary is the data the crash left: never removed."""
-    root = tmp_path / "buckets"
-    now = 10_000_000.0
-    stale = now - 30 * 86400
-
-    orphan = root / "photos" / "lost.txt.backup.part.part"
-    _touch(orphan, stale)
-
-    assert maintenance.prune_orphaned_backups(buckets_root=root, older_than_s=86400, now=now) == []
-    assert orphan.exists()
-
-
-def test_backup_sweep_removes_only_stale_snapshots_of_a_live_path(tmp_path):
+# ── overwrite snapshots ─────────────────────────────────────────────────
+def test_backup_sweep_removes_only_stale_snapshots(tmp_path):
     root = tmp_path / "buckets"
     now = 10_000_000.0
     stale = now - 30 * 86400
@@ -117,9 +105,9 @@ def test_backup_sweep_removes_only_stale_snapshots_of_a_live_path(tmp_path):
 
     primary = root / "photos" / "photo.jpg"
     _touch(primary, stale)
-    old_snapshot = root / "photos" / "photo.jpg.backup.part.part"
+    old_snapshot = root / "photos" / f"photo.jpg{BACKUP_SUFFIX}"
     _touch(old_snapshot, stale)
-    fresh_snapshot = root / "docs" / "notes.txt.backup.part.part"
+    fresh_snapshot = root / "docs" / f"notes.txt{BACKUP_SUFFIX}"
     _touch(fresh_snapshot, recent)
     _touch(root / "docs" / "notes.txt", stale)
     # An ordinary file keeps the conflicted-copy sweep's territory.
@@ -143,27 +131,23 @@ def test_backup_sweep_can_be_restricted_to_one_bucket(tmp_path):
     moment = 1_000.0
     for name in ("a", "b"):
         _touch(root / name / "keep.txt", moment)
-        _touch(root / name / "keep.txt.backup.part.part", moment)
+        _touch(root / name / f"keep.txt{BACKUP_SUFFIX}", moment)
 
     assert maintenance.prune_orphaned_backups(
         buckets_root=root, bucket="a", older_than_s=0, now=moment + 1
-    ) == [root / "a" / "keep.txt.backup.part.part"]
-    assert (root / "b" / "keep.txt.backup.part.part").exists()
+    ) == [root / "a" / f"keep.txt{BACKUP_SUFFIX}"]
+    assert (root / "b" / f"keep.txt{BACKUP_SUFFIX}").exists()
 
 
-def test_compact_backup_pruned_only_while_primary_exists(tmp_path):
-    primary = tmp_path / "bucket" / ("a" * 255)
-    backup = Path(transfer_sidecar(primary, BACKUP_SUFFIX))
+def test_compact_backup_is_pruned(tmp_path):
+    backup = Path(transfer_sidecar(tmp_path / "bucket" / ("a" * 255), BACKUP_SUFFIX))
     _touch(backup, 1)
-    assert maintenance.prune_orphaned_backups(buckets_root=tmp_path, older_than_s=0) == []
-    assert backup.exists()
-    _touch(primary, 2)
     assert maintenance.prune_orphaned_backups(
         buckets_root=tmp_path, older_than_s=0, dry_run=True
     ) == [backup]
     assert backup.exists()
     assert maintenance.prune_orphaned_backups(buckets_root=tmp_path, older_than_s=0) == [backup]
-    assert primary.exists() and not backup.exists()
+    assert not backup.exists()
 
 
 class TestDeletePathState:
@@ -217,7 +201,7 @@ def test_copy_payload_publishes_and_cleans_the_partial(tmp_path):
     maintenance._copy_payload(payload, destination)
 
     assert destination.read_bytes() == b"restored"
-    assert not list(destination.parent.glob("*.part"))
+    assert not list(destination.parent.glob(f"*{PARTIAL_DOWNLOAD_SUFFIX}"))
 
 
 def test_copy_payload_cleans_the_partial_on_failure(tmp_path, monkeypatch):
@@ -233,4 +217,4 @@ def test_copy_payload_cleans_the_partial_on_failure(tmp_path, monkeypatch):
         maintenance._copy_payload(payload, destination)
 
     assert not destination.exists()
-    assert not list(tmp_path.glob("*.part"))
+    assert not list(tmp_path.glob(f"*{PARTIAL_DOWNLOAD_SUFFIX}"))

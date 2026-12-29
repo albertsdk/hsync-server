@@ -20,6 +20,7 @@ from hsync_common.constants import (  # noqa: F401
     HEADER_SERVER_VERSION,
     HSYNC_VERSION,
     HSYNCKEEP_FILENAME,
+    PARTIAL_DOWNLOAD_SUFFIX,
     is_valid_client_name,
 )
 from hsync_common.ids import CID_ALPHABET, CID_LENGTH
@@ -53,17 +54,16 @@ DEFAULT_BIND_ADDRESS = "127.0.0.1"
 # Default file permissions for uploaded files (octal)
 DEFAULT_FILE_PERMISSIONS = "664"
 
-# Transient backup-file suffix: an in-place upload first copies the existing
-# file to ``<name>.backup.part.part`` so readers keep seeing the complete
-# original. The snapshot is served, listed-out and deleted by name, so no wire
-# path may produce it: a name ending in ``.part`` is refused from every peer
-# (``is_internal_name``), and the doubled ``.part`` keeps it apart from the
-# resumable ``.part`` of any legal name (that name would itself end in ``.part``).
-# A user file ``<name>.backup`` is therefore ordinary content.
-BACKUP_SUFFIX = ".backup.part.part"
+# Suffix of the overwrite snapshot a publish holds while it replaces a file. The
+# snapshot is listed-out and swept by name, so no wire path may produce it: a
+# name ending in the partial suffix is refused from every peer
+# (``is_internal_name``), and the doubled suffix keeps it apart from the
+# resumable partial of any legal name. A user file ``<name>.backup`` is therefore
+# ordinary content.
+BACKUP_SUFFIX = f".backup{PARTIAL_DOWNLOAD_SUFFIX}{PARTIAL_DOWNLOAD_SUFFIX}"
 
 # Prefix of the in-flight upload temp beside its destination (dot-prefixed, so
-# never listed). The temp also carries the reserved ``.part`` suffix, a name no
+# never listed). The temp also carries the reserved ``.hsync-part`` suffix, a name no
 # client can upload, so the storage quota can skip staging by name without
 # letting a tenant hide real files behind it.
 UPLOAD_TEMP_PREFIX = ".hsync-upload-"

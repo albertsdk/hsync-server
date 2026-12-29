@@ -52,9 +52,9 @@ the proxy's `https://` URL. See [Reverse Proxy](reverse-proxy.md) and
 
 ### Where are my files stored?
 
-Files are under the buckets directory (`/project/buckets` in the container),
+Files are under the buckets directory (`/project/data/buckets` in the container),
 one sub-directory per bucket. Versions and deletion markers are in
-`HSYNC_STATE_DIR` (`/project/state/server/`). Back up both; see
+`HSYNC_STATE_DIR` (`/project/data/state/server/`). Back up both; see
 [Operations → Backup and Restore](operations.md#backup-and-restore).
 
 Clients using `--deletion-policy keep` (additive backup) leave removed files on

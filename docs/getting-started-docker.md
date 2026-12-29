@@ -46,6 +46,7 @@ DIGEST="$(cosign verify \
   head -n 1)"
 test -n "$DIGEST" || { echo "cosign reported no digest" >&2; exit 1; }
 sed -i "s|^HSYNC_IMAGE=.*|HSYNC_IMAGE=ghcr.io/albertsdk/hsync-server@$DIGEST|" .env
+mkdir -p hsync-data  # owned by you: Docker would create it as root
 docker compose config --quiet
 docker compose pull
 docker compose up -d --wait

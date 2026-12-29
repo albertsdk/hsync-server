@@ -8,6 +8,7 @@ import io
 import os
 
 import pytest
+from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
 from httpx import AsyncClient
 
 
@@ -149,7 +150,7 @@ class TestUploadStatus:
     ):
         bucket_path = os.path.join(temp_buckets_dir, "statusresume")
         os.makedirs(bucket_path)
-        with open(os.path.join(bucket_path, "big.txt.part"), "wb") as f:
+        with open(os.path.join(bucket_path, f"big.txt{PARTIAL_DOWNLOAD_SUFFIX}"), "wb") as f:
             f.write(b"12345")
 
         response = await client.get(
@@ -165,7 +166,7 @@ class TestUploadStatus:
     async def test_status_discards_oversized_partial(self, client: AsyncClient, temp_buckets_dir):
         bucket_path = os.path.join(temp_buckets_dir, "statusoversize")
         os.makedirs(bucket_path)
-        partial = os.path.join(bucket_path, "big.txt.part")
+        partial = os.path.join(bucket_path, f"big.txt{PARTIAL_DOWNLOAD_SUFFIX}")
         with open(partial, "wb") as f:
             f.write(b"toolong")
 
@@ -202,7 +203,7 @@ class TestResumableUpload:
 
     @pytest.mark.asyncio
     async def test_first_chunk_creates_partial(self, client: AsyncClient, temp_buckets_dir):
-        """A first chunk smaller than the declared size is parked as a .part file."""
+        """A first chunk smaller than the declared size is parked as a .hsync-part file."""
         bucket_path = os.path.join(temp_buckets_dir, "chunkbucket")
         os.makedirs(bucket_path)
 
@@ -221,14 +222,14 @@ class TestResumableUpload:
         body = response.json()
         assert body["offset"] == 5
         assert body["remaining"] == 95
-        assert os.path.exists(os.path.join(bucket_path, "c.txt.part"))
+        assert os.path.exists(os.path.join(bucket_path, f"c.txt{PARTIAL_DOWNLOAD_SUFFIX}"))
 
     @pytest.mark.asyncio
     async def test_resume_completes_upload(self, client: AsyncClient, temp_buckets_dir):
         """Appending the remaining bytes at the right offset finalizes the file."""
         bucket_path = os.path.join(temp_buckets_dir, "resumebucket")
         os.makedirs(bucket_path)
-        with open(os.path.join(bucket_path, "r.txt.part"), "wb") as f:
+        with open(os.path.join(bucket_path, f"r.txt{PARTIAL_DOWNLOAD_SUFFIX}"), "wb") as f:
             f.write(b"AAAAA")
 
         response = await client.post(
@@ -253,16 +254,16 @@ class TestResumableUpload:
     async def test_resume_offset_mismatch_returns_202_with_true_offset(
         self, client: AsyncClient, temp_buckets_dir
     ):
-        """A diverged .part is answered with its true offset (resync).
+        """A diverged .hsync-part is answered with its true offset (resync).
 
-        When the .part grew past the offset the peer probed (a duplicate
-        uploader appended bytes), the server keeps the .part, never writes the
+        When the .hsync-part grew past the offset the peer probed (a duplicate
+        uploader appended bytes), the server keeps the .hsync-part, never writes the
         client's body, and answers 202 with the true offset so the peer
         re-probes and resumes.
         """
         bucket_path = os.path.join(temp_buckets_dir, "mismatchbucket")
         os.makedirs(bucket_path)
-        with open(os.path.join(bucket_path, "m.txt.part"), "wb") as f:
+        with open(os.path.join(bucket_path, f"m.txt{PARTIAL_DOWNLOAD_SUFFIX}"), "wb") as f:
             f.write(b"AAAAA")  # 5 bytes on disk
 
         response = await client.post(
@@ -280,8 +281,8 @@ class TestResumableUpload:
         body = response.json()
         assert body["offset"] == 5
         assert body["remaining"] == 15
-        # The .part survives (and keeps its bytes) for the follow-up resume.
-        part_file = os.path.join(bucket_path, "m.txt.part")
+        # The .hsync-part survives (and keeps its bytes) for the follow-up resume.
+        part_file = os.path.join(bucket_path, f"m.txt{PARTIAL_DOWNLOAD_SUFFIX}")
         assert os.path.exists(part_file)
         with open(part_file, "rb") as f:
             assert f.read() == b"AAAAA"
@@ -290,9 +291,9 @@ class TestResumableUpload:
     async def test_resume_without_partial_file_returns_202_offset_zero(
         self, client: AsyncClient, temp_buckets_dir
     ):
-        """A stale resume offset with no .part is a 202 offset 0, not a 400.
+        """A stale resume offset with no .hsync-part is a 202 offset 0, not a 400.
 
-        The .part is gone (the completing writer renamed it, or a first chunk
+        The .hsync-part is gone (the completing writer renamed it, or a first chunk
         never arrived): the peer re-probes upload-status and restarts. The
         response must still not embed the absolute partial-file path.
         """
@@ -321,7 +322,7 @@ class TestResumableUpload:
     async def test_failed_compressed_upload_leaves_no_hidden_temp(
         self, client: AsyncClient, temp_buckets_dir
     ):
-        """Regression: a bad compressed payload must not leak the hidden
+        """A bad compressed payload must not leak the hidden
         ``.hsync-upload-*`` temp in the bucket directory (the copy helper must
         clean its own temp, which the caller cannot see)."""
         bucket_path = os.path.join(temp_buckets_dir, "leakbucket")
@@ -347,11 +348,10 @@ class TestResumableUpload:
     async def test_disk_filling_during_upload_is_507(
         self, client: AsyncClient, temp_buckets_dir, monkeypatch
     ):
-        """Regression: ENOSPC while writing the body answered 500 HSYNC-4001.
+        """ENOSPC while writing the body answers 507 HSYNC-4004.
 
         The free-space guard only foresees a write; a disk that fills midway
-        is the same storage condition and must get the same 507 HSYNC-4004,
-        with the existing file left as it was.
+        is the same storage condition and leaves the existing file as it was.
         """
         from hsync_server.api.files import upload as upload_mod
 
@@ -387,13 +387,12 @@ class TestResumableUpload:
     async def test_successful_upload_preserves_a_concurrent_part_file(
         self, client: AsyncClient, temp_buckets_dir
     ):
-        """Regression: a successful non-resumable upload must not delete a
-        concurrent resumable upload's ``.part`` (the failure cleanup used to run
-        on the success path too)."""
+        """A successful non-resumable upload must not delete a
+        concurrent resumable upload's ``.hsync-part``."""
         bucket_path = os.path.join(temp_buckets_dir, "keepbucket")
         os.makedirs(bucket_path)
         # A concurrent resumable upload for the same path, mid-flight.
-        foreign_part = os.path.join(bucket_path, "k.txt.part")
+        foreign_part = os.path.join(bucket_path, f"k.txt{PARTIAL_DOWNLOAD_SUFFIX}")
         with open(foreign_part, "wb") as f:
             f.write(b"PARTIAL")
 
@@ -410,7 +409,9 @@ class TestResumableUpload:
         )
         assert response.status_code == 201, response.text
         assert os.path.exists(os.path.join(bucket_path, "k.txt"))
-        assert os.path.exists(foreign_part), "foreign .part was deleted on success"
+        assert os.path.exists(foreign_part), (
+            f"foreign {PARTIAL_DOWNLOAD_SUFFIX} was deleted on success"
+        )
 
 
 # ---------------------------------------------------------------------------

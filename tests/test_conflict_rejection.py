@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from hsync_common.constants import PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.models.arbitration import ArbitrationOutcome, ArbitrationResult
 
 from hsync_server.api.files._conflicts import arbitrated_growth, plan_conflict_rejection
@@ -36,14 +37,12 @@ class TestPlanConflictRejection:
             kind="Upload",
             final_path="/b/f.txt",
             sha_prefix="abcd",
-            has_backup=True,
         )
         assert rejection is not None
         assert isinstance(rejection.error, SupersededError)
         assert rejection.error.message == "Upload superseded by a newer version on the server"
         assert rejection.error.details == {"sha256sum": "abcd"}
         assert rejection.conflicted_path is None
-        assert rejection.discard_backup is True
 
     def test_conflict_lost_preserves_the_canonical_copy(self):
         rejection = plan_conflict_rejection(
@@ -60,10 +59,26 @@ class TestPlanConflictRejection:
         assert name.endswith("_PeerA.txt")
         assert rejection.error.details == {"sha256sum": "abcd", "conflicted_copy": name}
         assert "Delta upload lost a conflict tie-break" in rejection.error.message
-        assert rejection.discard_backup is False
+
+    def test_a_second_loser_never_replaces_the_first_copy(self, tmp_path):
+        """The name has one-second resolution: two losers can meet in it."""
+        copies = []
+        for index in range(3):
+            rejection = plan_conflict_rejection(
+                _result(ArbitrationOutcome.conflict_lost, loser="PeerA"),
+                kind="Upload",
+                final_path=str(tmp_path / "f.txt"),
+                sha_prefix="abcd",
+            )
+            assert rejection is not None and rejection.conflicted_path is not None
+            copy = Path(rejection.conflicted_path)
+            assert not copy.exists()
+            copy.write_text(str(index))
+            copies.append(copy)
+        assert [copy.read_text() for copy in copies] == ["0", "1", "2"]
 
     def test_conflicted_copy_uses_the_final_path_not_the_part_artifact(self):
-        """A `.part`/`.delta.part` suffix must never leak into the synced tree."""
+        """A `.hsync-part`/`.delta.hsync-part` suffix must never leak into the synced tree."""
         rejection = plan_conflict_rejection(
             _result(ArbitrationOutcome.conflict_lost, loser="PeerB"),
             kind="Delta upload",
@@ -75,7 +90,7 @@ class TestPlanConflictRejection:
         name = Path(rejection.conflicted_path).name
         assert name.startswith("report_conflicted_copy_")
         assert name.endswith("_PeerB.pdf")
-        assert ".part" not in name
+        assert f"{PARTIAL_DOWNLOAD_SUFFIX}" not in name
 
 
 class TestArbitratedGrowth:

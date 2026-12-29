@@ -257,7 +257,7 @@ class TokenBucket(_SharedTokenBucket):
 
     Thin policy wrapper over :class:`hsync_common.ratelimit.TokenBucket`, so the
     lazy refill/consume algorithm has a single definition. Each message event
-    consumes one token; when the bucket is empty, messages are dropped.
+    consumes one token; when the bucket is empty, the next message waits.
     """
 
     def __init__(self, rate: float, burst: int):

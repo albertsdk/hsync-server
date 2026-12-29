@@ -347,7 +347,7 @@ its CSRF token.
 | `PATCH` | `/api/v1/buckets/{bucket}/files/permissions?filename={path}&permissions={octal}` | Update a file's permissions only (no content upload) | 500/min |
 | `PATCH` | `/api/v1/buckets/{bucket}/files?src={path}&dst={path}` | Move/rename a file or directory (no content upload) | 500/min |
 | `GET` | `/api/v1/buckets/{bucket}/dirs` | List directory permissions in the bucket | 500/min |
-| `DELETE` | `/api/v1/buckets/{bucket}/files` | Delete a file or the symbolic link itself, including a dangling link | 500/min |
+| `DELETE` | `/api/v1/buckets/{bucket}/files` | Delete a file or the symbolic link itself, including a dangling link; a directory is refused (400) | 500/min |
 
 > A download is served as-is, or zstd-compressed (`Content-Encoding: zstd`)
 > when the file is eligible; it is never gzip-compressed. A compressed body has
@@ -541,7 +541,7 @@ corrected_mtime=1737072000
 > must declare the real file `size`.
 >
 > Internal sync filenames (`.hsyncignore`, `.hsyncfolder`, `.hsyncstate`,
-> `.hsynctombstones`, `*.part`) are rejected. `path` and `filename` must stay
+> `.hsynctombstones`, `*.hsync-part`) are rejected. `path` and `filename` must stay
 > inside the bucket (no `..`, absolute paths or backslashes) and be storable on
 > every supported device: a filename containing `< > : " / \ | ? *` or a
 > control character, a trailing dot or space, a reserved name such as `CON`, or
@@ -746,6 +746,14 @@ A file `renamed` onto an existing path is refused and not broadcast, as in
 the version it removed (`sha256sum` and `version`). If the bucket holds different
 content that this version does not cover, the file is kept and nothing is
 broadcast.
+
+A `deleted` directory must carry `files`, the entries its sender knew under it
+(`filepath`, `sha256sum`, `version`; possibly empty), and is refused without it.
+The server deletes what that list covers. Unlisted or newer files stay with
+their parent directories: the broadcast names only what is gone, and each file
+that stays is announced again as `added` to every client, the sender included.
+A list too large for one frame is sent as single file deletions followed by the
+directory with the remaining entries.
 
 > With the `vector_clocks` capability, file payloads carry an optional
 > `version` field (`vclock`, `version_id`, `origin_cid`, `ts`,

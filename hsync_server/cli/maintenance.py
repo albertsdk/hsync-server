@@ -87,11 +87,10 @@ def maintenance_prune_backups(
         typer.Option("--dry-run", help="List the targets without deleting anything."),
     ] = False,
 ) -> None:
-    """Delete leftover ``<path>.backup.part.part`` overwrite snapshots (opt-in).
+    """Delete leftover ``<path>.backup.hsync-part.hsync-part`` overwrite snapshots (opt-in).
 
-    A snapshot whose primary file is missing is the last complete copy left by an
-    interrupted publish, so it is kept; only the residue of a publish that did
-    finish is removed.
+    A publish removes its own snapshot: one that is left was interrupted. The
+    replaced content stays in the history (``admin history``).
     """
     from hsync_server.maintenance import prune_orphaned_backups
 

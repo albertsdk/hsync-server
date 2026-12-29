@@ -9,6 +9,7 @@ This module provides the REST API endpoint for file deletion with:
 - Sentinel file management
 """
 
+import asyncio
 from pathlib import Path
 from typing import Annotated
 
@@ -25,8 +26,10 @@ from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.config import get_buckets_path
 from hsync_server.exceptions import (
     DeleteError,
+    InvalidPathError,
 )
 from hsync_server.exceptions import FileNotFoundError as HSyncFileNotFoundError
+from hsync_server.file_lock_manager import path_lock
 from hsync_server.maintenance import cleanup_deleted_path, delete_path_state
 from hsync_server.routers import auth_router
 
@@ -68,20 +71,22 @@ async def delete_file(
     # component is NOT dereferenced: deleting a symlink path removes the link
     # itself, never the target file it points to.
     file = require_within_bucket(bucket, filename, resolve_final=False)
-
-    # The entry is the link itself, and a link exists even when its target does
-    # not: ``exists()`` follows the link, so a dangling one would be reported as
-    # missing and could never be removed through this endpoint.
-    if not (Path(file).is_symlink() or Path(file).exists()):
-        raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
+    # A directory (the bucket root included) is not a file entry: it is removed
+    # by a directory ``deleted`` event.
+    if Path(file).is_dir() and not Path(file).is_symlink():
+        raise InvalidPathError(details={"path": filename, "reason": "not a file"})
 
     local_bucket = f"{get_buckets_path()}/{bucket}"
     try:
-        # The state-consistent core is shared with the maintenance sweep: write
-        # the causal tombstone, unlink, then drop the hash-cache and version
-        # entry. A crash between the two never resurrects the path because the
-        # marker is written first.
-        src = delete_path_state(bucket, file, bucket_dir=local_bucket, cid=cid)
+        async with path_lock(file):
+            # The entry is the link itself, and a link exists even when its
+            # target does not: ``exists()`` follows the link, so a dangling one
+            # would be reported as missing and could never be removed.
+            if not (Path(file).is_symlink() or Path(file).exists()):
+                raise HSyncFileNotFoundError(details={"bucket": bucket, "filename": filename})
+            src = await asyncio.to_thread(
+                delete_path_state, bucket, file, bucket_dir=local_bucket, cid=cid
+            )
 
         # Broadcast "deleted" after the file is gone. Best-effort: the tombstone
         # already guarantees no resurrection if this fails.

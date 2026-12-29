@@ -559,6 +559,12 @@ class TestPriorKeySessionLiveness:
             last_used_at=None,
         )
 
+    def test_a_role_change_ends_the_session(self):
+        from hsync_server.auth import AuthContext, session_is_live
+
+        ctx = AuthContext(id="acct", name="acct", role="admin", key_generation=2)
+        assert session_is_live(self._account(), ctx) is False
+
     def test_an_active_key_session_is_live(self):
         from hsync_server.auth import AuthContext, session_is_live
 

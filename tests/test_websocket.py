@@ -440,7 +440,7 @@ class TestWebSocketEvents:
 
         mock_websocket.receive_text.side_effect = [
             _auth_frame(TEST_TOKEN),
-            '{"name": "deleted", "src": {"path": "todelete", "permissions": "755"}}',
+            '{"name": "deleted", "src": {"path": "todelete", "permissions": "755", "files": []}}',
             WebSocketDisconnect(),
         ]
 
@@ -589,8 +589,12 @@ class TestFrameBudget:
         bucket = TokenBucket(rate=0.0, burst=1)
         await _process_one_message("not json", bucket, "cid", "bucket", MagicMock(), self._ctx())
 
-        with patch("hsync_server.api.events.loads") as parse:
-            assert await _process_one_message(
-                "still not json", bucket, "cid", "bucket", MagicMock(), self._ctx()
-            )
+        with (
+            patch("hsync_server.api.events.loads") as parse,
+            patch("asyncio.sleep", side_effect=TimeoutError("waiting")),
+        ):
+            with pytest.raises(TimeoutError):
+                await _process_one_message(
+                    "still not json", bucket, "cid", "bucket", MagicMock(), self._ctx()
+                )
             parse.assert_not_called()

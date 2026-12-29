@@ -172,11 +172,15 @@ def account_is_live(account: AccountRow, generation: int | None = None) -> bool:
 def session_is_live(account: AccountRow, ctx: AuthContext) -> bool:
     """Liveness of a **long-lived session** opened with *ctx*.
 
-    Extends :func:`account_is_live` with the grace window of a prior key: a
-    session authenticated with the previous secret must stop as soon as that
-    window lapses, even though the account row itself is unchanged until the
-    next rotation. Consumers: the WebSocket per-frame/per-broadcast re-checks.
+    Extends :func:`account_is_live` with the grace window of a prior key (a
+    session authenticated with the previous secret stops as soon as that window
+    lapses, though the account row is unchanged until the next rotation) and
+    with the role: what a session may reach, and from which network, was
+    decided for the role it was opened with, so a role change ends it.
+    Consumers: the WebSocket per-frame/per-broadcast re-checks.
     """
+    if account.role != ctx.role:
+        return False
     generation = None if ctx.key_kind == "prior" else ctx.key_generation
     if not account_is_live(account, generation):
         return False

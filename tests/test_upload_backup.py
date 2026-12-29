@@ -1,4 +1,4 @@
-"""Tests for the server overwrite backup helper (hard link with copy fallback)."""
+"""Tests for the overwrite snapshot helpers (hard link with copy fallback)."""
 
 import os
 from pathlib import Path
@@ -8,17 +8,17 @@ from hsync_common.path_validation import MAX_PATH_COMPONENT_BYTES, is_internal_n
 from hsync_common.transfer_paths import transfer_sidecar
 
 from hsync_server.api.files import upload as upload_mod
-from hsync_server.api.files.upload import _backup_existing_file, _restore_backup_on_failure
+from hsync_server.api.files.upload import _link_or_copy, _restore_backup_on_failure
 from hsync_server.constants import BACKUP_SUFFIX
 
 
-class TestBackupExistingFile:
+class TestLinkOrCopy:
     def test_prefers_hard_link(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup.part.part"
+        backup = tmp_path / f"orig.bin{BACKUP_SUFFIX}"
 
-        _backup_existing_file(str(src), str(backup))
+        _link_or_copy(str(src), str(backup))
 
         assert backup.read_bytes() == b"previous content"
         assert backup.stat().st_ino == src.stat().st_ino
@@ -34,13 +34,13 @@ class TestBackupExistingFile:
     def test_falls_back_to_copy_when_link_unsupported(self, tmp_path, monkeypatch):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup.part.part"
+        backup = tmp_path / f"orig.bin{BACKUP_SUFFIX}"
 
         def _no_link(*args, **kwargs):
             raise OSError("links unsupported")
 
         monkeypatch.setattr(upload_mod, "link", _no_link)
-        _backup_existing_file(str(src), str(backup))
+        _link_or_copy(str(src), str(backup))
 
         assert backup.read_bytes() == b"previous content"
         assert backup.stat().st_ino != src.stat().st_ino
@@ -48,42 +48,22 @@ class TestBackupExistingFile:
     def test_stale_backup_is_replaced(self, tmp_path):
         src = tmp_path / "orig.bin"
         src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup.part.part"
+        backup = tmp_path / f"orig.bin{BACKUP_SUFFIX}"
         backup.write_bytes(b"stale")
 
-        # A pre-existing backup makes link fail with FileExistsError; the copy
-        # fallback overwrites it with the current content.
-        _backup_existing_file(str(src), str(backup))
+        # A pre-existing destination makes link fail with FileExistsError.
+        _link_or_copy(str(src), str(backup))
 
         assert backup.read_bytes() == b"previous content"
-
-    def test_stale_self_link_is_reused(self, tmp_path):
-        src = tmp_path / "orig.bin"
-        src.write_bytes(b"previous content")
-        backup = tmp_path / "orig.bin.backup.part.part"
-        # Simulate a crash between the link and the atomic publish: the stale
-        # snapshot is the same inode as the target.
-        os.link(src, backup)
-
-        _backup_existing_file(str(src), str(backup))
-
-        # The existing link is already a valid snapshot: no SameFileError, and
-        # the target must survive.
-        assert backup.read_bytes() == b"previous content"
-        assert backup.stat().st_ino == src.stat().st_ino
-        assert src.read_bytes() == b"previous content"
 
 
 class TestRestoreBackupOnFailure:
     def test_linked_snapshot_of_an_unchanged_target_is_removed(self, tmp_path):
-        """Regression: rename between two links to one inode is a no-op.
-
-        A failure before the publish left the hard-link snapshot behind forever.
-        """
+        """A rename between two links to one inode is a no-op: unlink instead."""
         target = tmp_path / "f.txt"
         target.write_bytes(b"previous")
-        backup = tmp_path / "f.txt.backup.part.part"
-        _backup_existing_file(str(target), str(backup))
+        backup = tmp_path / f"f.txt{BACKUP_SUFFIX}"
+        _link_or_copy(str(target), str(backup))
 
         _restore_backup_on_failure(str(backup), str(target))
 
@@ -92,7 +72,7 @@ class TestRestoreBackupOnFailure:
 
     def test_copied_snapshot_replaces_a_changed_target(self, tmp_path):
         target = tmp_path / "f.txt"
-        backup = tmp_path / "f.txt.backup.part.part"
+        backup = tmp_path / f"f.txt{BACKUP_SUFFIX}"
         backup.write_bytes(b"previous")
         target.write_bytes(b"half-written")
 

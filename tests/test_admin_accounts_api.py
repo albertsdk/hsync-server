@@ -87,6 +87,23 @@ class TestRole:
         assert demoted.status_code == 200
         assert get_auth_store().get_account(account_id).role == "client"
 
+    async def test_a_role_change_closes_the_open_sockets(self, admin, monkeypatch):
+        from hsync_server.api.connection_manager import bucket_manager
+
+        closed: list[tuple[str, int]] = []
+        monkeypatch.setattr(
+            bucket_manager,
+            "close_by_account",
+            lambda account_id, *, code, reason: closed.append((account_id, code)),
+        )
+        account_id, _ = get_auth_store().create_account("bob", "client", None)
+
+        await admin.patch(
+            REST_ADMIN_CLIENT_ROLE_PATH.format(client_id=account_id), json={"role": "admin"}
+        )
+
+        assert closed == [(account_id, 1012)]
+
     async def test_an_unknown_role_or_account_is_refused(self, admin):
         bad = await admin.patch(
             REST_ADMIN_CLIENT_ROLE_PATH.format(client_id="nobody"), json={"role": "root"}

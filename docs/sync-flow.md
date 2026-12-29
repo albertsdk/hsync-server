@@ -167,7 +167,7 @@ sequenceDiagram
    file already exists with the same checksum.
 2. **During upload**, the server writes the incoming bytes to a hidden staging
    file in the bucket. When the connection drops, what arrived becomes the
-   partial file (`.part` suffix) next to the target path. Uploads below 1 MiB and
+   partial file (`.hsync-part` suffix) next to the target path. Uploads below 1 MiB and
    compressed ones are not kept: they are sent again.
 3. **On completion**, the partial file is atomically renamed to the target
    filename.

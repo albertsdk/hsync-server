@@ -10,7 +10,7 @@ binary literal payload. The server:
 
 1. verifies ``base_sha256`` against the current file (409 on race),
 2. validates every op against base/literal bounds and total coverage (422),
-3. rebuilds into a ``.delta.part`` sibling and verifies the final SHA-256
+3. rebuilds into a ``.delta.hsync-part`` sibling and verifies the final SHA-256
    (422 on mismatch — the file is never corrupted in place),
 4. atomically renames, then updates hash cache, tombstones and broadcasts the
    ``modified`` event — the same post-conditions as a full upload.
@@ -45,7 +45,7 @@ from hsync_common.delta import (
 )
 from hsync_common.format import format_duration
 from hsync_common.ids import is_valid_cid
-from hsync_common.models.arbitration import conflicted_copy_name
+from hsync_common.models.arbitration import unused_conflicted_copy_name
 from hsync_common.models.delta import (
     DeltaApplyInstructions,
     DeltaApplyRequest,
@@ -345,13 +345,13 @@ def _arbitrate_delta(
 def _raise_on_delta_conflict(rejection: ConflictRejection | None, part_path: str) -> None:
     """Raise the conflict error for a rejected delta, parking/removing the artifact.
 
-    The caller's cleanup is guarded by an existence check, so the ``.delta.part``
+    The caller's cleanup is guarded by an existence check, so the ``.delta.hsync-part``
     path it holds need not be reset here.
     """
     if rejection is None:
         return
     if rejection.conflicted_path is not None:
-        # Preserve the incoming bytes under the FINAL path name: the `.delta.part`
+        # Preserve the incoming bytes under the FINAL path name: the `.delta.hsync-part`
         # artifact must never leak into the synced tree (ADR-0021 canonical
         # `<stem>_conflicted_copy_…`).
         replace(part_path, rejection.conflicted_path)
@@ -376,16 +376,6 @@ async def _publish_delta(
     """Publish a verified delta rebuild: timestamps, atomic rename, cache, event."""
     file_location = target.file_location
     new_size = request.instructions.new_size
-    if (
-        delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
-        and Path(file_location).exists()
-    ):
-        conflicted = conflicted_copy_name(file_location, delta_result.loser_cid)
-        # Preserve the previous (losing) content before overwriting.
-        copy2(file_location, conflicted)
-        log.warning(
-            f"Delta conflict on {path}: previous version preserved as {Path(conflicted).name}"
-        )
     update_file_timestamp(part_path, request.mtime)
     if request.permissions:
         await set_permissions(part_path, request.permissions)
@@ -394,6 +384,16 @@ async def _publish_delta(
     ):
         log.info(f"Delta apply rejected (destination changed): {file_location}")
         return JSONResponse(status_code=409, content={"detail": "destination_changed"})
+    if (
+        delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
+        and Path(file_location).exists()
+    ):
+        conflicted = unused_conflicted_copy_name(file_location, delta_result.loser_cid)
+        # Preserve the previous (losing) content before overwriting.
+        await asyncio.to_thread(copy2, file_location, conflicted)
+        log.warning(
+            f"Delta conflict on {path}: previous version preserved as {Path(conflicted).name}"
+        )
     # Preserve the content this publish replaces (ADR-0057).
     await asyncio.to_thread(
         capture_file,
@@ -463,11 +463,14 @@ async def delta_apply(
         # Early refusal before the rebuild; the charge is settled after the
         # arbitration, which decides how many versions stay on disk.
         await asyncio.to_thread(
-            enforce_storage_quota, bucket, instructions.new_size - existing_size(file_location)
+            enforce_storage_quota,
+            bucket,
+            instructions.new_size - existing_size(file_location),
+            destination=file_location,
         )
 
         # The per-file lock serializes concurrent applies on one file (they would
-        # otherwise share the .delta.part sibling).
+        # otherwise share the .delta.hsync-part sibling).
         async with get_file_lock_manager().acquire(file_location):
             early = await _check_base(file_location, instructions, path=path, start_time=start_time)
             if early is not None:
@@ -521,7 +524,9 @@ async def delta_apply(
                 keeps_previous=delta_result.outcome is ArbitrationOutcome.accepted_conflict_won
                 and Path(file_location).exists(),
             )
-            await asyncio.to_thread(enforce_storage_quota, bucket, growth)
+            await asyncio.to_thread(
+                enforce_storage_quota, bucket, growth, destination=file_location
+            )
             if rejection is not None and rejection.conflicted_path is not None:
                 record_growth(bucket, growth)
             _raise_on_delta_conflict(rejection, part_path)

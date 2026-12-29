@@ -185,10 +185,7 @@ services:
       - ./prod.env
     user: "1000:1000"
     volumes:
-      - ./hsync-data/buckets:/project/buckets
-      - ./hsync-data/state:/project/state
-      - ./hsync-data/certs:/project/certs
-      - ./hsync-data/logs:/project/logs
+      - ./hsync-data:/project/data
     healthcheck:
       test:
         - CMD
@@ -256,7 +253,7 @@ Caddy provisions and renews Let's Encrypt certificates. Replace
 # prod.env — generate the admin secret with: openssl rand -hex 32
 HSYNC_ADMIN_KEY=ADMIN_SECRET_64_HEX
 HSYNC_LOG_FORMAT=json
-HSYNC_LOG_FILE=/project/logs/hsync-server.log
+HSYNC_LOG_FILE=/project/data/logs/hsync-server.log
 HSYNC_LOG_ROTATION=100 MB
 HSYNC_LOG_RETENTION=30 days
 HSYNC_TOMBSTONE_TTL_DAYS=30

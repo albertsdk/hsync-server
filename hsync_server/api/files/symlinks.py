@@ -9,6 +9,7 @@ inside a bucket. The peer sends the symlink structurally (path + target)
 and the server creates the link, never dereferencing a file or directory.
 """
 
+import asyncio
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse
 from hsync_common.deletions import covered_by_tree_delete
 from hsync_common.path_validation import is_safe_symlink_target
 from hsync_common.protocol.rest import REST_SYMLINKS_SUFFIX, rest_bucket_template
-from hsync_common.symlink_fs import SymlinkResult, materialize_symlink
+from hsync_common.symlink_fs import SymlinkResult
 from loguru import logger as log
 
 from hsync_server.api.authz import check_bucket_access, check_session_cid
@@ -24,6 +25,8 @@ from hsync_server.api.paths import require_within_bucket, resolve_within_bucket
 from hsync_server.auth import AuthContext, verify_api_key
 from hsync_server.constants import ActionLabel
 from hsync_server.exceptions import ConflictError, InvalidPathError
+from hsync_server.file_lock_manager import path_lock
+from hsync_server.maintenance import replace_with_symlink
 from hsync_server.rate_limiter import RATE_LIMIT_DEFAULT, limiter
 from hsync_server.routers import auth_router
 
@@ -94,7 +97,15 @@ async def create_symlink(
         )
         raise InvalidPathError(details={"path": path, "reason": "target escapes bucket"})
 
-    result = materialize_symlink(absolute, target, bucket_root)
+    async with path_lock(absolute):
+        result = await asyncio.to_thread(
+            replace_with_symlink,
+            bucket,
+            absolute,
+            target,
+            bucket_dir=bucket_root,
+            cid=cid or None,
+        )
     if result is SymlinkResult.CREATED:
         log.info(f'{ActionLabel.SYMLINK} "{absolute}" -> "{target}"{cid_suffix}')
         return JSONResponse(status_code=201, content={"status": "created"})

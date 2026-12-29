@@ -53,7 +53,9 @@ def test_closing_an_accounts_sockets_reaches_the_connection_manager(monkeypatch)
     from hsync_server.api.connection_manager import bucket_manager
 
     closed: list[str] = []
-    monkeypatch.setattr(bucket_manager, "close_by_account", closed.append)
+    monkeypatch.setattr(
+        bucket_manager, "close_by_account", lambda account_id, **_: closed.append(account_id)
+    )
 
     admin_api._close_ws_by_account(CLIENT_ID)
 

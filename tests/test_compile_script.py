@@ -182,3 +182,17 @@ def test_the_image_builds_and_ships_the_web_console() -> None:
     # A host build or node_modules in the context would leak into the image.
     assert "hsync-server/hsync_server/webui_dist/" in ignore
     assert "**/node_modules" in ignore
+
+
+def test_releases_build_against_the_sibling_repositories_at_the_same_tag() -> None:
+    """A tag push must build against the matching siblings, never a moving ``main``."""
+    workflows = COMPILE_SH.parent / ".github" / "workflows"
+    for name in ("release.yml", "publish-pypi.yml"):
+        workflow = (workflows / name).read_text(encoding="utf-8")
+        assert (
+            "SIBLING_REF: ${{ github.event_name == 'push' && github.ref_name || 'main' }}"
+            in workflow
+        ), name
+        refs = re.findall(r"repository: albertsdk/hsync-common\n\s+ref: (.+)", workflow)
+        assert refs, name
+        assert set(refs) == {"${{ env.SIBLING_REF }}"}, name

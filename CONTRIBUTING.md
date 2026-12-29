@@ -6,20 +6,25 @@ workflow for the HSYNC server (FastAPI REST + WebSocket).
 ## Prerequisites
 
 - Python `>=3.12,<3.15` (lint/CI target: **3.13**)
-- A committed virtualenv at `.venv/` (no Poetry required)
+- [Poetry](https://python-poetry.org/docs/#installation) 2.4.1 (the version CI uses)
 - A checkout of [`hsync-common`](../hsync-common) as a **sibling directory**
   (declared as a Poetry path dependency)
 
 ## Setup
 
-The project ships a committed virtualenv at `.venv/`. All tooling is invoked
-through it as `.venv/bin/python -m <tool>` — exactly as the root `Makefile`
-does. No Poetry installation is required.
+Create the project's virtualenv at `.venv/`:
+
+```bash
+poetry config virtualenvs.in-project true
+poetry install
+```
+
+All tooling is then invoked through it as `.venv/bin/python -m <tool>`.
 
 ## Running
 
 ```bash
-HSYNC_API_KEY=dev-key .venv/bin/python -m hsync_server
+.venv/bin/python -m hsync_server
 # or: cp dev.env.example dev.env and load it with --env-file dev.env
 ```
 
@@ -60,12 +65,6 @@ git commit -m "type(scope): message"
 
 # Run with coverage report
 .venv/bin/python -m pytest --cov=hsync_server --cov-report=term-missing
-
-# Run only integration tests
-.venv/bin/python -m pytest -m integration
-
-# Run only unit tests (exclude integration)
-.venv/bin/python -m pytest -m "not integration"
 ```
 
 Type checking (mypy) is configured for this project:
@@ -99,7 +98,6 @@ area; each file name starts with `test_` and groups related functionality.
 2. Tests that require a running server use `TestClient` (FastAPI's sync test client)
 3. WebSocket tests use `TestClient.websocket_connect()`
 4. Add contract tests for any new API endpoints in `test_openapi_contract.py`
-5. Mark slow tests with `@pytest.mark.integration`
 
 ### Cross-project testing
 

@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from hsync_common.constants import PARTIAL_DELTA_SUFFIX, PARTIAL_DOWNLOAD_SUFFIX
 from hsync_common.delta import (
     apply_delta,
     compute_signatures,
@@ -553,7 +554,7 @@ class TestDeltaApply:
     ):
         """A delta declaring a new_size above the upload cap is a 400.
 
-        Regression: without the cap, N copy ops could declare an arbitrarily
+        Without the cap, N copy ops could declare an arbitrarily
         large new_size and amplify a small request into a disk-filling write
         (the ops-coverage check alone does not bound the total size).
         """
@@ -575,7 +576,7 @@ class TestDeltaApply:
     async def test_disk_full_returns_507(self, client, bucket_dir, tmp_path):
         """A delta that breaks the free-space reserve is 507, not a 500.
 
-        Regression: `ensure_disk_space` raises `InsufficientStorageError`
+        `ensure_disk_space` raises `InsufficientStorageError`
         (507); it must be re-raised as-is, matching the full-upload contract,
         instead of being wrapped into an opaque 500.
         """
@@ -602,9 +603,8 @@ class TestDeltaApply:
     async def test_invalid_compressed_payload_leaves_no_decompressed_temp(
         self, client, bucket_dir, tmp_path
     ):
-        """Regression: a rejected compressed literal must not leak its partial
-        ``.decompressed`` sibling into the bucket (the pre-refactor cleanup
-        removed it; the extracted helper must too)."""
+        """A rejected compressed literal must not leak its partial
+        ``.decompressed`` sibling into the bucket."""
         bad_frame = b"not-a-zstd-frame"
         base = _base_bytes()
         new = bytearray(base)
@@ -621,12 +621,10 @@ class TestDeltaApply:
         assert list(bucket_dir.rglob("*.decompressed")) == []
 
     async def test_conflict_lost_copy_has_no_part_suffix(self, client, bucket_dir, tmp_path):
-        """Regression: the conflict-lost copy must be named from the FINAL
-        path (ADR-0021). The old code passed the temporary ``.delta.part``
-        path, producing ``<stem>.delta_conflicted_copy_....part`` — a name
-        ending in ``.part`` that the sync engine treats as an internal
-        artifact and never lists or syncs (the losing content was silently
-        unreachable)."""
+        """The conflict-lost copy is named from the FINAL path (ADR-0021).
+
+        A name carrying the ``.hsync-part`` suffix would be an internal
+        artifact, never listed or synced."""
         from hsync_server.versions import get_version_store
 
         # Pick deterministic contents where the DISK content wins the hash
@@ -668,7 +666,9 @@ class TestDeltaApply:
         conflicted = [p.name for p in bucket_dir.glob("docs/big_conflicted_copy_*")]
         assert conflicted, "no conflicted copy written"
         name = conflicted[0]
-        assert not name.endswith(".part"), f"conflicted copy name is an internal artifact: {name}"
+        assert not name.endswith(f"{PARTIAL_DOWNLOAD_SUFFIX}"), (
+            f"conflicted copy name is an internal artifact: {name}"
+        )
         assert name.endswith(".bin"), f"canonical extension lost (ADR-0021): {name}"
         # The winner (disk content) is untouched.
         assert (bucket_dir / rel).read_bytes() == disk_content
@@ -882,6 +882,6 @@ class TestDeltaStagingGuards:
             for path in bucket_dir.rglob("*")
             if ".hsync-delta-lit-" in path.name
             or path.name.endswith(".decompressed")
-            or path.name.endswith(".delta.part")
+            or path.name.endswith(f"{PARTIAL_DELTA_SUFFIX}")
         ]
         assert leftovers == []

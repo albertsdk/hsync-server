@@ -23,6 +23,7 @@ from hsync_common.constants import (
     HISTORY_PAYLOAD_DIRNAME,
     HISTORY_REASON_DELETE,
     HISTORY_REASON_OVERWRITE,
+    PARTIAL_DOWNLOAD_SUFFIX,
 )
 from hsync_common.models.history import history_root, parse_history_entry
 from typer.testing import CliRunner
@@ -284,7 +285,7 @@ def test_the_byte_budget_drops_the_oldest_first(state_dir, bucket_dir) -> None:
 
 
 def test_the_byte_budget_evicts_the_largest_consumer_first(state_dir, bucket_dir) -> None:
-    """Regression: one tenant's churn must not flush another tenant's history."""
+    """One tenant's churn must not flush another tenant's history."""
     history_mod.capture_file(
         "quiet",
         str(_write(bucket_dir / "keep.txt", b"0123456789")),
@@ -634,7 +635,7 @@ def test_the_entry_record_is_published_without_a_staging_file(state_dir, bucket_
     )
 
     (entry,) = _entries(state_dir)
-    assert not (entry / (HISTORY_ENTRY_FILENAME + ".part")).exists()
+    assert not (entry / (HISTORY_ENTRY_FILENAME + f"{PARTIAL_DOWNLOAD_SUFFIX}")).exists()
     assert oct(os.stat(entry / HISTORY_ENTRY_FILENAME).st_mode & 0o777) == "0o640"
 
 

@@ -269,7 +269,6 @@ async def commit_stream(
                     local_bucket=root,
                     file_location=location,
                     file_location_tmp=session.staging,
-                    backup_path=None,
                     sha256sum_tmp=digest,
                     received_bytes=body.size,
                     bucket_root=root,

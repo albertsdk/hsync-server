@@ -141,7 +141,7 @@ def _check_ws_access(ctx: AuthContext, bucket: str) -> bool:
         return False
     if not session_is_live(account, ctx):
         return False
-    return store.has_access(ctx.id, bucket, is_admin=(ctx.role == "admin"))
+    return store.has_access(ctx.id, bucket, is_admin=(account.role == "admin"))
 
 
 async def _dispatching_authenticate(
@@ -324,13 +324,12 @@ async def _process_one_message(
     """
     # The message budget is consumed **before** any parsing: otherwise a member
     # could spend the server's JSON work and log volume for free by sending
-    # frames that never parse. The frame body is never logged — it is
-    # attacker-controlled and unbounded.
-    if not ws_bucket.acquire():
-        log.warning(
-            f"{ActionLabel.WS} Rate limit exceeded for {manager.describe(cid)}, dropping event"
-        )
-        return True
+    # frames that never parse. Over budget the frame waits, and no further one
+    # is read meanwhile, so the sender is slowed down by the transport and no
+    # event is lost. The frame body is never logged — it is attacker-controlled
+    # and unbounded.
+    while (wait := ws_bucket.charge(1.0)) is not None:
+        await asyncio.sleep(min(wait, 1.0))
 
     try:
         message = loads(data)
