@@ -21,7 +21,6 @@ import os
 import shutil
 import stat as stat_module
 import time
-import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,7 +41,7 @@ from hsync_common.models.history import (
     history_root,
     parse_history_entry,
 )
-from hsync_common.models.trash import is_safe_relpath
+from hsync_common.models.trash import is_safe_relpath, mint_entry_id
 from hsync_common.models.version import relpath_in_bucket
 from hsync_common.time_utils import SECONDS_PER_DAY
 from loguru import logger as log
@@ -82,11 +81,6 @@ class PruneReport:
 def _root() -> Path:
     """Return the history root of this installation."""
     return history_root(Path(get_state_dir()) / HISTORY_DIRNAME)
-
-
-def _mint_entry_id() -> str:
-    """Mint an id that sorts by age: ``<unix seconds>-<random hex>``."""
-    return f"{int(time.time())}-{uuid.uuid4().hex[:12]}"
 
 
 def _write_entry(directory: Path, record: HistoryEntry) -> bool:
@@ -130,7 +124,8 @@ def capture_file(
     src_file = LocalFile.get(abs_path)
     if src_file is None or src_file.sha256sum is None:
         return None
-    entry_id = _mint_entry_id()
+    now_ns = time.time_ns()
+    entry_id = mint_entry_id(now_ns)
     directory: Path | None = None
     try:
         directory = history_entry_dir(_root(), bucket, entry_id)
@@ -154,7 +149,7 @@ def capture_file(
         size=int(info.st_size),
         mtime_ns=int(info.st_mtime_ns),
         mode=int(info.st_mode) & 0o777,
-        recorded_at=int(time.time()),
+        recorded_at=now_ns // 1_000_000_000,
         reason=reason,
         cid=cid,
         bucket=bucket,

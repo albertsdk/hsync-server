@@ -74,7 +74,7 @@ there first.
 **Compression (`hsync_server/compression.py`)**
 - Compressed downloads run **off the event loop** on a dedicated CPU-sized pool (`hsync_common.runtime.effective_cpu_count`, cgroup-aware), never the shared default executor. A worker is held only while a batch compresses, **never while the consumer is parked on socket backpressure**, so a small pool serves many slow downloads without starvation. Batch size stays small on purpose: the consumer sees nothing until the whole batch compresses, so a larger batch raises first-byte latency.
 - Each call owns its `ZstdCompressor` (instances are unsafe to share across interleaved operations; a module-level compressor is forbidden); `write`/`close` are awaited one at a time. The single-frame header embeds the uncompressed size so one-shot client/Android decompression works; memory is one batch per transfer.
-- The delta literal payload is matched into a temp file (`hsync_common.delta::BoundedLiteralSink`) and compressed file→file, then adopted by `hsync-common/hsync_common/delta/token_store.py::DeltaTokenStore.issue_from_file` with an atomic `os.replace` — a multi-GB literal is never resident in RAM.
+- The delta literal payload is matched into a temp file (`hsync_common.delta::BoundedLiteralSink`) and compressed file→file (`hsync-common/hsync_common/delta/literals.py::compress_literal_payload`), then adopted by `hsync-common/hsync_common/delta/token_store.py::DeltaTokenStore.issue_from_file` with an atomic `os.replace` — a multi-GB literal is never resident in RAM.
 - Decompression is capped and streaming (`hsync-common/hsync_common/compression.py::decompress_file_to_file`, fsync'd, run via `asyncio.to_thread`).
 
 **Errors and logging**

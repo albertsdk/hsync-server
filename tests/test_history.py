@@ -12,6 +12,7 @@ unknown reason).
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -221,6 +222,18 @@ def test_entries_are_listed_newest_first(state_dir, bucket_dir) -> None:
     # Newest first: a monotonic (non-increasing) record time.
     times = [item.entry["recorded_at"] for item in items]
     assert times == sorted(times, reverse=True)
+
+
+def test_entries_of_the_same_second_are_listed_newest_first(
+    state_dir, bucket_dir, monkeypatch
+) -> None:
+    ticks = itertools.count(1_700_000_000_000_000_000, 1_000)
+    monkeypatch.setattr(history_mod.time, "time_ns", lambda: next(ticks))
+    monkeypatch.setattr(history_mod.time, "time", lambda: 1_700_000_000.0)
+
+    captured = [_capture(bucket_dir, "a.txt", payload=f"v{n}".encode()) for n in range(12)]
+
+    assert [item.entry_id for item in history_mod.entries("photos")] == captured[::-1]
 
 
 def test_a_damaged_record_is_skipped(state_dir, bucket_dir) -> None:

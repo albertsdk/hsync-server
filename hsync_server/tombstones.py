@@ -28,13 +28,7 @@ from hsync_common.models.tombstone import (
     record_deletion_marker,
     relpath_in_bucket,
 )
-from hsync_common.models.version import (
-    VClockOrder,
-    compare_vclocks,
-    merge_vclocks,
-    parse_version_info,
-    tick_vclock,
-)
+from hsync_common.models.version import merge_vclocks, parse_version_info, superseding_vclock
 from loguru import logger as log
 
 from hsync_server.api.file_utils import is_sentinel_file
@@ -153,17 +147,8 @@ def supersede_deletion(
                 version = parse_version_info(advertised.version)
                 vclock = merge_vclocks(vclock, version["vclock"] if version else None)
             if marker is not None:
-                vclock = merge_vclocks(vclock, marker["vclock"])
-                if compare_vclocks(vclock, marker["vclock"]) is not VClockOrder.dominates:
-                    vclock = tick_vclock(vclock, get_server_cid())
-            if vclock != entry["vclock"]:
-                versions.record_local_edit(
-                    relpath,
-                    entry["base_hash"],
-                    vclock=vclock,
-                    origin_cid=entry["origin_cid"],
-                    corrected_mtime=entry["corrected_mtime"],
-                )
+                vclock = superseding_vclock(vclock, marker["vclock"], get_server_cid())
+            if versions.replace_vclock(relpath, vclock):
                 versions.save()
         clear_deletion_marker(markers, relpath)
 

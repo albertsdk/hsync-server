@@ -16,6 +16,7 @@ import secrets
 import time
 from datetime import datetime
 
+from hsync_common.hashing import is_lower_hex
 from hsync_common.ids import mint_cid
 from hsync_common.time_utils import SECONDS_PER_DAY
 
@@ -61,7 +62,6 @@ MAX_VALID_DAYS = 36_500
 
 # Name validation
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_SECRET_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # last_used_at throttle window (seconds)
 LAST_USED_THROTTLE = 300  # seconds (5 minutes)
@@ -98,14 +98,9 @@ def parse_token(token: str) -> tuple[str, str] | None:
         return None
     account_id = rest[:sep]
     secret = rest[sep + 1 :]
-    if len(secret) != SECRET_HEX_LEN:
-        return None
     if not _ACCOUNT_ID_RE.fullmatch(account_id):
         return None
-    # Length is already validated above (== SECRET_HEX_LEN), so the precompiled
-    # {64} pattern is equivalent to the ad-hoc `[0-9a-f]+` fullmatch compiled
-    # here on every request.
-    if not _SECRET_HEX_RE.fullmatch(secret):
+    if not is_lower_hex(secret, SECRET_HEX_LEN):
         return None
     return account_id, secret
 

@@ -23,6 +23,7 @@ from functools import lru_cache
 from typing import Any
 
 from hsync_common.protocol.rest import REST_API_PREFIX, REST_HEALTH_PATH, REST_METRICS_PATH
+from hsync_common.ratelimit import KeyedCounter
 from loguru import logger as log
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -510,7 +511,7 @@ class MaxRequestSizeMiddleware:
         # the old unbounded wait.
         self._stall_timeout_s = stall_timeout_s
         self._in_flight = 0
-        self._in_flight_per_ip: dict[str, int] = {}
+        self._in_flight_per_ip = KeyedCounter()
 
     def _effective_limit(self, large: bool) -> int:
         """Size cap for this request, or ``0`` when it is unbounded."""
@@ -550,23 +551,16 @@ class MaxRequestSizeMiddleware:
         """Reserve an in-flight transfer slot for *client_ip*."""
         if self._max_in_flight > 0 and self._in_flight >= self._max_in_flight:
             return False
-        if (
-            self._max_in_flight_per_ip > 0
-            and self._in_flight_per_ip.get(client_ip, 0) >= self._max_in_flight_per_ip
-        ):
+        # A cap of 0 means unlimited.
+        if not self._in_flight_per_ip.acquire(client_ip, self._max_in_flight_per_ip or None):
             return False
         self._in_flight += 1
-        self._in_flight_per_ip[client_ip] = self._in_flight_per_ip.get(client_ip, 0) + 1
         return True
 
     def _release_slot(self, client_ip: str) -> None:
         """Return an in-flight slot to the shared budget."""
         self._in_flight = max(self._in_flight - 1, 0)
-        remaining = self._in_flight_per_ip.get(client_ip, 0) - 1
-        if remaining > 0:
-            self._in_flight_per_ip[client_ip] = remaining
-        else:
-            self._in_flight_per_ip.pop(client_ip, None)
+        self._in_flight_per_ip.release(client_ip)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

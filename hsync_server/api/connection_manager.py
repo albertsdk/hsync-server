@@ -28,6 +28,7 @@ from typing import Any
 
 from fastapi import WebSocket
 from hsync_common.models.event import Event
+from hsync_common.ratelimit import KeyedCounter
 from loguru import logger as log
 
 from hsync_server.auth import AuthContext, session_is_live
@@ -223,28 +224,23 @@ class _SlotPool:
     def __init__(self, label: str) -> None:
         self._label = label
         self._total = 0
-        self._per_key: dict[str, int] = {}
+        self._per_key = KeyedCounter()
 
     def try_acquire(self, key: str) -> bool:
         """Reserve one slot for *key*, or False when a cap is reached."""
         if self._total >= get_ws_max_connections():
             log.warning(f"WS global {self._label} limit reached ({self._total})")
             return False
-        if self._per_key.get(key, 0) >= get_ws_max_connections_per_ip():
+        if not self._per_key.acquire(key, get_ws_max_connections_per_ip()):
             log.warning(f"WS per-client {self._label} limit reached for {key}")
             return False
         self._total += 1
-        self._per_key[key] = self._per_key.get(key, 0) + 1
         return True
 
     def release(self, key: str) -> None:
         """Return a slot reserved by :meth:`try_acquire`."""
         self._total = max(0, self._total - 1)
-        remaining = self._per_key.get(key, 0) - 1
-        if remaining > 0:
-            self._per_key[key] = remaining
-        else:
-            self._per_key.pop(key, None)
+        self._per_key.release(key)
 
 
 class BucketConnectionManager:

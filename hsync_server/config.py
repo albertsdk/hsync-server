@@ -23,6 +23,7 @@ from hsync_common.defaults import HISTORY_RETENTION_DAYS_DEFAULT, MIN_FREE_DISK_
 from hsync_common.env import describe_settings_error as _describe_settings_error
 from hsync_common.env import load_env_file as _load_env_file
 from hsync_common.format import parse_size
+from hsync_common.hashing import is_lower_hex
 from hsync_common.models.folder import (
     server_auth_db_path,
     server_state_db_path,
@@ -647,9 +648,7 @@ class Settings(BaseSettings):
         raw = v.get_secret_value()
         if not raw:
             return None
-        import re
-
-        if not re.fullmatch(r"[0-9a-f]{64}", raw):
+        if not is_lower_hex(raw, 64):
             raise ValueError(
                 "HSYNC_ADMIN_KEY must be exactly 64 lowercase hex characters. "
                 "Generate one with: openssl rand -hex 32"

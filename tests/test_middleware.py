@@ -790,7 +790,7 @@ class TestInFlightBodyBudget:
             await middleware(self._scope(), self._receive_once, send)
             assert sent[0]["status"] == 200
         assert middleware._in_flight == 0
-        assert middleware._in_flight_per_ip == {}
+        assert len(middleware._in_flight_per_ip) == 0
 
     @pytest.mark.anyio
     async def test_per_ip_budget_does_not_block_another_client(self):

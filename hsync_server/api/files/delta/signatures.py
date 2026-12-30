@@ -28,7 +28,6 @@ from typing import Annotated
 from aiofiles.ospath import isfile
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
-from hsync_common.compression import compress_file_to_file
 from hsync_common.constants import (
     DELTA_BLOCK_SIZE_LARGE,
     DELTA_BLOCK_SIZE_MEDIUM,
@@ -39,6 +38,7 @@ from hsync_common.delta import (
     DeltaDownloadRefusal,
     TokenStoreFull,
     TokenStoreStorageFull,
+    compress_literal_payload,
     compute_signatures,
     optimal_block_size,
     plan_delta_download,
@@ -266,29 +266,17 @@ async def post_delta_signatures(
     ops, literal_size, ratio = plan.ops, plan.literal_size, plan.ratio
 
     # Optionally compress the literal payload (served with Content-Encoding).
-    # The shared compressor is reused: ZstdCompressor compress is stateless, so
-    # a new instance (with its expensive table/context construction) is never
-    # needed per request.
     compressed = False
     payload_path = literal_path
     if literal_size and get_compression_enabled() and should_compress(body.path, literal_size):
-        # Second pass: the sink must hold raw literals (the data ops reference
-        # its offsets), so compression streams the temp file into a new one
-        # instead of materialising a bytes copy of it.
-        compressed_path = delta_tmp_dir() / f"delta_literals_{uuid.uuid4().hex}.zst"
-        try:
+        payload_path = Path(
             await asyncio.to_thread(
-                compress_file_to_file,
-                str(literal_path),
-                str(compressed_path),
+                compress_literal_payload,
+                literal_path,
                 level=COMPRESSION_LEVEL,
+                directory=delta_tmp_dir(),
             )
-        except Exception:
-            literal_path.unlink(missing_ok=True)
-            compressed_path.unlink(missing_ok=True)
-            raise
-        literal_path.unlink(missing_ok=True)
-        payload_path = compressed_path
+        )
         compressed = True
 
     try:
