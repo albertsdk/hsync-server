@@ -35,8 +35,7 @@ from loguru import logger as log
 # python-zstandard keeps no thread-local state, only per-instance state.
 #
 # Compression runs on a dedicated worker pool; the file read stays on the loop
-# via aiofiles. One-shot callers on worker threads use hsync-common's
-# thread-local ``compress_data`` (api/files/delta/signatures.py).
+# via aiofiles.
 
 # Reads are coalesced into one offloaded ``stream_writer.write`` per batch. The
 # hop costs ~27 us, so batching keeps the write overhead at ~1 hop/MiB instead

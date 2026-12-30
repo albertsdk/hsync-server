@@ -236,7 +236,6 @@ def require_storable_filename(filename: str) -> None:
 
 def _validate_upload_request(
     *,
-    cid: str,
     file: UploadFile,
     size: int,
     offset: int,
@@ -844,7 +843,6 @@ def _prepare_upload_targets(
     before the body streams so the publish can detect a concurrent mutation.
     """
     file.filename = _validate_upload_request(
-        cid=cid,
         file=file,
         size=size,
         offset=offset,

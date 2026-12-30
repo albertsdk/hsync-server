@@ -279,20 +279,6 @@ def _open_serving_file(bucket: str, rel: str) -> tuple[BinaryIO, os.stat_result]
         raise
 
 
-def _open_serving_path(path: str) -> tuple[BinaryIO, os.stat_result]:
-    """Open a service-owned path and describe it from the descriptor.
-
-    Used only for the ``.backup`` sidecar, whose name the server derives itself
-    (the client-supplied endpoint goes through :func:`_open_serving_file`).
-    """
-    stream = open(path, "rb")
-    try:
-        return stream, os.fstat(stream.fileno())
-    except OSError:
-        stream.close()
-        raise
-
-
 async def _iter_descriptor(stream: BinaryIO, start: int, end: int) -> AsyncIterator[bytes]:
     """Stream ``[start, end)`` from *stream*, which is closed at the end.
 
