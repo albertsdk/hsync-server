@@ -34,10 +34,11 @@ from hsync_common.protocol.rest import (
 )
 from loguru import logger as log
 from starlette.requests import Request
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from hsync_server.auth_store import AuditRecord, get_auth_store
 from hsync_server.rate_limiter import get_request_address
+from hsync_server.status_capture import StatusCapture
 
 __all__ = ["AdminAuditMiddleware", "is_audited", "note"]
 
@@ -94,17 +95,11 @@ class AdminAuditMiddleware:
         # Created here so the dependencies downstream write into this very dict,
         # whatever copies of the scope the routing layers make.
         state = scope.setdefault("state", {})
-        answered: list[int] = []
-
-        async def capture(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                answered.append(message["status"])
-            await send(message)
-
+        capture = StatusCapture(send)
         try:
             await self.app(scope, receive, capture)
         finally:
-            self._record(scope, state, answered[0] if answered else 500)
+            self._record(scope, state, capture.status)
 
     @staticmethod
     def _record(scope: Scope, state: dict, status: int) -> None:

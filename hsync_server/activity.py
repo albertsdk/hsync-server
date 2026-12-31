@@ -23,10 +23,11 @@ from dataclasses import dataclass
 from hsync_common.disk import disk_usage
 from hsync_common.protocol.rest import REST_API_PREFIX
 from loguru import logger as log
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from hsync_server.api.connection_manager import bucket_manager
 from hsync_server.config import get_buckets_path
+from hsync_server.status_capture import StatusCapture
 
 __all__ = [
     "SAMPLE_COUNT",
@@ -114,17 +115,11 @@ class ActivityMiddleware:
         if scope["type"] != "http" or not is_counted(scope["path"]):
             await self.app(scope, receive, send)
             return
-        answered: list[int] = []
-
-        async def capture(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                answered.append(message["status"])
-            await send(message)
-
+        capture = StatusCapture(send)
         try:
             await self.app(scope, receive, capture)
         finally:
-            activity.count(answered[0] if answered else 500)
+            activity.count(capture.status)
 
 
 def _free_bytes() -> int | None:
