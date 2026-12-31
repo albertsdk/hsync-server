@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-import threading
+import sys
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import BinaryIO
@@ -23,6 +23,7 @@ from hsync_common.compression import (  # noqa: F401  # CONTENT_ENCODING_ZSTD, s
     CONTENT_ENCODING_ZSTD,
     should_compress,
 )
+from hsync_common.pools import get_singleton_executor
 from hsync_common.runtime import effective_cpu_count
 from loguru import logger as log
 
@@ -53,23 +54,16 @@ _COMPRESS_BATCH_BYTES = 1024 * 1024
 _COMPRESS_MAX_WORKERS = effective_cpu_count()
 
 _compress_executor: ThreadPoolExecutor | None = None
-_compress_executor_lock = threading.Lock()
 
 
 def _get_compress_executor() -> ThreadPoolExecutor:
     """Return the process-wide bounded executor used for zstd compression."""
-    global _compress_executor
-    executor = _compress_executor
-    if executor is None:
-        with _compress_executor_lock:
-            executor = _compress_executor
-            if executor is None:
-                executor = ThreadPoolExecutor(
-                    max_workers=_COMPRESS_MAX_WORKERS,
-                    thread_name_prefix="hsync-zstd",
-                )
-                _compress_executor = executor
-    return executor
+    return get_singleton_executor(
+        sys.modules[__name__],
+        "_compress_executor",
+        max_workers=_COMPRESS_MAX_WORKERS,
+        thread_name_prefix="hsync-zstd",
+    )
 
 
 class _StreamSink:
