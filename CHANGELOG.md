@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The periodic state database cleanup reclaims up to 1000 free pages per pass instead of one.
 - An interrupted upload continues from the bytes already received; before, a lost connection discarded them. This applies to uncompressed uploads from 1 MiB.
 - Web console settings: decimal sizes and units are kept as typed, changes marked *Applies at restart* wait for it, command-line options such as `--ssl` show as in effect, and values that would block every request, negative sizes and key validities over 36500 days are refused.
+- `compile.sh`: with a prerelease version, the `deb-all` summary lists the packages it built, and the `deb-all` and `rpm-all` install commands name the right files.
 
 ## [1.2.0] - 2026-12-05
 

@@ -1019,12 +1019,12 @@ build_deb_all() {
     echo -e "${GREEN}${BOLD}${sep}${RESET}"
     echo -e "${GREEN}${BOLD}  📦  Installation packages:${RESET}"
     for deb_arch in "${deb_archs[@]}"; do
-        local f="${out_abs}/${DEB_PKG_NAME}_${version}_${deb_arch}.deb"
+        local f="${out_abs}/${DEB_PKG_NAME}_${deb_version}_${deb_arch}.deb"
         [[ -f "${f}" ]] && echo -e "${GREEN}${BOLD}      $(basename "${f}")${RESET}"
     done
     echo -e "${GREEN}${BOLD}${sep}${RESET}"
     echo
-    echo -e "${DIM}Install with:  sudo dpkg -i ${out_abs}/${DEB_PKG_NAME}_${version}_<arch>.deb${RESET}"
+    echo -e "${DIM}Install with:  sudo dpkg -i ${out_abs}/${DEB_PKG_NAME}_${deb_version}_<arch>.deb${RESET}"
 }
 
 # -----------------------------------------------------------------------------
@@ -1157,8 +1157,9 @@ build_rpm() {
 # Build .rpm packages for x86_64 and aarch64 via Docker + qemu on the Rocky 9
 # baseline (separate binary build from the Debian one).
 build_rpm_all() {
-    local version
+    local version rpm_version
     version="$(get_version)"
+    rpm_version="$(_semver_to_rpm "${version}")"
 
     log_step "Building ${RPM_PKG_NAME} v${version} for x86_64 and aarch64..."
 
@@ -1279,7 +1280,7 @@ build_rpm_all() {
     echo -e "  ${BOLD}Version:${RESET}   ${version}"
     echo -e "  ${BOLD}Output:${RESET}    ${out_abs}/"
     echo
-    echo -e "${DIM}Install with:  sudo dnf install ${out_abs}/${RPM_PKG_NAME}-${version}-1.el9.<arch>.rpm${RESET}"
+    echo -e "${DIM}Install with:  sudo dnf install ${out_abs}/${RPM_PKG_NAME}-${rpm_version}-1.el9.<arch>.rpm${RESET}"
 }
 
 # -----------------------------------------------------------------------------
