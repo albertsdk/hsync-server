@@ -671,35 +671,19 @@ def _resolve_scope_client_ip(peer: str | None, headers: list[tuple[bytes, bytes]
 
 async def _send_server_busy(send: Send) -> None:
     """Emit 503 when the in-flight transfer budget is exhausted."""
-    body = b'{"error": "HSYNC-1007", "message": "Too many transfers in flight"}'
-    await send(
-        {
-            "type": "http.response.start",
-            "status": 503,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode()),
-                (b"retry-after", b"1"),
-            ],
-        }
+    await _send_json(
+        send,
+        503,
+        {"error": "HSYNC-1007", "message": "Too many transfers in flight"},
+        {"retry-after": "1"},
     )
-    await send({"type": "http.response.body", "body": body})
 
 
 async def _send_request_timeout(send: Send) -> None:
     """Emit 408 when a body receive stalls past the configured deadline."""
-    body = b'{"error": "HSYNC-1009", "message": "Request body receive timed out"}'
-    await send(
-        {
-            "type": "http.response.start",
-            "status": 408,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode()),
-            ],
-        }
+    await _send_json(
+        send, 408, {"error": "HSYNC-1009", "message": "Request body receive timed out"}
     )
-    await send({"type": "http.response.body", "body": body})
 
 
 async def _send_json(
@@ -710,8 +694,8 @@ async def _send_json(
 ) -> None:
     """Emit a JSON response on the raw ASGI channel.
 
-    Shared by the pre-body gate so every refusal it writes has the same shape as
-    the endpoint handlers' bodies.
+    Shared by every refusal written before a handler runs, so they all have the
+    same shape as the endpoint handlers' bodies.
     """
     payload = json.dumps(body).encode()
     raw_headers = [
@@ -728,18 +712,7 @@ async def _send_json(
 
 async def _send_request_too_large(send: Send) -> None:
     """Emit a minimal 413 JSON response on the raw ASGI channel."""
-    body = b'{"error": "HSYNC-1006", "message": "Request body too large"}'
-    await send(
-        {
-            "type": "http.response.start",
-            "status": 413,
-            "headers": [
-                (b"content-type", b"application/json"),
-                (b"content-length", str(len(body)).encode()),
-            ],
-        }
-    )
-    await send({"type": "http.response.body", "body": body})
+    await _send_json(send, 413, {"error": "HSYNC-1006", "message": "Request body too large"})
 
 
 # Request paths that stream hsync payload *bytes*: the full-file download and

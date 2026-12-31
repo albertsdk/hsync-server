@@ -200,18 +200,7 @@ def register_sha256_cache_provider() -> None:
 
 def _provider_get_sha256(filepath: str, identity: tuple[int, ...]) -> str | None:
     """Serve a fresh preloaded digest to ``File.get``."""
-    hashed_key = _hashed_path_key(filepath)
-    with _hashes_lock:
-        entry = FILE_HASHES.get(hashed_key)
-        if entry is None:
-            return None
-        if entry[1:] != identity:
-            FILE_HASHES.pop(hashed_key, None)
-            return None
-        FILE_HASHES.pop(hashed_key, None)
-        FILE_HASHES[hashed_key] = entry  # touch: survive LRU eviction
-        cached = entry[0]
-        return cached if isinstance(cached, str) else None
+    return _lookup_hash(filepath, identity, drop_on_miss=True)
 
 
 def _provider_set_sha256(filepath: str, sha256sum: str, identity: tuple[int, ...]) -> None:
