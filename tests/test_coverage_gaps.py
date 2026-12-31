@@ -142,7 +142,7 @@ class TestUploadCoverageGaps:
 
     @pytest.mark.asyncio
     async def test_upload_with_timestamps(self, client: AsyncClient, temp_buckets_dir: str):
-        """Upload with ctime/mtime preserves timestamps."""
+        """Upload with mtime preserves the modification time."""
         bucket_path = os.path.join(temp_buckets_dir, "tsbucket")
         os.makedirs(bucket_path)
 
@@ -154,11 +154,11 @@ class TestUploadCoverageGaps:
                 "path": "",
                 "permissions": "644",
                 "mtime": "1577836800",
-                "ctime": "1577836800",
                 "sha256sum": hashlib.sha256(b"data").hexdigest(),
             },
         )
         assert response.status_code == 201
+        assert os.stat(os.path.join(bucket_path, "ts.txt")).st_mtime == 1577836800
 
     @pytest.mark.asyncio
     async def test_upload_disk_space_check_oserror(

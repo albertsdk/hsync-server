@@ -52,11 +52,8 @@ def update_file_timestamp(file_location: str, mtime: str | None = None) -> None:
     Restore the file modification time.
 
     Accepts the timestamp as either a Unix timestamp (digit string) or an
-    ISO format datetime string. Only the modification time is restored: POSIX
-    ``ctime`` is not settable and writing it into ``atime`` would corrupt the
-    access time, so the access time is set to ``mtime`` to keep them consistent.
-    The wire ``ctime`` field sent by clients is accepted upstream but never
-    applied here (POSIX cannot set it).
+    ISO format datetime string. The access time is set to the same value to keep
+    them consistent; POSIX ``ctime`` is not settable, so uploads do not carry it.
 
     Args:
         file_location: Path to the file.
@@ -79,5 +76,4 @@ def update_file_timestamp(file_location: str, mtime: str | None = None) -> None:
         log.warning(f"Clamping far-future mtime ({_mtime} -> {clamped}): {file_location}")
 
     log.debug(f"Update timestamp: {file_location} (mtime={mtime})")
-    # Set both access and modification time to mtime; ctime is not preservable.
     utime(file_location, (clamped, clamped))

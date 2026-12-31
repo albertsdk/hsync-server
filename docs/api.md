@@ -526,7 +526,6 @@ Content-Type: multipart/form-data
 cid=Client123
 file=@document.pdf
 path=documents/
-ctime=2024-01-15T10:30:00Z
 mtime=2024-01-15T10:30:00Z
 sha256sum=bb25b1c2b2a7427401c823a90904a759e2bd7425205b0702bca5e27e937e7cff
 permissions=-rw-rw-r--

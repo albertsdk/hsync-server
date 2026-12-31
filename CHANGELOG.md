@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `admin bucket delete --db-only`: deletion always removes everything the server holds for the bucket.
+- The `ctime` form field of the file upload: the server never applied it. Clients that still send it keep working.
 
 ### Security
 

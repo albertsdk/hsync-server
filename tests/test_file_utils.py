@@ -170,7 +170,7 @@ class TestUpdateFileTimestamp:
         assert abs(stat.st_mtime - expected) < 1
 
     def test_atime_mirrors_mtime(self, tmp_path):
-        """atime is set to mtime; the wire ctime is never applied."""
+        """atime is set to mtime."""
         test_file = tmp_path / "test.txt"
         test_file.write_text("content")
 
