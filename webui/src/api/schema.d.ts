@@ -623,8 +623,6 @@ export interface paths {
          *         cid: Client ID for event broadcasting.
          *         file: The file to upload.
          *         path: Subdirectory path within the bucket.
-         *         ctime: Creation time as Unix epoch seconds (int) or ISO 8601 string
-         *             (e.g. ``2025-01-15T08:30:00Z``). Naive strings are treated as UTC.
          *         mtime: Modification time as Unix epoch seconds (int) or ISO 8601 string
          *             (e.g. ``2025-01-15T08:30:00Z``). Naive strings are treated as UTC.
          *         sha256sum: Expected SHA-256 checksum for integrity verification.
@@ -1523,11 +1521,6 @@ export interface components {
              * @default 0
              */
             corrected_mtime?: number;
-            /**
-             * Ctime
-             * @default
-             */
-            ctime?: string;
             /**
              * File
              * Format: binary
