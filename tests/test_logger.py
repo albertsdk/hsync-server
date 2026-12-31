@@ -9,10 +9,9 @@ import logging
 import pytest
 
 from hsync_server import config
-from hsync_server.config import VALID_LOG_FORMATS, VALID_LOG_LEVELS
+from hsync_server.config import VALID_LOG_FORMATS, VALID_LOG_LEVELS, get_log_format
 from hsync_server.logger import (
     InterceptHandler,
-    get_log_format,
     get_request_id,
     set_request_id,
     setup_logging,

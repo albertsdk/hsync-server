@@ -47,10 +47,8 @@ from loguru import logger
 from hsync_server.config import (
     VALID_LOG_LEVELS,
     get_log_file,
+    get_log_format,
     get_tz,
-)
-from hsync_server.config import (
-    get_log_format as get_config_log_format,
 )
 
 if TYPE_CHECKING:
@@ -82,16 +80,6 @@ class InterceptHandler(BaseInterceptHandler):
         super().__init__(
             bind_extra=lambda: {"request_id": get_request_id() or "N/A"},
         )
-
-
-def get_log_format() -> str:
-    """
-    Get the log format from environment variable.
-
-    Returns:
-        Log format string ("text" or "json").
-    """
-    return get_config_log_format()
 
 
 _COLORED_MESSAGE_TRANSFORM = build_message_transform(colors=True)
@@ -179,7 +167,6 @@ def setup_logging(
         valid = ", ".join(VALID_LOG_LEVELS)
         raise ValueError(f"Invalid log level: '{level}'. Must be one of: {valid}")
 
-    # Determine log format
     if log_format is None:
         log_format = get_log_format()
 
